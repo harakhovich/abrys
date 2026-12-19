@@ -1,8 +1,7 @@
 name: Desktop builds
 
 on:
-  push:
-    branches: [main]
+  # Nightly builds and manual runs only. Pushes do not start a build.
   workflow_dispatch:
   schedule:
     # 02:00 in Prague in winter, 03:00 in summer.
