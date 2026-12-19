@@ -352,5 +352,7 @@
   "menu.selectAll": "Select All",
   "menu.window": "Window",
   "menu.minimize": "Minimize",
-  "menu.close": "Close"
+  "menu.close": "Close",
+  "updates.downloadingVersion": "Downloading {{version}} — {{percent}}%",
+  "updates.downloadingVersionPlain": "Downloading {{version}}…"
 }

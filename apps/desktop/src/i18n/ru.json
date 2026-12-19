@@ -352,5 +352,7 @@
   "menu.selectAll": "Выделить всё",
   "menu.window": "Окно",
   "menu.minimize": "Свернуть",
-  "menu.close": "Закрыть"
+  "menu.close": "Закрыть",
+  "updates.downloadingVersion": "Скачиваем {{version}} — {{percent}}%",
+  "updates.downloadingVersionPlain": "Скачиваем {{version}}…"
 }

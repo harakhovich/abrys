@@ -26,7 +26,11 @@ export function UpdateSettings() {
       case 'checking': return { text: t('updates.checking') };
       case 'upToDate': return { text: t('updates.upToDate') };
       case 'available': return { text: t('updates.available', { version: state.version }) };
-      case 'downloading': return { text: state.progress == null ? t('updates.downloadingPlain') : t('updates.downloading', { percent: state.progress }) };
+      case 'downloading': return {
+        text: state.progress == null
+          ? t('updates.downloadingVersionPlain', { version: state.version })
+          : t('updates.downloadingVersion', { version: state.version, percent: state.progress }),
+      };
       case 'readyToInstall': return { text: t('updates.readyToInstall') };
       case 'error': return { text: t(`updates.error.${state.code}`) };
       default: return null;
@@ -42,23 +46,24 @@ export function UpdateSettings() {
     <section className="settings-section" data-testid="updates-settings">
       <h2>{t('settings.tabUpdates')}</h2>
       <p className="muted" data-testid="updates-version">{t('updates.currentVersion')}: {version}</p>
+      {forcedMessage ? <p className="note" role="alert" data-testid="updates-forced">{forcedMessage}</p> : null}
+      <div className="search-settings-group">
+        <label className="search-settings-row search-toggle-row">
+          <span className="search-setting-copy"><span>{t('updates.autoDownload')}</span><span className="search-setting-hint">{t('updates.autoDownloadHint')}</span></span>
+          <input type="checkbox" role="switch" {...{ switch: '' }} className="search-toggle" checked={autoDownload}
+            ref={(node) => { if (node) node.dataset.nativeSwitch = String('switch' in node); }}
+            aria-label={t('updates.autoDownload')} data-testid="updates-auto-download" onChange={(event) => void setAutoDownloadSetting(event.currentTarget.checked)} />
+        </label>
+      </div>
       {statusText ? (
         <p className="muted" data-testid="updates-status" role={state.status === 'error' ? 'alert' : 'status'}>{statusText.text}</p>
       ) : null}
-      {forcedMessage ? (
-        <p className="note" role="alert" data-testid="updates-forced">{forcedMessage}</p>
-      ) : null}
       {state.status === 'downloading' && state.progress != null ? (
-        <progress max={100} value={state.progress} data-testid="updates-progress" aria-label={t('updates.downloading', { percent: state.progress })} />
+        <progress max={100} value={state.progress} data-testid="updates-progress" aria-label={statusText?.text} />
       ) : null}
       {primaryAction ? (
         <button type="button" className="btn secondary" data-testid={primaryAction.testId} disabled={busy} onClick={primaryAction.run}>{primaryAction.label}</button>
       ) : null}
-      <label className="row">
-        <input type="checkbox" data-testid="updates-auto-download" checked={autoDownload} onChange={(event) => void setAutoDownloadSetting(event.target.checked)} />
-        {t('updates.autoDownload')}
-      </label>
-      <p className="muted">{t('updates.autoDownloadHint')}</p>
     </section>
   );
 }

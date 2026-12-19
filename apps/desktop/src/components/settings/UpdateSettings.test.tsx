@@ -74,10 +74,12 @@ describe('UpdateSettings', () => {
     mocks.rustInstall.mockImplementation(async (onEvent) => {
       onEvent.onmessage?.({ event: 'Started', contentLength: 100 });
       onEvent.onmessage?.({ event: 'Progress', chunkLength: 50 });
+      await new Promise((resolve) => setTimeout(resolve, 80));
       onEvent.onmessage?.({ event: 'Progress', chunkLength: 50 });
       onEvent.onmessage?.({ event: 'Finished' });
     });
     await user.click(screen.getByTestId('updates-download'));
+    await waitFor(() => expect(screen.getByTestId('updates-status').textContent).toContain('Downloading 2026.1218.421 — 50%'), { interval: 10 });
     await waitFor(() => expect(screen.getByTestId('updates-status').textContent).toContain('Update ready. It starts on the next restart.'));
     expect(screen.getByTestId('updates-restart').textContent).toContain('Restart to update');
   });

@@ -352,5 +352,7 @@
   "menu.selectAll": "Vybrat vše",
   "menu.window": "Okno",
   "menu.minimize": "Minimalizovat",
-  "menu.close": "Zavřít"
+  "menu.close": "Zavřít",
+  "updates.downloadingVersion": "Stahování {{version}} — {{percent}} %",
+  "updates.downloadingVersionPlain": "Stahování {{version}}…"
 }
