@@ -81,7 +81,7 @@ Add this repository secret:
 |---|---|
 | `UPDATES_MLDSA_PRIVATE_KEY` | full content of `abrys-updates.mldsa.key` (PEM) |
 
-The public key is compiled into the app (`src/updates_gate.rs`). The CI runs the signing with OpenSSL 3.5+ (`brew install openssl@3.5`); macOS runners otherwise ship LibreSSL, which has no ML-DSA. Keep a backup of the private key; without it no release can ship updates.
+The public key is compiled into the app (`src/updates_gate.rs`). The CI finds an OpenSSL that supports ML-DSA by probing `genpkey -algorithm mldsa65`; Homebrew `openssl@3` (3.5+) provides it on the runners. ML-DSA is a one-shot algorithm, so the signing uses `openssl pkeyutl -sign -rawin`, not `openssl dgst`. Keep a backup of the private key; without it no release can ship updates.
 
 ### 4. Verify
 

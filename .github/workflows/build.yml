@@ -175,8 +175,9 @@ jobs:
           fi
           echo "Using $MLDSA_OPENSSL for the lattice signature"
           echo "$UPDATES_MLDSA_PRIVATE_KEY" > "$RUNNER_TEMP/mldsa.pem"
-          "$MLDSA_OPENSSL" dgst -sign "$RUNNER_TEMP/mldsa.pem" \
-            -out macos/Abrys.app.tar.gz.mldsa.sig macos/Abrys.app.tar.gz
+          # ML-DSA is a one-shot algorithm: sign the raw input with pkeyutl -rawin (works on OpenSSL 3.5+ and 4.x).
+          "$MLDSA_OPENSSL" pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/mldsa.pem" \
+            -in macos/Abrys.app.tar.gz -out macos/Abrys.app.tar.gz.mldsa.sig
           rm "$RUNNER_TEMP/mldsa.pem"
           export MLDSA_SIG_PATH=macos/Abrys.app.tar.gz.mldsa.sig
           bun "$GITHUB_WORKSPACE/scripts/compose-updates-manifest.mjs"
