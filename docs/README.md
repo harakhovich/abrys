@@ -16,3 +16,4 @@ The design specification is the source of truth for product behavior. It is writ
 - `status: accepted` means the note describes the current product.
 - Future work belongs in `docs/roadmap/`, not in the current design.
 - Root [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](../ARCHITECTURE.md), and [DESIGN.md](../DESIGN.md) are the entry points for code changes.
+- `AGENTS.md` is the single source of agent instructions. Tool-specific files such as `CLAUDE.md` or `.cursorrules` only point to it.

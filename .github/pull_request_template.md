@@ -15,6 +15,7 @@ Fixes #
 - [ ] For Rust changes: `cargo clippy … -- -D warnings` clean and `cargo test` where affected
 - [ ] Updated `docs/design/` (and `docs/DEVIATIONS.md` if behavior intentionally differs)
 - [ ] No secrets, no dead `console.log`, UI strings via i18n
+- [ ] English text follows ASD-STE100 (see `AGENTS.md`)
 
 ## Screenshots / recordings (if visual change)
 <!-- drag here -->

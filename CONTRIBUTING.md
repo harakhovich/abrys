@@ -78,10 +78,12 @@ Formatted by Prettier (`bun run lint` checks it). Test fixtures and commands are
 
 ## AI-assisted contributions welcome
 
-We actively build with AI agents (OpenAI Codex, Muse, OpenCode). AI-authored PRs are reviewed the same as human ones and must satisfy the same gates.
+We actively build with AI agents (Codex, Claude Code, Gemini, Cursor, Copilot, OpenCode). AI-authored PRs are reviewed the same as human ones and must satisfy the same gates.
 
 - Start from `AGENTS.md` and `docs/design/Home.md`.
+- `AGENTS.md` is the single source of project instructions. `CLAUDE.md`, `GEMINI.md`, `CONVENTIONS.md`, `.cursorrules`, `.cursor/rules/agents.mdc`, `.windsurfrules`, `.clinerules`, and `.github/copilot-instructions.md` only point to it.
 - Obey `ARCHITECTURE.md`, `eslint.config.js` architectural bans, and `DESIGN.md`.
+- Write English documentation, code comments, commit messages, and PR text in ASD-STE100 Simplified Technical English. See `AGENTS.md`.
 - Keep `docs/DEVIATIONS.md` updated when behavior intentionally differs from the design.
 - Disclose substantive AI assistance in the PR body (one sentence suffices).
 

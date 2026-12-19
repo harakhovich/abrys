@@ -2,6 +2,27 @@
 
 Instructions for AI coding agents. The design specification is in `docs/design/` (start with `docs/design/Home.md`). A wiki-link such as `[[Context Manager]]` points to a note with that basename under `docs/design/`.
 
+## Single source of truth
+
+This file is the only source of project instructions for coding agents. The root `CLAUDE.md`, `GEMINI.md`, `CONVENTIONS.md`, `.cursorrules`, `.cursor/rules/agents.mdc`, `.windsurfrules`, `.clinerules`, and `.github/copilot-instructions.md` only point here. Do not put project rules in those files. Add rules to `AGENTS.md`.
+
+## Language: ASD-STE100
+
+Write English documentation, code comments, commit messages, issue and PR text, and agent reports in **ASD-STE100 Simplified Technical English**.
+
+- Keep sentences short. Aim for 20 words or fewer in instructions and 25 or fewer in descriptions.
+- Write one instruction in one sentence. Use the imperative mood for steps and the active voice where possible.
+- Use one term for one concept. Define a term before you use it.
+- Use simple, approved words. Avoid idioms, metaphors, humor, synonyms, and long noun clusters.
+- Use articles and pronouns clearly. Do not omit words to make a sentence shorter.
+- Put steps in order. Use a vertical list when a procedure has more than two steps.
+- Use a clear modal verb for requirements. Do not hide a requirement in a description.
+- Use "Note", "Caution", and "Warning" only when the reader needs them.
+- Use American English spelling.
+- Do not change localized UI strings, direct quotations, or test inputs to follow these rules.
+
+Reference: [ASD-STE100](https://www.asd-ste100.org/) and Issue 9 of the specification.
+
 ## Product in two lines
 
 Desktop tutor on Tauri 2 + React + TypeScript. Fully local (SQLite), local profile without a server, models through a provider-agnostic `LLMProvider` (Azure OpenAI by default, any OpenAI-compatible endpoint, optional Tavily web search).

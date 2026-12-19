@@ -176,7 +176,7 @@ bun apps/cli/src/main.ts demo    # headless core demo
 - [Local inference roadmap](docs/roadmap/Local%20Inference.md) — planned MLX support
 - [Implementation deviations](docs/DEVIATIONS.md)
 - [Architecture](ARCHITECTURE.md) · [UI contracts](DESIGN.md) · [Contributing](CONTRIBUTING.md)
-- [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Agent instructions](AGENTS.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Contributing
 
