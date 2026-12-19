@@ -1,0 +1,29 @@
+name: 🐞 Bug report
+description: Something broke or behaved unexpectedly.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes: { value: "Thanks for reporting! Please fill in the sections — a reproduction makes triage much faster." }
+  - type: textarea
+    id: what
+    attributes: { label: What happened?, description: Expected vs actual behavior, placeholder: Steps and outcome. }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version / commit, placeholder: e.g. `main @ a359bcb`, `v0.1.0` }
+    validations: { required: true }
+  - type: input
+    id: env
+    attributes: { label: Environment, placeholder: e.g. macOS 14.6, Bun 1.4, Rust 1.90 }
+  - type: textarea
+    id: logs
+    attributes: { label: Logs / screenshots, description: Paste logs (redact keys). Drag screenshots here., render: shell }
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and wasn't able to find a duplicate.
+          required: true
+        - label: I can reproduce this in `VITE_MOCK=1` mode or isolated local setup (when feasible).

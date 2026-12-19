@@ -1,0 +1,21 @@
+.btn {
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-radius: var(--radius-md);
+  padding: 8px 14px;
+}
+.btn.secondary { background: transparent; color: var(--fg-primary); border-color: var(--border-strong); }
+.btn.danger { background: var(--danger); color: white; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.ui-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ui-button:disabled { opacity: 0.5; cursor: default; }
+.button-ghost { display: inline-flex; align-items: center; justify-content: center; padding: var(--space-1); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-secondary); }
+.button-ghost:hover { background: var(--bg-hover); }
+.button-ghost[aria-pressed='true'] { color: var(--accent); }
+.button-action { min-width: var(--control-action-size); min-height: var(--control-action-size); font-size: var(--text-xs); }
+.button-icon { width: var(--control-icon-size); height: var(--control-icon-size); flex-shrink: 0; }
+.button-composer { flex: 0 0 var(--control-send-size); width: var(--control-send-size); height: var(--control-send-size); display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; }
+.button-composer:hover { filter: brightness(0.94); }
+.button-composer:disabled { opacity: 0.4; }

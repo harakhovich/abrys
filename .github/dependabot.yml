@@ -1,0 +1,36 @@
+version: 2
+updates:
+  # JS/TS via Bun workspaces (apps + packages)
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "07:00" }
+    groups:
+      actions-deps:
+        patterns: ["actions/*"]
+      frontend-deps:
+        patterns: ["react*", "@tanstack/*", "@tauri-apps/*", "vite*", "tailwindcss", "vitest", "playwright*"]
+      render-deps:
+        patterns: ["pdfjs-dist", "katex", "mermaid", "shiki", "vega*", "dompurify"]
+    ignore:
+      # Pin the Tauri 2.x CLI + API together — bump as a trio in one PR
+      - dependency-name: "@tauri-apps/cli"
+        update-types: ["version-update:semver-major"]
+    labels: [dependencies, size:S]
+    reviewers: [harakhovich]
+
+  # Rust crates for the Tauri backend
+  - package-ecosystem: cargo
+    directory: /apps/desktop/src-tauri
+    schedule: { interval: weekly, day: monday, time: "07:00" }
+    groups:
+      rust-deps:
+        patterns: ["*"]
+    labels: [dependencies, rust, size:S]
+    reviewers: [harakhovich]
+
+  # GitHub Actions pins
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "07:00" }
+    labels: [dependencies, github-actions, size:S]
+    reviewers: [harakhovich]

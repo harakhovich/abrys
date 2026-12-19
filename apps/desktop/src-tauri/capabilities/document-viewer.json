@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "document-viewer",
+  "description": "Permissions for local conversation document windows",
+  "windows": ["artifact-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-focus",
+    "sql:default",
+    "sql:allow-execute",
+    "opener:allow-open-url",
+    {
+      "identifier": "fs:scope",
+      "allow": [{ "path": "$APPDATA/blobs" }, { "path": "$APPDATA/blobs/**" }]
+    },
+    "fs:allow-read-file",
+    "fs:allow-write-file",
+    "fs:allow-remove",
+    "fs:allow-mkdir"
+  ]
+}

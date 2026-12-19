@@ -1,0 +1,15 @@
+# Default owner for everything — catches files with no narrower rule.
+* @harakhovich
+
+# Core business logic + data layer
+/packages/core/    @harakhovich
+/apps/cli/         @harakhovich
+
+# Desktop shell, rendering, and styling
+/apps/desktop/     @harakhovich
+
+# Spec & docs discipline
+/docs/design/      @harakhovich
+/docs/             @harakhovich
+ARCHITECTURE.md    @harakhovich
+DESIGN.md          @harakhovich

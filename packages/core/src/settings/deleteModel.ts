@@ -1,0 +1,73 @@
+import type { CoreCtx } from '../ctx';
+import type { ModelRef } from '../llm/registry';
+import { projectOverrides } from '../llm/modelOverrides';
+import { deleteSetting, getSetting, setSetting } from '../db/repos/settingsRepo';
+import { retrySecretDeletions, SECRET_CLEANUP_KEY } from './secretCleanup';
+
+const roles = ['chat', 'thread', 'fast', 'embedding'] as const;
+const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+/** Delete one saved model; shared connections and credentials stay until the last model. */
+export async function deleteConfiguredModel(ctx: CoreCtx, ref: ModelRef, deleteSecret: (providerId: string) => Promise<void>): Promise<void> {
+  const matches = (value: unknown) => record(value) && value.providerId === ref.providerId && value.modelId === ref.modelId;
+  const stripRef = (value: unknown) => {
+    if (!record(value) || !matches(value.ref)) return value;
+    const next = { ...value };
+    delete next.ref;
+    return Object.keys(next).length ? next : null;
+  };
+  const cleanupId = await ctx.db.transaction(async (db) => {
+    const [found] = await db.select<{ hasSecret: number }>(
+      `SELECT p.has_secret AS hasSecret FROM provider_models m JOIN providers p ON p.id=m.provider_id
+       WHERE m.provider_id=$1 AND m.model_id=$2`, [ref.providerId, ref.modelId],
+    );
+    if (!found) throw new Error('model not found');
+    const [count] = await db.select<{ n: number }>('SELECT COUNT(*) AS n FROM provider_models WHERE provider_id=$1', [ref.providerId]);
+    const cleanupId = count?.n === 1 && found.hasSecret ? ref.providerId : null;
+    if (cleanupId) {
+      const pending = (await getSetting<string[]>(db, SECRET_CLEANUP_KEY)) ?? [];
+      await setSetting(db, SECRET_CLEANUP_KEY, [...new Set([...pending, cleanupId])]);
+    }
+    await db.execute('DELETE FROM provider_models WHERE provider_id=$1 AND model_id=$2', [ref.providerId, ref.modelId]);
+    for (const role of roles) {
+      if (!matches(await getSetting(db, `models.${role}`))) continue;
+      await deleteSetting(db, `models.${role}`);
+      if (role === 'chat') {
+        const [fallback] = await db.select<ModelRef>(
+          `SELECT m.provider_id AS providerId, m.model_id AS modelId FROM provider_models m JOIN providers p ON p.id=m.provider_id
+           WHERE p.enabled=1 AND m.purpose IN ('chat','any') ORDER BY p.sort, m.label, p.id LIMIT 1`,
+        );
+        if (fallback) await setSetting(db, 'models.chat', fallback);
+      }
+    }
+    const chats = await db.select<{ id: string; raw: string }>('SELECT id, model_override AS raw FROM chats WHERE model_override IS NOT NULL');
+    for (const chat of chats) {
+      try {
+        const current: unknown = JSON.parse(chat.raw);
+        const next = stripRef(current);
+        if (next !== current) await db.execute('UPDATE chats SET model_override=$2 WHERE id=$1', [chat.id, next ? JSON.stringify(next) : null]);
+      } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+    }
+    const projects = await db.select<{ id: string; raw: string }>('SELECT id, model_overrides_json AS raw FROM projects WHERE model_overrides_json IS NOT NULL');
+    for (const project of projects) {
+      try {
+        const current: unknown = projectOverrides(project.raw);
+        if (!record(current)) continue;
+        const next = { ...current };
+        let changed = false;
+        for (const role of roles) {
+          const cleared = stripRef(current[role]);
+          if (cleared === current[role]) continue;
+          changed = true;
+          if (cleared === null) delete next[role]; else next[role] = cleared;
+        }
+        if (changed) await db.execute('UPDATE projects SET model_overrides_json=$2 WHERE id=$1', [project.id, Object.keys(next).length ? JSON.stringify(next) : null]);
+      } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+    }
+    await db.execute('UPDATE projects SET default_provider_id=NULL, default_model=NULL WHERE default_provider_id=$1 AND default_model=$2', [ref.providerId, ref.modelId]);
+    if (count?.n === 1) await db.execute('DELETE FROM providers WHERE id=$1', [ref.providerId]);
+    return cleanupId;
+  });
+  await ctx.providers.reload();
+  if (cleanupId) await retrySecretDeletions(ctx, deleteSecret, [cleanupId]);
+}

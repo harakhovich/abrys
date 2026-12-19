@@ -1,0 +1,220 @@
+import {
+  recoverPdfImports,
+  chatBook,
+  listChats,
+  deleteChat,
+  suggestChatTitle,
+  updateChat,
+  messageSources,
+  activeMessages,
+  resumeIndexQueue,
+  readerFor,
+  createRegistry,
+  projectMaterials,
+  setProjectChatModel,
+  tavilySearch,
+  readContextConfig,
+  MockProvider,
+  saveEmbeddingModel,
+  testEmbeddingConnection,
+  recoverStreaming,
+  renameProfile,
+  deleteAccount,
+  type ConfiguredModel,
+  type CoreCtx,
+  type ModelRef,
+} from '@abrys/core';
+import { browserFiles, clearTauriFiles, tauriFiles } from './platform/files';
+import { memoryKeychain, tauriDeleteSecret, tauriGetSecret, tauriSetSecret } from './platform/keychain';
+import { connectionTestDeps } from './platform/connectionTest';
+import { loadNativeIcons } from './platform/icons';
+import { parseResponseTokenLimit } from './platform/responseLimit';
+import { useStreaming } from './stores/streaming';
+import { APP_ID } from './brand';
+
+export let ctx: CoreCtx;
+
+export const isMockMode = import.meta.env.VITE_MOCK === '1';
+
+export function saveProfileName(name: string) {
+  return renameProfile(ctx, name);
+}
+
+let clearLocalFiles: () => Promise<void>;
+
+export async function resetLocalProfile() {
+  for (const stream of Object.values(useStreaming.getState().byThread)) stream?.controller.abort();
+  await deleteAccount(ctx, {
+    deleteSecret: isMockMode ? memoryKeychain.deleteSecret : tauriDeleteSecret,
+    clearFiles: clearLocalFiles,
+    async resetDatabase() {
+      if (isMockMode) {
+        const { resetWasmSql } = await import('./platform/wasmSql');
+        await resetWasmSql();
+      } else {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('reset_database');
+      }
+    },
+  });
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(`${APP_ID}.`)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Web storage may be unavailable; the account database is already gone.
+  }
+}
+
+export function selectProjectModel(projectId: string, ref: ModelRef | null, role: 'chat' | 'thread' = 'chat') {
+  return setProjectChatModel(ctx.db, projectId, ref, ctx.now().toISOString(), role);
+}
+
+export function sourceForChat(chatId: string) {
+  return chatBook(ctx.db, chatId);
+}
+
+export function projectChats(projectId: string) {
+  return listChats(ctx.db, projectId);
+}
+
+export function removeConversation(chatId: string) {
+  return deleteChat(ctx, chatId);
+}
+
+export function reader(projectId: string, materialId: string) {
+  return readerFor(ctx, projectId, materialId);
+}
+
+export function sourcesForMessage(id: string) {
+  return messageSources(ctx, id);
+}
+
+export function discussionMessages(threadId: string) {
+  return activeMessages(ctx, threadId);
+}
+
+type EmbeddingDraft = {
+  endpoint: string;
+  deployment: string;
+  apiKey: string;
+  kind?: 'azure_openai' | 'openai_compatible';
+};
+
+export async function checkEmbeddingModel(draft: EmbeddingDraft | ConfiguredModel) {
+  const deps = await connectionTestDeps();
+  const saved = 'providerId' in draft;
+  if (saved && !isMockMode) {
+    const started = Date.now();
+    const model = await ctx.providers.embedding();
+    if (model?.id !== draft.providerId || model.modelId !== draft.modelId) {
+      return { ok: false, latencyMs: Date.now() - started, error: { code: 'not_found' as const, message: 'Embedding model unavailable', retryable: false } };
+    }
+    const [vector] = await model.embed(['ping'], 'query');
+    if (!vector || vector.length !== model.dim || !vector.every(Number.isFinite)) {
+      throw new Error('Invalid embedding response');
+    }
+    return { ok: true, latencyMs: Date.now() - started, dimension: model.dim, error: undefined };
+  }
+  const endpoint = saved ? draft.baseUrl : draft.endpoint;
+  const kind = saved ? draft.providerKind : draft.kind;
+  return testEmbeddingConnection(ctx, {
+    source: 'draft',
+    providerId: saved ? draft.providerId : crypto.randomUUID(),
+    endpoint: kind === 'azure_openai' ? endpoint.replace(/\/openai\/v1\/?$/i, '') : endpoint,
+    modelId: saved ? draft.modelId : draft.deployment,
+    apiKey: saved ? await deps.getSecret(draft.providerId) ?? '' : draft.apiKey,
+    kind: kind === 'openai_compatible' ? kind : 'azure_openai',
+  }, deps);
+}
+
+export async function configureEmbeddingModel(input: EmbeddingDraft) {
+  const providerId = crypto.randomUUID();
+  const probe = await checkEmbeddingModel(input);
+  if (!probe.ok || !('dimension' in probe) || !probe.dimension) return probe;
+  if (isMockMode) await memoryKeychain.setSecret(providerId, input.apiKey.trim()); else await tauriSetSecret(providerId, input.apiKey.trim());
+  let ref;
+  try {
+    ref = await saveEmbeddingModel(ctx, { id: providerId, ...(input.kind ? { kind: input.kind } : {}), endpoint: input.endpoint, deployment: input.deployment, dimension: probe.dimension, hasSecret: true, onlyIfUnset: true });
+  } catch (error) {
+    try { if (isMockMode) await memoryKeychain.deleteSecret(providerId); else await tauriDeleteSecret(providerId); } catch { /* best-effort rollback of this fresh credential */ }
+    throw error;
+  }
+  const indexing = ctx.providers.reload().then(() => resumeIndexQueue(ctx));
+  void indexing.catch(() => undefined);
+  return { ...probe, ref, indexing };
+}
+
+export function renameConversation(chatId: string, title: string) {
+  return updateChat(ctx.db, chatId, { title, titleSource: 'user', now: ctx.now().toISOString() });
+}
+
+export function nameConversation(chatId: string) {
+  return suggestChatTitle(ctx, chatId);
+}
+
+export function materialsFor(projectId: string) {
+  return projectMaterials(ctx, projectId, async (url, init) => {
+    const request = isMockMode ? fetch : (await import('@tauri-apps/plugin-http')).fetch;
+    return request(url, init);
+  });
+}
+
+let opening: Promise<CoreCtx> | null = null;
+
+export function initApp(): Promise<CoreCtx> {
+  void loadNativeIcons();
+  opening ??= openApp().catch((error: unknown) => {
+    opening = null;
+    throw error;
+  });
+  return opening;
+}
+
+async function openApp(): Promise<CoreCtx> {
+  if (import.meta.env.VITE_MOCK === '1') {
+    const { openWasmSql } = await import('./platform/wasmSql');
+    const db = await openWasmSql();
+    const { mockWebSearch } = await import('./platform/mockWebSearch');
+    const files = browserFiles();
+    clearLocalFiles = files.clear;
+    ctx = {
+      webSearch: mockWebSearch,
+      db,
+      providers: MockProvider.registry({ script: 'echo', tools: true, vision: true }),
+      files,
+      now: () => new Date(),
+    };
+  } else {
+    clearLocalFiles = clearTauriFiles;
+    const { openTauriSql } = await import('./platform/tauriSql');
+    const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
+    const db = await openTauriSql();
+    // tauri-plugin-sql already applied packages/core/migrations. Calling core migrate() again
+    // would re-run CREATE TABLE statements because the plugin tracks versions in its own table.
+    const providers = await createRegistry(
+      db,
+      { fetch: tauriFetch, getSecret: tauriGetSecret },
+      {
+        maxOutputTokens: parseResponseTokenLimit(import.meta.env.LLM_MAX_OUTPUT_TOKENS),
+      },
+    );
+    ctx = {
+      db,
+      providers,
+      webSearch: tavilySearch({ fetch: tauriFetch, getSecret: tauriGetSecret }),
+      files: tauriFiles,
+      now: () => new Date(),
+    };
+  }
+  ctx.extractPdf = async (bytes, signal) => (await import('./platform/pdfReader')).extractPdf(bytes, signal);
+  ctx.config = readContextConfig({ CHAT_RECENT_MESSAGES: import.meta.env.CHAT_RECENT_MESSAGES });
+  if (!window.location.pathname.startsWith('/artifacts/')) {
+    await recoverStreaming(ctx.db);
+    await recoverPdfImports(ctx);
+    void resumeIndexQueue(ctx).catch(() => undefined);
+  }
+  return ctx;
+}
+
+export { memoryKeychain };

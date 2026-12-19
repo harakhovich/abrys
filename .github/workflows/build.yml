@@ -1,0 +1,104 @@
+name: Desktop builds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # 02:00 in Prague in winter, 03:00 in summer.
+    - cron: '0 1 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Check whether a build is needed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - name: Check recent commits for nightly builds
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != "schedule" ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          since="$(date -u -d '24 hours ago' +%FT%TZ)"
+          count="$(gh api --method GET "repos/$GH_REPO/commits" \
+            --raw-field "sha=$COMMIT_SHA" --raw-field "since=$since" \
+            --raw-field per_page=1 --jq 'length')"
+          if [[ "$count" -gt 0 ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "No commits in the last 24 hours; nightly build skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  macos:
+    name: macOS (Apple Silicon + Intel)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - name: Build universal macOS installer
+        # Keep the app bundle too: a DMG-only build removes it before verification.
+        run: bun run --filter @abrys/desktop tauri build --ci --target universal-apple-darwin --bundles app,dmg -- --locked
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+      - name: Verify application and checksum installer
+        working-directory: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+        run: |
+          lipo macos/Abrys.app/Contents/MacOS/abrys -verify_arch arm64 x86_64
+          codesign --verify --deep --strict macos/Abrys.app
+          cd dmg
+          shasum -a 256 ./*.dmg > SHA256SUMS.txt
+      - name: Upload macOS installer
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: Abrys-macOS-universal-${{ github.sha }}
+          path: |
+            apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Download instructions
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### Abrys for macOS
+          [Download the universal installer]($ARTIFACT_URL) (Apple Silicon and Intel).
+
+          Extract the artifact ZIP, open the DMG, and drag Abrys into Applications.
+          Artifacts are retained for 30 days and require GitHub sign-in to download.
+
+          This build uses ad-hoc signing and is not notarized by Apple. macOS may require
+          an explicit approval in System Settings → Privacy & Security on first launch.
+          EOF

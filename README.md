@@ -1,0 +1,200 @@
+# Abrys
+
+[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](LICENSE.md) [![Core](https://github.com/harakhovich/abrys/actions/workflows/ci.yml/badge.svg)](https://github.com/harakhovich/abrys/actions/workflows/ci.yml) [![Desktop build](https://github.com/harakhovich/abrys/actions/workflows/build.yml/badge.svg)](https://github.com/harakhovich/abrys/actions/workflows/build.yml)
+
+### Read deeply. Ask freely. Keep every answer attached to its source.
+
+Abrys is a local-first desktop tutor for people who learn from books, papers, and notes. It combines a real document reader, source-grounded chat, and Slack-style side discussions, so a question never pulls you out of what you are reading.
+
+Most AI chat tools treat a book as a file to summarize. Abrys treats it as a place to work. You read the page, select the sentence that confuses you, ask about it, and keep the discussion beside the text. The main conversation stays clean; the evidence stays one click away.
+
+<!-- Add a 16:9 screenshot here: reader with a cited answer and an open side discussion. -->
+
+## Built for
+
+- **Students working through a textbook.** Keep the chapter open, ask about the step that does not make sense, and return to the page without losing the thread.
+- **Self-learners who read across sources.** Project memory, hybrid search, and saved citations keep months of notes usable.
+- **Anyone who reads dense material.** Papers, specifications, and long reports become a workspace instead of an attachment.
+
+If you have ever lost your place because an answer opened in another tab, this is for you.
+
+## Why it feels different
+
+- **The source is the interface.** PDFs, Markdown, text, and images open in a reader with search, zoom, rotation, and passage selection. Questions can be about the whole document or about the exact sentence under your cursor.
+- **Answers have receipts.** A reply can point to a page, a passage, or a web source. Click the citation to return to the evidence. Saved citations keep a snapshot when the original file is removed.
+- **Discussions stay where they started.** A thread is anchored to a message, a selected fragment, or a page region. It opens in a side panel, keeps its own context, and can be merged back as a summary.
+- **Long projects stay coherent.** A layered context manager fits system rules, project memory, summaries, retrieved sources, and recent turns into the model window. Old turns are compacted, never silently deleted.
+- **The conversation becomes a document.** Turn a long chat and its side discussions into a Markdown or PDF document, then continue it as the project grows.
+- **Your models, your keys, your disk.** Bring Azure OpenAI or any OpenAI-compatible endpoint. Learning data stays in local SQLite; API keys stay in the OS keychain.
+
+## The loop that matters
+
+1. **Add a source.** Drop a PDF, Markdown file, text file, or image into a project.
+2. **Read it properly.** Search, zoom, rotate, and select text or a page region.
+3. **Ask in place.** Ask the document a question, or open a discussion on the exact passage.
+4. **Follow the evidence.** Jump from a citation to the page, then back to the answer.
+5. **Keep what matters.** Merge a side discussion into the main chat as a short summary.
+6. **Make something durable.** Create a document from the conversation and continue it later.
+
+That loop is the product. Everything else supports it.
+
+## A reader, not a preview
+
+- PDF.js rendering with page geometry, text selection, search, zoom, and rotation.
+- Markdown and TXT with the same typography and formula rendering as chat.
+- Images are stored; a selected page region can be sent to a vision-capable model.
+- A fixed discussion rail in the margin keeps page discussions visible while you scroll.
+- Citations open the exact page or selection, with a saved fallback if the source is gone.
+- One document can have several conversations, with a switcher inside its Chat tab.
+
+## Discussions without the mess
+
+- Start a side chat from any message, selected fragment, or page region.
+- Threads open in a right-hand panel and keep their own history, drafts, and unread state.
+- The thread hub shows every discussion attached to one message.
+- Merge a thread into the main chat as a short summary when the conclusion matters.
+- The main conversation keeps its reading position when a panel opens.
+
+## Chat that respects the source
+
+- A document chat answers across the whole book with scoped retrieval.
+- Hybrid search combines full-text and embeddings when an embedding model is configured.
+- Answers keep document citations and web sources visually separate.
+- Optional Tavily web search lets the model check current facts without turning the app into a browser.
+- The model receives sources as untrusted text and is asked to separate quotation, claim, inference, and critique.
+
+## Context that survives a long project
+
+- Context is assembled in layers: system prompt, project memory, summaries, retrieved sources, recent turns.
+- Items are never cut in half. Pinned items are never evicted.
+- Old turns are replaced by a summary, not deleted. The originals remain in the database.
+- Above the composer, an estimate shows the active conversation's token count.
+- Each request stores a snapshot of what was included and what was dropped.
+
+## From conversation to document
+
+- Generate a Markdown or PDF document from the main chat and its side chats.
+- Long conversations are processed in batches with a rolling summary.
+- The generated document is saved as parts with source references; **Continue document** adds new material.
+- Documents open separately from the chat, so the conversation stays usable.
+
+## Models without lock-in
+
+- **Azure OpenAI** with your own resource and deployments.
+- **Any OpenAI-compatible endpoint**: Nebius, OpenAI, CoreWeave, Ollama, LM Studio, and others.
+- Separate roles for chat, fast background work, and embeddings.
+- Optional vision input for models that support images.
+- Optional Tavily key for web search.
+- No bundled keys, no proxy, no usage markup.
+
+## Local-first by architecture
+
+- Chats, projects, materials, page geometry, citations, and settings live in SQLite and files on the device.
+- API keys live in the OS keychain, never in the database, repository, logs, or `.env`.
+- No account, no server, no telemetry.
+- Model requests go only to the provider you configure. The app does not send your library anywhere else.
+
+## Built for study, not just chat
+
+- LaTeX through KaTeX, GFM tables, and syntax-highlighted code.
+- Mermaid diagrams, Vega-Lite charts, and function plots rendered locally with strict security settings.
+- Streaming answers with a readable display queue and safe rendering of unfinished blocks.
+- Message versions for edits and regenerations.
+- A knowledge map that extracts concepts from a lesson and lets you confirm or reject them.
+- Interface languages: English, Russian, and Czech; light, dark, and system themes.
+
+## Status
+
+The macOS app is usable. Windows and Linux build from source. The macOS installer is ad-hoc signed and not notarized.
+
+**Not shipped yet:** OCR for scans, backup/export, in-app MLX inference, and a remote backend for sync or sharing. The roadmap is in [docs/design/Risks/Roadmap.md](docs/design/Risks/Roadmap.md); local inference is described in [docs/roadmap/Local%20Inference.md](docs/roadmap/Local%20Inference.md).
+
+## Install
+
+### Download the macOS app
+
+On every push to `main`, the [Desktop builds](https://github.com/harakhovich/abrys/actions/workflows/build.yml) workflow builds a universal `.dmg` for Apple Silicon and Intel. Open a successful run → **Artifacts** → `Abrys-macOS-universal-<commit>`, download and unzip the ZIP, then open the DMG and drag Abrys to Applications. The artifact also contains `SHA256SUMS.txt`.
+
+CI uses an ad-hoc signature, without an Apple Developer ID or notarization. On first launch, macOS may require confirmation in **System Settings → Privacy & Security**.
+
+### Build from source
+
+Requirements: Bun ≥ 1.4, Rust ≥ 1.90, and the Tauri 2 system dependencies.
+
+```bash
+git clone https://github.com/harakhovich/abrys.git && cd abrys
+bun install
+cp .env.example .env                 # dev flags; no secrets in the repo
+bun run dev                          # Tauri desktop; first Rust build takes a few minutes
+```
+
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+- **Windows:** Microsoft C++ Build Tools, WebView2 Runtime, MSVC Rust toolchain.
+- **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`; for the keychain, a running Secret Service (GNOME Keyring or KWallet).
+
+### Try the browser demo
+
+```bash
+VITE_MOCK=1 bun run dev:web
+```
+
+`MockProvider` replies deterministically and SQLite runs in wasm. No keys, no Rust, no network.
+
+## Connect a model
+
+1. Open **Settings → Models → Add model**.
+2. Choose Azure OpenAI or an OpenAI-compatible endpoint.
+3. Enter the base URL, model or deployment ID, and key.
+4. Run **Test connection** before saving.
+
+The first model becomes the default. Add a separate embeddings model to enable semantic search. Add a Tavily key in **Settings → Web Search** if you want the model to search the web.
+
+By default the app does not send `max_tokens` or `max_completion_tokens`. To set an optional ceiling:
+
+```bash
+LLM_MAX_OUTPUT_TOKENS=8192 bun run dev
+```
+
+This is a build-time Vite setting; an installed app needs a new frontend build to change it.
+
+## Tests
+
+```bash
+bun run check                    # lint + typecheck + unit tests
+bun run e2e                      # Playwright in VITE_MOCK mode
+bun run release:check            # PDF import, citation, and side-chat gate
+bun apps/cli/src/main.ts demo    # headless core demo
+```
+
+## Documentation
+
+- [Design specification](docs/design/Home.md) — product behavior and architecture rules
+- [Local inference roadmap](docs/roadmap/Local%20Inference.md) — planned MLX support
+- [Implementation deviations](docs/DEVIATIONS.md)
+- [Architecture](ARCHITECTURE.md) · [UI contracts](DESIGN.md) · [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## Contributing
+
+Abrys is built in the open with AI-assisted development. Issues, small PRs, and provider adapters are welcome. Tests never hit the network or require real keys.
+
+<details>
+<summary>Common issues</summary>
+
+| Symptom | Solution |
+|---|---|
+| `webkit2gtk-4.1 not found` (Linux) | install the packages from Requirements |
+| `Secret Service not available` (Linux) | start `gnome-keyring-daemon` or install KWallet; CI builds use the `memory-keychain` feature |
+| 401 from Azure | the key belongs to a different resource; check the endpoint and key |
+| 404 from Azure | use the deployment name, not the model name |
+| 429 from Azure | the deployment's TPM/RPM quota was reached; the app retries |
+| `bun install` fails on Windows | update Bun and run outside a OneDrive path |
+| Slow Rust build | Cargo is cached; CI uses `Swatinem/rust-cache` |
+
+</details>
+
+## License
+
+[FSL-1.1-MIT](LICENSE.md) — Functional Source License 1.1 with MIT future. Copyright 2026 Maksim Harakhovich.
+
+Personal, research, education, and internal commercial use are allowed. Competing products and services are not. Every release becomes MIT two years after publication. This is source-available, not OSI open source.

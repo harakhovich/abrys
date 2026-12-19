@@ -1,0 +1,183 @@
+export const version = '0.1.0';
+
+export type { SqlDriver, SqlValue } from './db/sqlDriver';
+export { migrate, type MigrationStep } from './db/migrate';
+export { tx } from './db/tx';
+export type { CoreCtx } from './ctx';
+export type { FileStore } from './files/memoryFiles';
+export { memoryFileStore } from './files/memoryFiles';
+
+export type {
+  LearnerProfile,
+  Project,
+  Chat,
+  Thread,
+  Message,
+  MessageKind,
+  Locale,
+  Direction,
+  ThreadKind,
+  StyleOp,
+  AnchorType,
+} from './domain/types';
+
+export {
+  createProject,
+  moveChat,
+  createChat,
+  deleteProject,
+  getChat,
+  getMessage,
+  getProject,
+  listProjects,
+  listMessages,
+  updateChat,
+  updateProject,
+  deleteChat,
+  sendMessage,
+  regenerate,
+  editUserMessage,
+  activeMessages,
+  messageVersions,
+  activateVersion,
+  setPinned,
+  lastAssistantMessageId,
+  recoverStreaming,
+  type SendEvent,
+} from './chats/chatService';
+export {
+  openThread,
+  closeThread,
+  reopenThread,
+  deleteThread,
+  listThreads,
+  listChatThreads,
+  threadCountsFor,
+  markThreadRead,
+  markChatRead,
+  summaryQueue,
+  mainThreadId,
+} from './chats/threads';
+export { looksLikeProblem, repairFragment } from './chats/anchors';
+export { compactChat } from './compaction/compact';
+export { rollSummary, supersedeSummary, reviseSummariesForMessage } from './compaction/rolling';
+export { extractMemory, confirmMemory, listMemory, type MemoryItem } from './projects/memory';
+export { createKnowledgeNote } from './materials/knowledgeNote';
+export { ingestMaterial, reindexMaterial, deleteMaterial, FILE_LIMIT, type IngestSource, type IngestResult } from './materials/ingest';
+export { chunkPages } from './materials/chunker';
+export { parseByName, parseMarkdown, parsePdf, htmlToMarkdown } from './materials/parse';
+export { hybridSearch, indexChunkVector, type SearchHit } from './search/hybrid';
+export { parseCitations, saveCitations } from './search/citations';
+export { encodeVec, decodeVec, cosine, knn } from './search/vectors';
+export {
+  parseMapExtract,
+  applyMapExtract,
+  setConceptVerification,
+  listConcepts,
+  listMaps,
+  ensureSeedMap,
+} from './map/extract';
+
+export {
+  assembleContext,
+  inputBudget,
+  ContextTooSmallError,
+  type Item,
+  type ContextSnapshot,
+  type LayerId,
+  type Summarize,
+  type RetrievalMode,
+} from './context/assembleContext';
+export { estimateTokens, countTokens, estimateThreadTokens } from './context/tokens';
+export { buildTurnContext } from './context/buildTurn';
+export { readContextConfig, DEFAULT_RECENT_MESSAGES, type ContextConfig } from './context/config';
+export { saveSnapshot, readSnapshot } from './context/snapshot';
+export { ancestorPath } from './context/threadPath';
+
+export type {
+  LLMProvider,
+  EmbeddingProvider,
+  ChatRequest,
+  ChatMessage,
+  ChatChunk,
+  ToolCall,
+  ToolDefinition,
+  LLMError,
+  ModelCapabilities,
+  ProviderDeps,
+} from './llm/types';
+export { complete, LLMRequestError } from './llm/types';
+export { AzureOpenAIProvider, AzureEmbeddingProvider, azureUrl, buildAzureChatBody } from './llm/azureOpenAI';
+export { buildResponsesBody, readResponsesStream } from './llm/responses';
+export { OpenAICompatibleProvider } from './llm/openaiCompatible';
+export { MockProvider } from './llm/mock';
+export { HashEmbedding } from './llm/hashEmbedding';
+export { createRegistry, mockRegistry, ModelUnavailableError } from './llm/registry';
+export type { ProviderRegistry, ModelRole, ModelRef, Resolved } from './llm/registry';
+export { projectOverrides } from './llm/modelOverrides';
+export { setProjectChatModel } from './db/repos/projectsRepo';
+export { parseSse } from './llm/sse';
+export { toLLMError } from './llm/errors';
+
+export {
+  ensureProfile,
+  readProfile,
+  renameProfile,
+  completeOnboarding,
+  onboardingComplete,
+  deleteAccount,
+} from './profile/profile';
+export { renderTutorSystemPrompt } from './prompts/tutor';
+export { renderTurn, threadInstruction } from './prompts/turn';
+export { renderFormattingContract, FORMATTING_CONTRACT, FORMATTING_CONTRACT_BRIEF } from './prompts/formattingContract';
+export { renderSummaryPrompt, renderTitlePrompt, renderCompactionPrompt } from './prompts/tasks';
+export {
+  validateAzureProvider,
+  validateCompatibleProvider,
+  providerErrorCopy,
+  azureProviderSchema,
+} from './settings/providerConfig';
+export {
+  saveAzureProvider,
+  saveEmbeddingModel,
+  saveEmbeddingModel as saveAzureEmbeddingModel,
+  saveCompatibleProvider,
+  listConfiguredProviders,
+  setModelRole,
+  readModelRoles,
+} from './settings/saveProvider';
+export { testEmbeddingConnection } from './settings/testConnection';
+export { parseBlocks, diagramValid, type RenderBlock } from './render/blocks';
+export { extractTexFormulas, type TexFormula } from './render/texPreview';
+export { prepareMarkdown } from './render/markdownSource';
+export { ulid } from './domain/ulid';
+export { listChats } from './db/repos/chatsRepo';
+export { readerFor, chatBook, findMatches, locateExcerpt, quotation, selectionPage, type DocumentDraft, type Discussion, type ReadingState, type PageRange, type Rectangle, type Selection as BookSelection } from './materials/reader';
+export { listMaterials } from './db/repos/materialsRepo';
+export { projectMaterials, materialFileExtensions } from './materials/projectMaterials';
+export { listSelectableModels, listConfiguredModels, type ConfiguredModel } from './db/repos/providersRepo';
+export { deleteConfiguredModel } from './settings/deleteModel';
+export { testModelConnection, type ConnectionTestInput } from './settings/testConnection';
+export { compatibleModelConfig, providerNameFromUrl } from './settings/connectionConfig';
+export { setDefaultChatModel } from './settings/defaultModel';
+export { listPendingSecretDeletions, retrySecretDeletions } from './settings/secretCleanup';
+export { getMainThread, getThread } from './db/repos/threadsRepo';
+export { getSetting, setSetting } from './db/repos/settingsRepo';
+
+export { setMessageExcluded, deleteMessage } from './chats/messageControls';
+
+export { mergeThread } from './chats/mergeThread';
+
+export { createChatStudyNote, listChatStudyNotes, getStandaloneChatStudyNote, isDocumentSourceAvailable } from './materials/chatStudyNote';
+export { generateConversationDocument } from './materials/documents/generate';
+export { getConversationDocument, listConversationDocumentParts, getConversationArtifact, deleteConversationDocumentPart, exportConversationDocumentPdf } from './materials/documents/store';
+export { DocumentGenerationError, type DocumentPart, type DocumentArtifact, type DocumentState, type ChapterSummary } from './materials/documents/types';
+
+export { tavilySearch, TAVILY_SECRET_ID, SEARCH_LIMITS, webSources, httpUrl, type WebSearch, type WebSearchResult, type WebSource } from './web/search';
+export type { SearchNotice, SearchPhase } from './web/chatWithSearch';
+export { readWebSearchSettings, readWebSearchKeyPreview, saveWebSearchKey, setWebSearchEnabled, deleteWebSearchKey } from './settings/webSearch';
+
+export { messageSources } from './search/citations';
+export { recoverPdfImports, resumeIndexQueue } from './materials/ingest';
+
+export { suggestChatTitle } from './chats/chatTitle';
