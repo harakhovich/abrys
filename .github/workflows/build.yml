@@ -90,9 +90,10 @@ jobs:
 
       - name: Create the signing keychain
         run: |
-          CERT_PATH="$RUNNER_TEMP/marginalia.p12"
-          KEYCHAIN_PATH="$RUNNER_TEMP/marginalia-build.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/abrys.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/abrys-build.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
           echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
           echo -n "$MACOS_CERTIFICATE_P12" | base64 -D -o "$CERT_PATH"
@@ -109,7 +110,7 @@ jobs:
 
       - name: Trust the code-signing certificate
         run: |
-          CERT_PATH="$RUNNER_TEMP/marginalia.p12"
+          CERT_PATH="$RUNNER_TEMP/abrys.p12"
           echo -n "$MACOS_CERTIFICATE_P12" | base64 -D -o "$CERT_PATH"
           /usr/bin/openssl pkcs12 -in "$CERT_PATH" -clcerts -nokeys \
             -passin pass:"$MACOS_CERTIFICATE_PASSWORD" -out "$RUNNER_TEMP/marginalia.crt"
@@ -158,12 +159,21 @@ jobs:
           UPDATES_MLDSA_PRIVATE_KEY: ${{ secrets.UPDATES_MLDSA_PRIVATE_KEY }}
         run: |
           export BUILD_DATE="$(date -u +%F)"
-          # macOS ships LibreSSL, which has no ML-DSA; OpenSSL 3.5+ signs with it.
-          MLDSA_OPENSSL="$HOME/.local/opt/openssl-mldsa/bin/openssl"
-          if [[ ! -x "$MLDSA_OPENSSL" ]]; then
-            brew install openssl@3.5
-            MLDSA_OPENSSL="$(brew --prefix openssl@3.5)/bin/openssl"
+          # macOS ships LibreSSL without ML-DSA. Probe candidates and keep the first one that signs with mldsa65.
+          pick_openssl() {
+            for candidate in "$(brew --prefix openssl@3 2>/dev/null)/bin/openssl" "$(brew --prefix openssl 2>/dev/null)/bin/openssl"; do
+              if [[ -x "$candidate" ]] && "$candidate" genpkey -algorithm mldsa65 -out /dev/null 2>/dev/null; then
+                echo "$candidate"; return 0
+              fi
+            done
+            return 1
+          }
+          MLDSA_OPENSSL="$(pick_openssl || true)"
+          if [[ -z "$MLDSA_OPENSSL" ]]; then
+            brew install openssl@3
+            MLDSA_OPENSSL="$(pick_openssl)" || { echo "No OpenSSL with ML-DSA support found"; exit 1; }
           fi
+          echo "Using $MLDSA_OPENSSL for the lattice signature"
           echo "$UPDATES_MLDSA_PRIVATE_KEY" > "$RUNNER_TEMP/mldsa.pem"
           "$MLDSA_OPENSSL" dgst -sign "$RUNNER_TEMP/mldsa.pem" \
             -out macos/Abrys.app.tar.gz.mldsa.sig macos/Abrys.app.tar.gz
