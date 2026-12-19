@@ -88,29 +88,42 @@ jobs:
           bun scripts/ci/tauri-ci-config.mjs "$VERSION" "$config" > "$RUNNER_TEMP/tauri-ci.conf.json"
           echo "config=$RUNNER_TEMP/tauri-ci.conf.json" >> "$GITHUB_OUTPUT"
 
-      - name: Import code-signing certificate
-        id: signing
-        if: env.MACOS_CERTIFICATE_P12 != ''
+      - name: Create the signing keychain
         run: |
           CERT_PATH="$RUNNER_TEMP/marginalia.p12"
           KEYCHAIN_PATH="$RUNNER_TEMP/marginalia-build.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
           echo -n "$MACOS_CERTIFICATE_P12" | base64 -D -o "$CERT_PATH"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH" "$(security default-keychain | sed 's/^[ "]*//; s/[,"]*$//')"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          # A self-signed identity is untrusted by default; codesign refuses it without the codesigning trust.
-          # Register the trust before the identity lookup, or `find-identity -v` reports zero valid identities.
+          rm "$CERT_PATH"
+
+      - name: Add the keychain to the search path
+        run: |
+          security list-keychains -d user -s "$KEYCHAIN_PATH" /Users/runner/Library/Keychains/login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+
+      - name: Trust the code-signing certificate
+        run: |
+          CERT_PATH="$RUNNER_TEMP/marginalia.p12"
+          echo -n "$MACOS_CERTIFICATE_P12" | base64 -D -o "$CERT_PATH"
           /usr/bin/openssl pkcs12 -in "$CERT_PATH" -clcerts -nokeys \
             -passin pass:"$MACOS_CERTIFICATE_PASSWORD" -out "$RUNNER_TEMP/marginalia.crt"
-          security add-trusted-cert -p codeSign -k "$KEYCHAIN_PATH" "$RUNNER_TEMP/marginalia.crt"
+          # Admin-domain trust: user-domain trust can prompt for UI on headless runners.
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$KEYCHAIN_PATH" "$RUNNER_TEMP/marginalia.crt"
+          rm "$CERT_PATH" "$RUNNER_TEMP/marginalia.crt"
+
+      - name: Resolve the signing identity
+        id: signing
+        if: env.MACOS_CERTIFICATE_P12 != ''
+        run: |
           IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/^[[:space:]]*[0-9]+\)/{print $2; exit}')"
           if [[ -z "$IDENTITY" ]]; then echo "No codesigning identity found in the imported certificate"; exit 1; fi
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
-          rm "$CERT_PATH"
 
       - name: Build macOS installer (Apple Silicon)
         # Keep the app bundle too: a DMG-only build removes it before verification.
