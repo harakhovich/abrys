@@ -12,7 +12,7 @@
 //
 // Writes latest.json next to the signatures (or to MANIFEST_OUT when set).
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 
 function requireEnv(name) {
   const value = process.env[name];
@@ -49,6 +49,6 @@ const manifest = {
   platforms,
 };
 
-const outPath = process.env.MANIFEST_OUT ?? join(requireEnv('DARWIN_AARCH64_SIG'), '..', 'latest.json');
+const outPath = process.env.MANIFEST_OUT ?? join(dirname(requireEnv('DARWIN_AARCH64_SIG')), 'latest.json');
 writeFileSync(outPath, `${JSON.stringify(manifest, null, 2)}\n`);
 console.log(`Wrote ${outPath} for version ${version}`);

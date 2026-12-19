@@ -156,6 +156,7 @@ jobs:
           MANIFEST_URL_PREFIX: https://github.com/${{ github.repository }}/releases/download/v${{ steps.args.outputs.version }}
           DARWIN_AARCH64_SIG: macos/Abrys.app.tar.gz.sig
           DARWIN_ARTIFACT_NAME: Abrys.app.tar.gz
+          MANIFEST_OUT: latest.json
           UPDATES_MLDSA_PRIVATE_KEY: ${{ secrets.UPDATES_MLDSA_PRIVATE_KEY }}
         run: |
           export BUILD_DATE="$(date -u +%F)"
