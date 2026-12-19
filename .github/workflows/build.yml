@@ -9,7 +9,9 @@ on:
     - cron: '0 1 * * *'
 
 permissions:
-  contents: read
+  # `contents: write` publishes the release. Public repositories run Actions for free,
+  # including macOS runners; the commit check below keeps nightly runs to actual changes.
+  contents: write
 
 concurrency:
   group: desktop-build-${{ github.ref }}
@@ -52,8 +54,11 @@ jobs:
     if: needs.changes.outputs.build == 'true'
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -65,11 +70,62 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: bun install --frozen-lockfile
       - run: bun run check
+
+      - name: Decide build arguments
+        id: args
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          VERSION="2026.$(date -u +%m%d).${GITHUB_RUN_NUMBER}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          config="updater"
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            echo "updater=false" >> "$GITHUB_OUTPUT"
+            config="plain"
+            echo "Updater signing key is not configured; the build stays artifact-only." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "updater=true" >> "$GITHUB_OUTPUT"
+          fi
+          bun scripts/ci/tauri-ci-config.mjs "$VERSION" "$config" > "$RUNNER_TEMP/tauri-ci.conf.json"
+          echo "config=$RUNNER_TEMP/tauri-ci.conf.json" >> "$GITHUB_OUTPUT"
+
+      - name: Import code-signing certificate
+        id: signing
+        if: env.MACOS_CERTIFICATE_P12 != ''
+        run: |
+          CERT_PATH="$RUNNER_TEMP/marginalia.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/marginalia-build.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo -n "$MACOS_CERTIFICATE_P12" | base64 -D -o "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "$(security default-keychain | sed 's/^[ "]*//; s/[,"]*$//')"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          # A self-signed identity is untrusted by default; codesign refuses it without the codesigning trust.
+          # Register the trust before the identity lookup, or `find-identity -v` reports zero valid identities.
+          /usr/bin/openssl pkcs12 -in "$CERT_PATH" -clcerts -nokeys \
+            -passin pass:"$MACOS_CERTIFICATE_PASSWORD" -out "$RUNNER_TEMP/marginalia.crt"
+          security add-trusted-cert -p codeSign -k "$KEYCHAIN_PATH" "$RUNNER_TEMP/marginalia.crt"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/^[[:space:]]*[0-9]+\)/{print $2; exit}')"
+          if [[ -z "$IDENTITY" ]]; then echo "No codesigning identity found in the imported certificate"; exit 1; fi
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+          rm "$CERT_PATH"
+
       - name: Build universal macOS installer
         # Keep the app bundle too: a DMG-only build removes it before verification.
-        run: bun run --filter @abrys/desktop tauri build --ci --target universal-apple-darwin --bundles app,dmg -- --locked
+        run: |
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          bun run --filter @abrys/desktop tauri build --ci --target universal-apple-darwin --bundles app,dmg \
+            --config "${{ steps.args.outputs.config }}" -- --locked
         env:
-          APPLE_SIGNING_IDENTITY: '-'
+          APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity || '-' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
       - name: Verify application and checksum installer
         working-directory: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
         run: |
@@ -77,9 +133,51 @@ jobs:
           codesign --verify --deep --strict macos/Abrys.app
           cd dmg
           shasum -a 256 ./*.dmg > SHA256SUMS.txt
+
+      - name: Compose update manifest
+        if: steps.args.outputs.updater == 'true'
+        working-directory: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+        env:
+          APP_VERSION: ${{ steps.args.outputs.version }}
+          COMMIT_SHA: ${{ github.sha }}
+          MANIFEST_URL_PREFIX: https://github.com/${{ github.repository }}/releases/download/v${{ steps.args.outputs.version }}
+          DARWIN_AARCH64_SIG: macos/Abrys.app.tar.gz.sig
+          DARWIN_X86_64_SIG: macos/Abrys.app.tar.gz.sig
+          DARWIN_ARTIFACT_NAME: Abrys.app.tar.gz
+          UPDATES_MLDSA_PRIVATE_KEY: ${{ secrets.UPDATES_MLDSA_PRIVATE_KEY }}
+        run: |
+          export BUILD_DATE="$(date -u +%F)"
+          # macOS ships LibreSSL, which has no ML-DSA; OpenSSL 3.5+ signs with it.
+          MLDSA_OPENSSL="$HOME/.local/opt/openssl-mldsa/bin/openssl"
+          if [[ ! -x "$MLDSA_OPENSSL" ]]; then
+            brew install openssl@3.5
+            MLDSA_OPENSSL="$(brew --prefix openssl@3.5)/bin/openssl"
+          fi
+          echo "$UPDATES_MLDSA_PRIVATE_KEY" > "$RUNNER_TEMP/mldsa.pem"
+          "$MLDSA_OPENSSL" dgst -sign "$RUNNER_TEMP/mldsa.pem" \
+            -out macos/Abrys.app.tar.gz.mldsa.sig macos/Abrys.app.tar.gz
+          rm "$RUNNER_TEMP/mldsa.pem"
+          export MLDSA_SIG_PATH=macos/Abrys.app.tar.gz.mldsa.sig
+          bun "$GITHUB_WORKSPACE/scripts/compose-updates-manifest.mjs"
+          test -f latest.json
+
+      - name: Publish release
+        if: steps.args.outputs.updater == 'true'
+        working-directory: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ steps.args.outputs.version }}
+        run: |
+          gh release create "v$APP_VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Abrys $APP_VERSION" \
+            --notes "Automated stable build of commit $GITHUB_SHA. The app updates itself from this channel." \
+            --latest \
+            latest.json macos/Abrys.app.tar.gz macos/Abrys.app.tar.gz.sig dmg/*.dmg dmg/SHA256SUMS.txt
+
       - name: Upload macOS installer
         id: upload
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: Abrys-macOS-universal-${{ github.sha }}
           path: |
@@ -88,9 +186,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
       - name: Download instructions
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          UPDATER: ${{ steps.args.outputs.updater }}
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           ### Abrys for macOS
@@ -98,7 +198,17 @@ jobs:
 
           Extract the artifact ZIP, open the DMG, and drag Abrys into Applications.
           Artifacts are retained for 30 days and require GitHub sign-in to download.
+          EOF
+          if [[ "$UPDATER" == "true" ]]; then
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+
+          A public release is also published with the signed update manifest, so existing
+          installs check, download, and install this build on their own.
+          EOF
+          else
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
 
           This build uses ad-hoc signing and is not notarized by Apple. macOS may require
           an explicit approval in System Settings → Privacy & Security on first launch.
           EOF
+          fi

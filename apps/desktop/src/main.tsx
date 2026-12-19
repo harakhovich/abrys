@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { initApp } from './app';
 import { router } from './router';
 import { SessionProvider } from './session';
+import { useUpdates } from './stores/updates';
 import '@fontsource/jetbrains-mono/400.css';
 import 'katex/dist/katex.min.css';
 import './styles/globals.css';
@@ -28,6 +29,7 @@ function Boot() {
       .catch((error: unknown) => {
         setState({ ready: true, profile: null, error: error instanceof Error ? error.message : String(error) });
       });
+    void useUpdates.getState().initialize();
   }, []);
   if (state.error) return <div className="boot">{state.error}</div>;
   return (

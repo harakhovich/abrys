@@ -113,9 +113,13 @@ The macOS app is usable. Windows and Linux build from source. The macOS installe
 
 ### Download the macOS app
 
-On every push to `main`, the [Desktop builds](https://github.com/harakhovich/abrys/actions/workflows/build.yml) workflow builds a universal `.dmg` for Apple Silicon and Intel. Open a successful run → **Artifacts** → `Abrys-macOS-universal-<commit>`, download and unzip the ZIP, then open the DMG and drag Abrys to Applications. The artifact also contains `SHA256SUMS.txt`.
+Every stable build is published on the [Releases](https://github.com/harakhovich/abrys/releases/latest) page together with the signed update manifest, so existing installs can update themselves. Releases are also produced by the [Desktop builds](https://github.com/harakhovich/abrys/actions/workflows/build.yml) workflow: it builds a universal `.dmg` for Apple Silicon and Intel on push to `main`, on demand, and nightly at 01:00 UTC when commits exist in the last 24 hours. The version is the release date plus the run number, for example `2026.1218.421`; there are no beta or prerelease channels.
 
-CI uses an ad-hoc signature, without an Apple Developer ID or notarization. On first launch, macOS may require confirmation in **System Settings → Privacy & Security**.
+CI signs every build with one self-signed certificate, without an Apple Developer ID or notarization. On first launch, macOS may require approval: right-click the app → Open, or **System Settings → Privacy & Security** → Open Anyway. That approval happens once; later updates through the app keep the same signature identity, so the Keychain and permission grants survive. [macOS signing limitations](https://v2.tauri.app/distribute/sign/macos/).
+
+## Updates
+
+The app checks for updates at startup when the last check is older than 24 hours. The macOS app menu has "Check for Updates…"; after the check it becomes "Download Update" and then "Restart to Update". Settings → Updates shows the same state, the current version, and a "Download updates automatically" checkbox: with it on, a new version is downloaded and installed on its own and starts on the next restart. Updates are verified with two independent signatures — minisign (Ed25519) and ML-DSA-65 (lattice-based, FIPS 204); a failed verification keeps the installed version. The manifest may also carry a kill switch that moves users off a broken build; it stays empty until needed ([ADR-026](docs/design/Decisions/ADR-026%20Auto-Update%20and%20Release%20Channels.md)). The full user-facing description of install and updates lives in [the design note](docs/design/Architecture/Install%20and%20updates.md).
 
 ### Build from source
 

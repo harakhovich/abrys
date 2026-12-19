@@ -15,6 +15,8 @@ import { SidebarList } from './Sidebar';
 import { ProjectDialog } from './projects/ProjectDialog';
 import { MoveChatDialog } from './projects/MoveChatDialog';
 import { listenForDocumentSource } from '../platform/documentWindow';
+import { installAppMenu } from '../platform/appMenu';
+import { useUpdates } from '../stores/updates';
 
 const compactSidebar = window.matchMedia('(max-width: 800px)');
 const sidebarPreference = `${APP_ID}.sidebarCollapsed`;
@@ -28,7 +30,7 @@ function readSidebarPreference() {
 }
 
 export function Shell() {
-  const { ready, profile, t, theme } = useSession();
+  const { ready, profile, t, theme, locale } = useSession();
   const navigate = useNavigate();
   const chatId = useRouterState({ select: (state) => state.location.pathname.match(/\/chats\/([^/]+)/)?.[1] ??
     (state.location.pathname.includes('/read/') && typeof state.location.search.chatId === 'string' ? state.location.search.chatId : undefined) });
@@ -71,6 +73,61 @@ export function Shell() {
     if (resolved) document.documentElement.dataset.theme = resolved;
     else delete document.documentElement.dataset.theme;
   }, [theme]);
+
+  const updateState = useUpdates((s) => s.state);
+  const updateProgressBucket = updateState.status === 'downloading' && updateState.progress != null ? Math.floor(updateState.progress / 10) : null;
+  useEffect(() => {
+    if (!ready || artifactWindow) return;
+    const updates = useUpdates.getState();
+    const cleanup = installAppMenu({
+      labels: () => ({
+        appName: APP_NAME,
+        about: t('menu.about', { appName: APP_NAME }),
+        services: t('menu.services'),
+        hide: t('menu.hide', { appName: APP_NAME }),
+        hideOthers: t('menu.hideOthers'),
+        showAll: t('menu.showAll'),
+        quit: t('menu.quit', { appName: APP_NAME }),
+        edit: t('menu.edit'),
+        undo: t('menu.undo'),
+        redo: t('menu.redo'),
+        cut: t('menu.cut'),
+        copy: t('menu.copy'),
+        paste: t('menu.paste'),
+        selectAll: t('menu.selectAll'),
+        window: t('menu.window'),
+        minimize: t('menu.minimize'),
+        close: t('menu.close'),
+      }),
+      appVersion: async () => {
+        try {
+          const app = await import('@tauri-apps/api/app');
+          return await app.getVersion();
+        } catch {
+          return '0.1.0';
+        }
+      },
+      updateItem: () => {
+        const current = useUpdates.getState().state;
+        switch (current.status) {
+          case 'available': return { text: t('menu.downloadUpdate'), enabled: true, action: 'download' };
+          case 'downloading': return {
+            text: current.progress == null ? t('menu.downloadingPlain') : t('menu.downloading', { percent: current.progress }),
+            enabled: false,
+            action: 'check',
+          };
+          case 'readyToInstall': return { text: t('menu.restartToUpdate'), enabled: true, action: 'restart' };
+          default: return { text: t('menu.checkNow'), enabled: true, action: 'check' };
+        }
+      },
+      onAction: (action) => {
+        if (action === 'check') void updates.checkNow();
+        else if (action === 'download') void updates.download();
+        else void updates.restartToUpdate();
+      },
+    });
+    return () => { void cleanup.then((closed) => closed.close()); };
+  }, [ready, artifactWindow, locale, t, updateState.status, updateProgressBucket]);
 
   useEffect(() => {
     if (artifactWindow) return;

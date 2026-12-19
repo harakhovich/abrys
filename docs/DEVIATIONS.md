@@ -2,6 +2,14 @@
 
 Implementation choices that differ from the design. Each entry states what changed and why. The design notes live in `docs/design/`.
 
+## Updates: no cancel during download
+
+The ADR-026 proposal had an `updates.cancel` action in the downloading state. `tauri-plugin-updater` 2 does not accept an abort signal in `downloadAndInstall`, so the downloading state shows progress without a cancel action. A check or download cannot start while one is running, and a failed download keeps the installed version. See `docs/design/Decisions/ADR-026 Auto-Update and Release Channels.md` and `docs/design/Architecture/Install and updates.md`.
+
+## Updates: version scheme instead of `0.1.0` display
+
+Per user decision on 2026-12-18 stable nightly builds are published as regular releases without beta or prerelease channels. The version is `2026.<MMDD>.<run-number>` (for example `2026.1218.421`), so the updater's semver comparison follows the build order, and the date and run number stay visible. A plain four-part version such as `2026.12.18.421` does not parse in semver. See `docs/design/Decisions/ADR-026 Auto-Update and Release Channels.md`.
+
 ## Reply limit: empty value, no default
 
 An empty or missing `LLM_MAX_OUTPUT_TOKENS` means the app does not send `max_tokens` or `max_completion_tokens` for the main chat or side chats. Without a limit, the input budget also does not reserve space for generation (`reserveOutput = 0`). An explicit limit is honored and capped by the model. The fast role keeps its own default. The value is read by Vite at dev start or build time; core receives a typed parameter and does not read `process.env`.

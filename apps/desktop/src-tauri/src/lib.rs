@@ -1,6 +1,7 @@
 mod database;
 mod icons;
 mod keychain;
+mod updates_gate;
 
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
@@ -122,7 +123,8 @@ pub fn run() {
             keychain::secret_set,
             keychain::secret_get,
             keychain::secret_delete,
-            icons::native_interface_icons
+            icons::native_interface_icons,
+            updates_gate::download_and_install_verified
         ])
         .run(tauri::generate_context!())
         .expect("error while running Abrys");

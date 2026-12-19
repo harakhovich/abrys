@@ -176,6 +176,24 @@ export { DocumentGenerationError, type DocumentPart, type DocumentArtifact, type
 export { tavilySearch, TAVILY_SECRET_ID, SEARCH_LIMITS, webSources, httpUrl, type WebSearch, type WebSearchResult, type WebSource } from './web/search';
 export type { SearchNotice, SearchPhase } from './web/chatWithSearch';
 export { readWebSearchSettings, readWebSearchKeyPreview, saveWebSearchKey, setWebSearchEnabled, deleteWebSearchKey } from './settings/webSearch';
+export {
+  checkForUpdate,
+  evaluateUpdate,
+  readUpdateSettings,
+  setAutoDownload,
+  shouldAutoCheck,
+  shouldAutoDownload,
+  UpdateError,
+  UPDATE_CHECK_INTERVAL_MS,
+  type UpdateBackend,
+  type UpdateDecision,
+  type UpdateErrorCode,
+  type UpdateProgress,
+  type UpdateSettings,
+} from './updates/updateService';
+export type { UpdateKillSwitch, UpdateManifest } from './updates/manifest';
+export { updateManifestSchema } from './updates/manifest';
+export { compareVersions, isOlderThan, parseVersion } from './updates/version';
 
 export { messageSources } from './search/citations';
 export { recoverPdfImports, resumeIndexQueue } from './materials/ingest';

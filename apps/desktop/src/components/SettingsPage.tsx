@@ -31,9 +31,10 @@ import { ProfileSettings } from './settings/ProfileSettings';
 import { SettingPicker } from './settings/SettingPicker';
 import { connectionTestDeps } from '../platform/connectionTest';
 import { WebSearchSettings } from './settings/WebSearchSettings';
+import { UpdateSettings } from './settings/UpdateSettings';
 import { ConnectionStatus, type ConnectionProbe } from './settings/ConnectionStatus';
 
-export type SettingsTab = 'profile' | 'models' | 'search' | 'appearance';
+export type SettingsTab = 'profile' | 'models' | 'search' | 'appearance' | 'updates';
 
 export function SettingsPage() {
   const { t } = useSession();
@@ -61,9 +62,9 @@ export function SettingsPage() {
   const [apiKey, setApiKey] = useState('');
   const [checking, setChecking] = useState(false);
   const [tab, setTab] = useState<SettingsTab>(search.tab ?? 'profile');
-  const tabs = ['profile', 'models', 'search', 'appearance'] as const;
-  const tabIcons = { profile: 'user', models: 'model', search: 'search', appearance: 'theme' } as const;
-  const tabKeys = { profile: 'settings.tabProfile', models: 'settings.tabModels', search: 'search.settingsTitle', appearance: 'settings.tabAppearance' } as const;
+  const tabs = ['profile', 'models', 'search', 'appearance', 'updates'] as const;
+  const tabIcons = { profile: 'user', models: 'model', search: 'search', appearance: 'theme', updates: 'refresh' } as const;
+  const tabKeys = { profile: 'settings.tabProfile', models: 'settings.tabModels', search: 'search.settingsTitle', appearance: 'settings.tabAppearance', updates: 'settings.tabUpdates' } as const;
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -263,6 +264,7 @@ export function SettingsPage() {
           </div>
         </section>
         ) : null}
+        {tab === 'updates' ? <UpdateSettings /> : null}
         {tab === 'models' ? (
         <section className="models-settings">
           {Boolean(pendingCleanup.data?.length) ? <div className="note" role="status" data-testid="secret-cleanup-pending"><p>{t('settings.secretCleanupPending')}</p><button type="button" className="btn secondary" data-testid="retry-secret-cleanup" disabled={cleanup.isPending} onClick={() => cleanup.mutate()}>{t('settings.retrySecretCleanup')}</button></div> : null}
