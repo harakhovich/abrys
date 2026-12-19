@@ -18,7 +18,7 @@ Users can download the app from a public page. The app checks for updates once p
 
 `.github/workflows/build.yml` already does this:
 
-- Builds a universal macOS DMG on push to `main`, on demand, and nightly at 01:00 UTC when commits exist in the last 24 hours.
+- Builds an Apple Silicon (arm64) macOS DMG on push to `main`, on demand, and nightly at 01:00 UTC when commits exist in the last 24 hours.
 - Signs the bundle ad-hoc (`APPLE_SIGNING_IDENTITY: '-'`) and does not notarize it.
 - Stores the DMG and a SHA-256 file in GitHub Actions Artifacts for 30 days.
 
@@ -156,7 +156,7 @@ This section answers the question "what actually happens on disk".
 
 1. The adapter asks the plugin for an update. The plugin fetches `latest.json` over HTTPS from the GitHub Release URL.
 2. The core rule compares the manifest version with the current version. If the manifest version is higher, the state becomes `available` (or `forced`).
-3. The user confirms, or `updates.autoDownload` is on. The plugin downloads the archive, for example `Abrys_universal.app.tar.gz`, into a temporary directory.
+3. The user confirms, or `updates.autoDownload` is on. The plugin downloads the archive, for example `Abrys.app.tar.gz`, into a temporary directory.
 4. The plugin verifies the minisign signature of the archive against the public key in the app config. A mismatch stops the flow. The installed app is not touched.
 5. The plugin unpacks the archive. The archive holds a complete `Abrys.app` bundle.
 6. The plugin replaces the current bundle in place: it moves the old `Abrys.app` aside and puts the new bundle at the same path. The running process keeps its loaded binary in memory, so the current session is not interrupted.
@@ -172,7 +172,7 @@ The nightly job gains steps:
 
 1. Import the self-signed certificate from secrets into a temporary keychain.
 2. Build with `APPLE_SIGNING_IDENTITY` and updater signing (`TAURI_SIGNING_PRIVATE_KEY`).
-3. Compose `latest.json` with URLs and signatures for `darwin-aarch64` and `darwin-x86_64`. The universal build serves both platforms.
+3. Compose `latest.json` with URLs and signatures for `darwin-aarch64`. Intel stays out of scope; adding `darwin-x86_64` is a manifest entry, not a code change.
 4. Create the GitHub Release for the run, upload the artifacts and the manifest, and mark it as the latest release.
 5. Record the run number, the build date, and the commit SHA in the manifest.
 6. Optional, later: the kill-switch fields stay off until we need them.

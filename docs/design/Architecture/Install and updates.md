@@ -13,7 +13,7 @@ updated: 2026-12-18
 ## First install
 
 1. The user opens the Releases page of the repository. The newest release is at the top. Every release is a stable build; there is no beta channel.
-2. The user downloads the universal DMG (`Abrys_universal.dmg`), opens it, and drags Abrys into Applications.
+2. The user downloads the DMG (`Abrys.dmg`, Apple Silicon arm64), opens it, and drags Abrys into Applications.
 3. The app is not notarized. macOS shows a Gatekeeper warning at the first launch only. The user approves it once: right-click → Open, or System Settings → Privacy & Security → Open Anyway.
 4. The app stores all data locally. The database lives in `~/Library/Application Support/app.abrys.desktop/abrys.db`. Model keys live in the macOS keychain. No server holds user data.
 
@@ -75,7 +75,7 @@ If the certificate is lost or replaced, the identity changes. Users must re-appr
 
 ## Platforms
 
-- **macOS** — implemented: universal build (Apple Silicon and Intel), DMG installer, in-app updates.
+- **macOS** — implemented: Apple Silicon (arm64) build, DMG installer, in-app updates. Intel is out of scope; the manifest schema already has a slot for `darwin-x86_64`.
 - **Windows** — planned, same contract: NSIS/MSI targets, one stable Authenticode certificate, `windows-x86_64` entries in the same manifest. The UI, the state machine, and the manifest schema do not change.
 - **Linux** — not planned for now.
 

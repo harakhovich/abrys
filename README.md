@@ -113,7 +113,7 @@ The macOS app is usable. Windows and Linux build from source. The macOS installe
 
 ### Download the macOS app
 
-Every stable build is published on the [Releases](https://github.com/harakhovich/abrys/releases/latest) page together with the signed update manifest, so existing installs can update themselves. Releases are also produced by the [Desktop builds](https://github.com/harakhovich/abrys/actions/workflows/build.yml) workflow: it builds a universal `.dmg` for Apple Silicon and Intel on push to `main`, on demand, and nightly at 01:00 UTC when commits exist in the last 24 hours. The version is the release date plus the run number, for example `2026.1218.421`; there are no beta or prerelease channels.
+Every stable build is published on the [Releases](https://github.com/harakhovich/abrys/releases/latest) page together with the signed update manifest, so existing installs can update themselves. Releases are also produced by the [Desktop builds](https://github.com/harakhovich/abrys/actions/workflows/build.yml) workflow: it builds an arm64 `.dmg` for Apple Silicon on push to `main`, on demand, and nightly at 01:00 UTC when commits exist in the last 24 hours. The version is the release date plus the run number, for example `2026.1218.421`; there are no beta or prerelease channels.
 
 CI signs every build with one self-signed certificate, without an Apple Developer ID or notarization. On first launch, macOS may require approval: right-click the app → Open, or **System Settings → Privacy & Security** → Open Anyway. That approval happens once; later updates through the app keep the same signature identity, so the Keychain and permission grants survive. [macOS signing limitations](https://v2.tauri.app/distribute/sign/macos/).
 

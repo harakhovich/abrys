@@ -49,7 +49,7 @@ jobs:
           fi
 
   macos:
-    name: macOS (Apple Silicon + Intel)
+    name: macOS (Apple Silicon)
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: macos-15
@@ -64,7 +64,7 @@ jobs:
           bun-version: 1.4.4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri
@@ -113,13 +113,13 @@ jobs:
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
           rm "$CERT_PATH"
 
-      - name: Build universal macOS installer
+      - name: Build macOS installer (Apple Silicon)
         # Keep the app bundle too: a DMG-only build removes it before verification.
         run: |
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           fi
-          bun run --filter @abrys/desktop tauri build --ci --target universal-apple-darwin --bundles app,dmg \
+          bun run --filter @abrys/desktop tauri build --ci --target aarch64-apple-darwin --bundles app,dmg \
             --config "${{ steps.args.outputs.config }}" -- --locked
         env:
           APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity || '-' }}
@@ -127,22 +127,21 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Verify application and checksum installer
-        working-directory: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+        working-directory: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
         run: |
-          lipo macos/Abrys.app/Contents/MacOS/abrys -verify_arch arm64 x86_64
+          file macos/Abrys.app/Contents/MacOS/abrys | grep -q "arm64"
           codesign --verify --deep --strict macos/Abrys.app
           cd dmg
           shasum -a 256 ./*.dmg > SHA256SUMS.txt
 
       - name: Compose update manifest
         if: steps.args.outputs.updater == 'true'
-        working-directory: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+        working-directory: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
         env:
           APP_VERSION: ${{ steps.args.outputs.version }}
           COMMIT_SHA: ${{ github.sha }}
           MANIFEST_URL_PREFIX: https://github.com/${{ github.repository }}/releases/download/v${{ steps.args.outputs.version }}
           DARWIN_AARCH64_SIG: macos/Abrys.app.tar.gz.sig
-          DARWIN_X86_64_SIG: macos/Abrys.app.tar.gz.sig
           DARWIN_ARTIFACT_NAME: Abrys.app.tar.gz
           UPDATES_MLDSA_PRIVATE_KEY: ${{ secrets.UPDATES_MLDSA_PRIVATE_KEY }}
         run: |
@@ -163,7 +162,7 @@ jobs:
 
       - name: Publish release
         if: steps.args.outputs.updater == 'true'
-        working-directory: apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle
+        working-directory: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VERSION: ${{ steps.args.outputs.version }}
@@ -179,10 +178,10 @@ jobs:
         id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: Abrys-macOS-universal-${{ github.sha }}
+          name: Abrys-macOS-arm64-${{ github.sha }}
           path: |
-            apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/SHA256SUMS.txt
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
@@ -194,7 +193,7 @@ jobs:
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           ### Abrys for macOS
-          [Download the universal installer]($ARTIFACT_URL) (Apple Silicon and Intel).
+          [Download the installer]($ARTIFACT_URL) (Apple Silicon, arm64).
 
           Extract the artifact ZIP, open the DMG, and drag Abrys into Applications.
           Artifacts are retained for 30 days and require GitHub sign-in to download.
