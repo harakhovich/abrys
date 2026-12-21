@@ -166,7 +166,8 @@ async fn replace_database(instances: &DbInstances) -> Result<(), String> {
                         migration.version,
                         migration.description.into(),
                         MigrationType::ReversibleUp,
-                        migration.sql.into(),
+                        // The migration SQL is a compile-time constant; SqlStr keeps it zero-copy.
+                        sqlx::SqlStr::from_static(migration.sql),
                         false,
                     )
                 })
@@ -393,13 +394,16 @@ mod tests {
             assert!(pool.is_closed());
             let databases = instances.0.read().await;
             let DbPool::Sqlite(fresh) = databases.get(DATABASE_URL).unwrap();
-            for table in ["chats", "threads", "learner_profile"] {
+            let tables = [
+                ("chats", "SELECT count(*) FROM chats"),
+                ("threads", "SELECT count(*) FROM threads"),
+                ("learner_profile", "SELECT count(*) FROM learner_profile"),
+            ];
+            for (table, query) in tables {
                 assert_eq!(
-                    sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {table}"))
-                        .fetch_one(fresh)
-                        .await
-                        .unwrap(),
-                    0
+                    sqlx::query_scalar::<_, i64>(query).fetch_one(fresh).await.unwrap(),
+                    0,
+                    "table {table} must be empty after the swap"
                 );
             }
             assert_eq!(
