@@ -8,6 +8,8 @@ export interface CoreCtx {
   providers: ProviderRegistry;
   files: FileStore;
   now: () => Date;
+  /** Selected chat system prompt supplied by the host at composition. */
+  chatSystemPrompt: string;
   config?: ContextConfig;
   extractPdf?: (bytes: Uint8Array, signal?: AbortSignal) => Promise<import('./materials/parse').PdfExtraction>;
   webSearch?: import('./web/search').WebSearch;

@@ -17,6 +17,8 @@ export async function loadMigrations(): Promise<MigrationStep[]> {
   return steps;
 }
 
+export const TEST_CHAT_SYSTEM_PROMPT = 'Test chat system prompt.';
+
 export async function testDb(): Promise<SqlDriver> {
   const db = bunSqliteDriver(':memory:');
   await migrate(db, await loadMigrations());
@@ -31,6 +33,7 @@ export function testCtx(db: SqlDriver, opts?: { embedding?: boolean; tools?: boo
     providers: registry,
     files: memoryFileStore(),
     now: () => new Date('2026-04-01T12:00:00.000Z'),
+    chatSystemPrompt: TEST_CHAT_SYSTEM_PROMPT,
     provider,
   };
 }

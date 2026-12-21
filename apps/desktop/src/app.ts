@@ -31,6 +31,7 @@ import { loadNativeIcons } from './platform/icons';
 import { parseResponseTokenLimit } from './platform/responseLimit';
 import { useStreaming } from './stores/streaming';
 import { APP_ID } from './brand';
+import { CHAT_SYSTEM_PROMPT } from 'virtual:abrys/vertical';
 
 export let ctx: CoreCtx;
 
@@ -184,6 +185,7 @@ async function openApp(): Promise<CoreCtx> {
       providers: MockProvider.registry({ script: 'echo', tools: true, vision: true }),
       files,
       now: () => new Date(),
+      chatSystemPrompt: CHAT_SYSTEM_PROMPT,
     };
   } else {
     clearLocalFiles = clearTauriFiles;
@@ -205,6 +207,7 @@ async function openApp(): Promise<CoreCtx> {
       webSearch: tavilySearch({ fetch: tauriFetch, getSecret: tauriGetSecret }),
       files: tauriFiles,
       now: () => new Date(),
+      chatSystemPrompt: CHAT_SYSTEM_PROMPT,
     };
   }
   ctx.extractPdf = async (bytes, signal) => (await import('./platform/pdfReader')).extractPdf(bytes, signal);

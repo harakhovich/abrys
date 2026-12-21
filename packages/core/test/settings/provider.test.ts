@@ -70,7 +70,7 @@ test('embedding activation preserves chat models and resumes a waiting material 
       : new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })) as typeof fetch,
   };
   const providers = await createRegistry(db, deps);
-  const ctx = { db, providers, files: testCtx(db).files, now: () => new Date('2026-04-01T12:00:00.000Z') };
+  const ctx = { ...testCtx(db), providers };
   await saveAzureProvider(ctx, {
     id: 'azure', displayName: 'Bench Azure', endpoint: 'https://bench.openai.azure.com', apiMode: 'v1', authHeader: 'api-key', hasSecret: true,
     deployments: [{ modelId: 'chat-model', label: 'Chat', purpose: 'chat' }],

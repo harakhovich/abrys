@@ -2,13 +2,21 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
+import { selectVertical, verticalPlugin } from './vertical';
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, fileURLToPath(new URL('../../', import.meta.url)), ['LLM_', 'CHAT_']);
+  const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const env = loadEnv(mode, repoRoot, ['LLM_', 'CHAT_', 'ABRYS_']);
+  const vertical = selectVertical(env.ABRYS_VERTICAL_DIR, repoRoot);
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [verticalPlugin(vertical), react(), tailwindcss()],
     clearScreen: false,
-    server: { port: 1420, strictPort: true, host: '127.0.0.1' },
+    server: {
+      port: 1420,
+      strictPort: true,
+      host: '127.0.0.1',
+      fs: { allow: [repoRoot, vertical.dir] },
+    },
     preview: { port: 1420, strictPort: true, host: '127.0.0.1' },
     envPrefix: ['VITE_'],
     define: {

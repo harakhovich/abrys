@@ -13,7 +13,7 @@ import { estimateTokens } from '../../src/context/tokens';
 import { buildAzureChatBody } from '../../src/llm/azureOpenAI';
 import { MOCK_CAPS } from '../../src/llm/mock';
 import { renderTutorSystemPrompt } from '../../src/prompts/tutor';
-import { testCtx, testDb } from '../helpers';
+import { TEST_CHAT_SYSTEM_PROMPT, testCtx, testDb } from '../helpers';
 import type { ModelCapabilities } from '../../src/llm/types';
 
 const caps: ModelCapabilities = {
@@ -223,8 +223,9 @@ test('reasoning reserve is honored and temperature is not sent', () => {
   expect(body.max_completion_tokens).toBe(32);
 });
 
-test('the baseline leaves room for context instead of adding feature instructions', () => {
-  const prompt = renderTutorSystemPrompt();
+test('the host chat prompt leaves room for context instead of adding feature instructions', () => {
+  const prompt = renderTutorSystemPrompt(TEST_CHAT_SYSTEM_PROMPT);
+  expect(prompt).toBe(TEST_CHAT_SYSTEM_PROMPT);
   expect(prompt.includes('Known gaps')).toBe(false);
   expect(prompt.includes('FORMAT RULES')).toBe(false);
 });
