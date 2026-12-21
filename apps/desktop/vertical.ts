@@ -27,36 +27,11 @@ export function resolveVerticalDir(raw: string | undefined, repoRoot: string): s
   return isAbsolute(value) ? resolve(value) : resolve(repoRoot, value);
 }
 
-function readStaticString(expression: ts.Expression, constants: Map<string, ts.Expression>, seen = new Set<string>()): string | undefined {
-  if (ts.isStringLiteralLike(expression)) return expression.text;
-  if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
-    return readStaticString(expression.expression, constants, seen);
-  }
-  if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = readStaticString(expression.left, constants, seen);
-    const right = readStaticString(expression.right, constants, seen);
-    return left !== undefined && right !== undefined ? left + right : undefined;
-  }
-  if (ts.isTemplateExpression(expression)) {
-    let value = expression.head.text;
-    for (const span of expression.templateSpans) {
-      const part = readStaticString(span.expression, constants, seen);
-      if (part === undefined) return undefined;
-      value += part + span.literal.text;
-    }
-    return value;
-  }
-  if (ts.isIdentifier(expression)) {
-    if (seen.has(expression.text)) return undefined;
-    const initializer = constants.get(expression.text);
-    if (!initializer) return undefined;
-    const next = new Set(seen);
-    next.add(expression.text);
-    return readStaticString(initializer, constants, next);
-  }
-  return undefined;
-}
-
+/**
+ * Read one exported const. The file is static prompt data only:
+ * `export const CHAT_SYSTEM_PROMPT[: string] = "text"` or a template literal
+ * without substitutions. Do not add other statements.
+ */
 export function readChatSystemPrompt(promptFile: string, source: string): string {
   const sourceFile = ts.createSourceFile(promptFile, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS) as SourceFileWithDiagnostics;
   const syntaxError = sourceFile.parseDiagnostics?.[0];
@@ -64,40 +39,39 @@ export function readChatSystemPrompt(promptFile: string, source: string): string
     const message = ts.flattenDiagnosticMessageText(syntaxError.messageText, ' ');
     throw new Error(`${promptFile} has a syntax error: ${message}`);
   }
-  const constants = new Map<string, ts.Expression>();
-  let exportedExpression: ts.Expression | undefined;
-  const reexportedLocals = new Set<string>();
-  for (const statement of sourceFile.statements) {
-    if (ts.isVariableStatement(statement)) {
-      const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-      for (const declaration of statement.declarationList.declarations) {
-        if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
-        const name = declaration.name.text;
-        if (!constants.has(name)) constants.set(name, declaration.initializer);
-        if (exported && name === 'CHAT_SYSTEM_PROMPT') exportedExpression = declaration.initializer;
-      }
-    } else if (ts.isExportDeclaration(statement) && !statement.moduleSpecifier && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-      for (const element of statement.exportClause.elements) {
-        if (element.name.text !== 'CHAT_SYSTEM_PROMPT') continue;
-        reexportedLocals.add(element.propertyName?.text ?? element.name.text);
-      }
-    }
+
+  if (sourceFile.statements.length !== 1) {
+    throw new Error(`${promptFile} must contain only one exported const CHAT_SYSTEM_PROMPT declaration and no other statements.`);
   }
-  if (!exportedExpression) {
-    const local = reexportedLocals.values().next().value as string | undefined;
-    if (local) exportedExpression = constants.get(local);
+  const statement = sourceFile.statements[0]!;
+  if (!ts.isVariableStatement(statement)) {
+    throw new Error(`${promptFile} must contain only one exported const CHAT_SYSTEM_PROMPT declaration and no other statements.`);
   }
-  if (!exportedExpression) {
-    throw new Error(`${promptFile} must export CHAT_SYSTEM_PROMPT as a static non-empty string.`);
+  const modifiers = statement.modifiers ?? [];
+  if (modifiers.length !== 1 || modifiers[0]!.kind !== ts.SyntaxKind.ExportKeyword) {
+    throw new Error(`${promptFile} must export CHAT_SYSTEM_PROMPT with a single export modifier.`);
   }
-  const value = readStaticString(exportedExpression, constants);
-  if (value === undefined) {
-    throw new Error(`${promptFile} must export CHAT_SYSTEM_PROMPT as a static non-empty string.`);
+  if (!(statement.declarationList.flags & ts.NodeFlags.Const)) {
+    throw new Error(`${promptFile} must declare CHAT_SYSTEM_PROMPT with const.`);
   }
-  if (!value.trim()) {
+  if (statement.declarationList.declarations.length !== 1) {
+    throw new Error(`${promptFile} must contain only one exported const CHAT_SYSTEM_PROMPT declaration and no other statements.`);
+  }
+  const declaration = statement.declarationList.declarations[0]!;
+  if (!ts.isIdentifier(declaration.name) || declaration.name.text !== 'CHAT_SYSTEM_PROMPT') {
+    throw new Error(`${promptFile} must declare CHAT_SYSTEM_PROMPT.`);
+  }
+  if (declaration.type && declaration.type.kind !== ts.SyntaxKind.StringKeyword) {
+    throw new Error(`${promptFile} must use the string type for CHAT_SYSTEM_PROMPT.`);
+  }
+  const initializer = declaration.initializer;
+  if (!initializer || (!ts.isStringLiteral(initializer) && !ts.isNoSubstitutionTemplateLiteral(initializer))) {
+    throw new Error(`${promptFile} must initialize CHAT_SYSTEM_PROMPT directly with a non-empty string literal or a template literal without substitutions.`);
+  }
+  if (!initializer.text.trim()) {
     throw new Error(`${promptFile} exports an empty CHAT_SYSTEM_PROMPT.`);
   }
-  return value;
+  return initializer.text;
 }
 
 export function selectVertical(raw: string | undefined, repoRoot: string): SelectedVertical {
@@ -123,13 +97,22 @@ export function selectVertical(raw: string | undefined, repoRoot: string): Selec
   return { dir, promptFile, prompt };
 }
 
+/** Build a virtual module that contains only the validated prompt as JSON data. */
+export function renderVerticalModule(prompt: string): string {
+  return `export const CHAT_SYSTEM_PROMPT = ${JSON.stringify(prompt)};\n`;
+}
+
 export function verticalPlugin(vertical: SelectedVertical): Plugin {
-  const promptFile = resolve(vertical.promptFile);
+  const resolvedId = `\0${VIRTUAL_VERTICAL_MODULE}`;
   return {
     name: 'abrys-vertical-prompt',
     enforce: 'pre',
     resolveId(id) {
-      return id === VIRTUAL_VERTICAL_MODULE ? promptFile : null;
+      return id === VIRTUAL_VERTICAL_MODULE ? resolvedId : null;
+    },
+    load(id) {
+      if (id !== resolvedId) return null;
+      return renderVerticalModule(vertical.prompt);
     },
   };
 }

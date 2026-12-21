@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { DEFAULT_VERTICAL_DIR, resolveVerticalDir, selectVertical } from '../vertical';
+import { DEFAULT_VERTICAL_DIR, renderVerticalModule, resolveVerticalDir, selectVertical } from '../vertical';
 
 const repoRoot = resolve(process.cwd(), '../..');
 const tempDirs: string[] = [];
@@ -38,10 +38,44 @@ describe('vertical selection', () => {
     expect(selected.prompt).toBe('SENTINEL PROMPT');
   });
 
-  test('accepts static string expressions with the neutral export contract', () => {
+  test('accepts a direct template literal without substitutions', () => {
     const dir = tempDir();
-    writePrompt(dir, "const part = 'A';\nexport const CHAT_SYSTEM_PROMPT: string = part + ` B`;");
-    expect(selectVertical(dir, repoRoot).prompt).toBe('A B');
+    writePrompt(dir, "export const CHAT_SYSTEM_PROMPT: string = `LINE ONE\nLINE 'TWO'`;");
+    expect(selectVertical(dir, repoRoot).prompt).toBe("LINE ONE\nLINE 'TWO'");
+  });
+
+  test('virtual module contains only the exact validated prompt as JSON', () => {
+    const dir = tempDir();
+    const prompt = 'Line 1\n"quoted" \\ slash `tick` </script>';
+    writePrompt(dir, `export const CHAT_SYSTEM_PROMPT: string = ${JSON.stringify(prompt)};`);
+    const selected = selectVertical(dir, repoRoot);
+    expect(selected.prompt).toBe(prompt);
+    const code = renderVerticalModule(selected.prompt);
+    expect(code).toBe(`export const CHAT_SYSTEM_PROMPT = ${JSON.stringify(prompt)};\n`);
+    const match = /^export const CHAT_SYSTEM_PROMPT = (.*);\n$/s.exec(code);
+    expect(JSON.parse(match?.[1] ?? 'null')).toBe(selected.prompt);
+  });
+
+  test('rejects mutable or reassigned exports and executable statements', () => {
+    const mutable = tempDir();
+    writePrompt(mutable, "export let CHAT_SYSTEM_PROMPT: string = 'Valid';\nCHAT_SYSTEM_PROMPT = '';");
+    expect(() => selectVertical(mutable, repoRoot)).toThrow('CHAT_SYSTEM_PROMPT');
+
+    const reassigned = tempDir();
+    writePrompt(reassigned, "export const CHAT_SYSTEM_PROMPT = 'Valid';\nCHAT_SYSTEM_PROMPT = '';");
+    expect(() => selectVertical(reassigned, repoRoot)).toThrow('only one');
+
+    const unrelated = tempDir();
+    writePrompt(unrelated, "console.log('unrelated');\nexport const CHAT_SYSTEM_PROMPT = 'Valid';");
+    expect(() => selectVertical(unrelated, repoRoot)).toThrow('only one');
+
+    const concatenated = tempDir();
+    writePrompt(concatenated, "export const CHAT_SYSTEM_PROMPT = 'A' + ' B';");
+    expect(() => selectVertical(concatenated, repoRoot)).toThrow('directly');
+
+    const interpolated = tempDir();
+    writePrompt(interpolated, "export const CHAT_SYSTEM_PROMPT = `A ${'B'}`;");
+    expect(() => selectVertical(interpolated, repoRoot)).toThrow('directly');
   });
 
   test('rejects empty, missing, and invalid selections with clear messages', () => {
@@ -57,7 +91,11 @@ describe('vertical selection', () => {
 
     const wrongType = tempDir();
     writePrompt(wrongType, 'export const CHAT_SYSTEM_PROMPT = 42;');
-    expect(() => selectVertical(wrongType, repoRoot)).toThrow('static non-empty string');
+    expect(() => selectVertical(wrongType, repoRoot)).toThrow('directly');
+
+    const wrongAnnotation = tempDir();
+    writePrompt(wrongAnnotation, "export const CHAT_SYSTEM_PROMPT: number = 'x';");
+    expect(() => selectVertical(wrongAnnotation, repoRoot)).toThrow('string type');
 
     const empty = tempDir();
     writePrompt(empty, "export const CHAT_SYSTEM_PROMPT: string = '   ';");

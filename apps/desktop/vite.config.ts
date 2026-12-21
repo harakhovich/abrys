@@ -11,12 +11,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [verticalPlugin(vertical), react(), tailwindcss()],
     clearScreen: false,
-    server: {
-      port: 1420,
-      strictPort: true,
-      host: '127.0.0.1',
-      fs: { allow: [repoRoot, vertical.dir] },
-    },
+    server: { port: 1420, strictPort: true, host: '127.0.0.1' },
     preview: { port: 1420, strictPort: true, host: '127.0.0.1' },
     envPrefix: ['VITE_'],
     define: {
