@@ -107,7 +107,7 @@ That loop is the product. Everything else supports it.
 
 The macOS app is usable. Windows and Linux build from source. The macOS installer is ad-hoc signed and not notarized.
 
-**Not shipped yet:** OCR for scans, backup/export, in-app MLX inference, and a remote backend for sync or sharing. The roadmap is in [docs/design/Risks/Roadmap.md](docs/design/Risks/Roadmap.md); local inference is described in [docs/roadmap/Local%20Inference.md](docs/roadmap/Local%20Inference.md).
+**Not shipped yet:** OCR for scans, backup/export, bundled MLX in the standard installer, and a remote backend for sync or sharing. The roadmap is in [docs/design/Risks/Roadmap.md](docs/design/Risks/Roadmap.md).
 
 ## Install
 
@@ -137,6 +137,19 @@ Optional: set `ABRYS_VERTICAL_DIR` to choose a vertical folder for Vite dev or b
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
 - **Windows:** Microsoft C++ Build Tools, WebView2 Runtime, MSVC Rust toolchain.
 - **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`; for the keychain, a running Secret Service (GNOME Keyring or KWallet).
+
+#### Apple Silicon build with local inference
+
+Use full Xcode with the Metal Toolchain and a checkout of `abrys-inference` alongside Abrys. Set `ABRYS_INFERENCE_SOURCE` to use another checkout or `ABRYS_INFERENCE_PRODUCTS` to use the native Swift release products from a separate build. Node.js runs the packaging script.
+
+```bash
+bun run --filter @abrys/desktop tauri:mlx dev
+bun run --filter @abrys/desktop tauri:mlx build --bundles app
+```
+
+The build includes both native executables and their resources. Signing uses `APPLE_SIGNING_IDENTITY` when set and defaults to an ad-hoc signature. macOS 14 is the deployment target; operation on macOS 14 has not been verified.
+
+In **Settings → Models → Local models**, review the hardware recommendations or search Hugging Face, then install a model. Select it in the existing chat model picker. Search and install need a network connection. Once installed, models can be listed and used for text chat offline. Installed weights live in Abrys's application data directory. The local models do not supply embeddings, vision, or web-search tools.
 
 ### Try the browser demo
 

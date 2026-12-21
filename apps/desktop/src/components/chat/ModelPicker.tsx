@@ -1,6 +1,7 @@
 import { getChat, getProject, listSelectableModels, projectOverrides, readModelRoles, updateChat, type ModelRef } from '@abrys/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ctx } from '../../app';
+import { installedModelsKey, listInstalledModels } from '../../localModels';
 import { useSession } from '../../session';
 
 export interface ModelPickerProps {
@@ -20,6 +21,7 @@ export function ModelPicker({ chatId, role = 'chat', disabled, isDraft, draftPro
   const projectId = isDraft ? draftProjectId : chat.data?.projectId;
   const project = useQuery({ queryKey: ['project', projectId], enabled: Boolean(projectId), queryFn: () => getProject(ctx.db, projectId!) });
   const models = useQuery({ queryKey: ['models'], queryFn: () => listSelectableModels(ctx.db) });
+  const installed = useQuery({ queryKey: installedModelsKey, queryFn: ({ signal }) => listInstalledModels(signal) });
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => readModelRoles(ctx) });
   const projectRoleOverride = projectRef(project.data?.modelOverridesJson ?? null, role);
   // Match registry.resolve: a thread without its own project/global role falls
@@ -29,11 +31,16 @@ export function ModelPicker({ chatId, role = 'chat', disabled, isDraft, draftPro
   const chatOverride = modelRef(isDraft ? draftModel ?? null : chat.data?.modelOverride ?? null);
   const source = chatOverride ? 'chat' : projectOverride ? 'project' : 'default';
   const ref = roles.data?.[resolvedRole];
-  const defaultModel = models.data?.find((model) => model.providerId === ref?.providerId && model.modelId === ref?.modelId);
+  const choices = [
+    ...(models.data ?? []).map((model) => ({ ...model, displayLabel: shortModelLabel(model.label) })),
+    ...(installed.data ?? []).map((model) => ({ ...model, displayLabel: t('localModels.picker', { model: shortModelLabel(model.label) }) })),
+  ];
+  const defaultModel = ref ? choices.find((model) => model.providerId === ref.providerId && model.modelId === ref.modelId)
+    : models.data?.length ? undefined : installed.data?.[0];
   const value = chatOverride || projectOverride || (defaultModel ? `${defaultModel.providerId}::${defaultModel.modelId}` : '');
-  const selectedModel = models.data?.find((model) => `${model.providerId}::${model.modelId}` === value);
-  const selectedLabel = selectedModel ? shortModelLabel(selectedModel.label) : t('composer.practice');
-  if (!models.data?.length) return null;
+  const selectedModel = choices.find((model) => `${model.providerId}::${model.modelId}` === value);
+  const selectedLabel = selectedModel?.displayLabel ?? t('composer.practice');
+  if (!choices.length) return null;
   const prefix = role === 'thread' ? 'thread-' : '';
   return <>
     <label className="composer-model">
@@ -49,9 +56,8 @@ export function ModelPicker({ chatId, role = 'chat', disabled, isDraft, draftPro
           if (isDraft) { onDraftModelChange?.(override); return; }
           void updateChat(ctx.db, chatId, { modelOverride: override, now: ctx.now().toISOString() }).then(() => queryClient.invalidateQueries({ queryKey: ['chat', chatId] }));
         }}>
-        {!models.data?.length ? <option value="">{t('composer.practice')}</option> : null}
-        {(models.data ?? []).map((model) => <option key={`${model.providerId}-${model.modelId}`} value={`${model.providerId}::${model.modelId}`}>
-          {shortModelLabel(model.label)}
+        {choices.map((model) => <option key={`${model.providerId}-${model.modelId}`} value={`${model.providerId}::${model.modelId}`}>
+          {model.displayLabel}
         </option>)}
       </select>
     </label>

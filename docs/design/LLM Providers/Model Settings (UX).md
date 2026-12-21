@@ -19,7 +19,15 @@ Per user decision on 2026-10-31, the main screen is a large list of models, one 
 - Saving returns to the list and refreshes the chat selector. Cancel creates no record. Real connection check is preserved.
 - Row "⋯" menu contains test connection, set as default, and delete model. Confirmation preserves chats and messages, clears references to the deleted model in roles and overrides (params kept). If the default chat model is deleted, the remaining available chat model is selected. Connection is deleted with its last model. In the same transaction a key-cleanup job is recorded (connection ID only). Keychain is called after COMMIT: on SQL/COMMIT failure the key is untouched; on Keychain failure the model is already deleted, the job remains and a retry-cleanup button is shown. Successful key deletion is idempotent.
 - List doesn't show internal provider IDs. Key is stored in OS Keychain and cached only in process memory after first successful read; key update/deletion immediately refreshes the cache, access failure is not retried via network retry.
-- A connected external MLX HTTP server may be called "Local MLX" and use a compatible endpoint. Managing a local engine is currently out of MVP; no new inference backend is added.
+- External MLX servers can still be configured as OpenAI-compatible endpoints.
+
+### Local models on Apple Silicon
+
+The MLX-enabled build adds **Local models** to the Models tab. It opens with hardware-based recommendations. Users can search by name and turn recommendations off. Each result shows its download size when known; a recommendation can also show estimated memory.
+
+Install downloads the selected revision and shows progress, verification, cancellation, and errors. Leaving the panel cancels an active install. The installed list works offline. Installed text models appear in the existing chat picker with a local label. A chat that selects a local model also uses it for titles and summaries. Embeddings remain a separate provider setting.
+
+The app starts the worker on the first local inference request. A request for a different local model unloads the previous one. The Rust host owns the worker and its loopback credentials. Search, installation, and inventory use a separate one-shot command.
 
 Connection identity is `providerId`, model identity is pair `(providerId, modelId)`, including same URLs and signatures. Checking a saved model runs from its menu and loads config/key only for that pair. Checking a new form uses its own temporary ID and only the entered key; matching URL doesn't grant access to other saved keys. Verification and subsequent save of the new form use one ID. Providers are created by core `settings/testConnection.ts`; platform passes HTTP and Keychain access.
 

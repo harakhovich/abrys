@@ -27,6 +27,7 @@ import { localeNames, locales } from '../i18n';
 import { AppIcon } from './AppIcon';
 import { Modal } from './ui/Modal';
 import { ModelActions } from './settings/ModelActions';
+import { LocalModelSettings } from './settings/LocalModelSettings';
 import { ProfileSettings } from './settings/ProfileSettings';
 import { SettingPicker } from './settings/SettingPicker';
 import { connectionTestDeps } from '../platform/connectionTest';
@@ -275,6 +276,7 @@ export function SettingsPage() {
             <div className="models-empty" data-testid="models-empty"><p>{t('settings.noModels')}</p><button type="button" className="btn" data-testid="add-model" onClick={() => startAdding()} disabled={checking || saving}>{t('settings.addModel')}</button></div>
           ) : <ul className="models-list" data-testid="models-list">{chatModels?.map(renderModelRow)}</ul>}</> : null}
           <p className="sr-only" data-testid="saved-role">{chatRole?.modelId ?? '—'}</p>
+          {!addingModel ? <LocalModelSettings /> : null}
           {!addingModel ? <section className="embedding-settings" data-testid="embedding-settings" aria-labelledby="embedding-heading">
             <div className="models-heading"><h2 id="embedding-heading">{t('settings.embeddingTitle')}</h2></div>
             {roles.isPending || models.isPending ? <p className="project-empty" role="status">{t('project.loading')}</p>

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../i18n';
 import { SettingsPage } from './SettingsPage';
 import type { ConfiguredModel, ModelRef } from '@abrys/core';
+import type { InstallProgress, LocalCandidate } from '../localModels';
 
 const httpFetch = vi.fn<typeof fetch>();
 const getSecret = vi.fn(async (_id: string) => 'saved-test-key');
@@ -23,6 +24,10 @@ const saveProfileName = vi.fn();
 const setSessionProfile = vi.fn();
 const setLocale = vi.fn();
 const setTheme = vi.fn();
+const localAvailable = vi.fn(async () => false);
+const localSearch = vi.fn(async (_query: string, _recommended: boolean) => [] as LocalCandidate[]);
+const localInventory = vi.fn(async () => [] as Array<ModelRef & { label: string }>);
+const localInstall = vi.fn<(model: LocalCandidate, signal: AbortSignal, progress: (value: InstallProgress) => void) => Promise<InstallProgress>>();
 let pendingCleanup: string[] = [];
 const retryCleanup = vi.fn(async () => { pendingCleanup = []; });
 const localProfile = { id: 'default', displayName: 'Ada', uiLocale: 'en', rigor: 0.5, abstraction: 0.5, direction: 'top_down', socraticLevel: 2, goals: null, createdAt: '', updatedAt: '', remoteAccountId: null } as const;
@@ -30,9 +35,17 @@ const localProfile = { id: 'default', displayName: 'Ada', uiLocale: 'en', rigor:
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: (...args: Parameters<typeof fetch>) => httpFetch(...args) }));
 vi.mock('../platform/keychain', () => ({ tauriGetSecret: (id: string) => getSecret(id), tauriSetSecret: (...args: unknown[]) => setSecret(...args), tauriDeleteSecret: (...args: unknown[]) => deleteSecret(...args) }));
 vi.mock('../app', () => ({ ctx: { db: { select: (...args: Parameters<typeof dbSelect>) => dbSelect(...args) } }, configureEmbeddingModel: (...args: unknown[]) => configureEmbedding(...args), checkEmbeddingModel: (...args: unknown[]) => checkEmbedding(...args), saveProfileName: (name: string) => saveProfileName(name), resetLocalProfile: vi.fn(), isMockMode: false }));
+vi.mock('../localModels', () => ({
+  localAvailabilityKey: ['local-inference'],
+  installedModelsKey: ['local-models'],
+  canRunLocalModels: () => localAvailable(),
+  listInstalledModels: () => localInventory(),
+  searchLocalModels: (query: string, recommended: boolean) => localSearch(query, recommended),
+  installLocalModel: (...args: Parameters<typeof localInstall>) => localInstall(...args),
+}));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useCanGoBack: () => false, useRouter: () => ({ history: { back: vi.fn() } }), useSearch: () => ({}) }));
 vi.mock('../session', () => ({ useSession: () => ({
-  t: (key: string) => translate('en', key),
+  t: (key: string, vars?: Record<string, string | number>) => translate('en', key, vars),
   theme: 'light',
   locale: 'en',
   profile: localProfile,
@@ -74,6 +87,10 @@ describe('Settings connection check in Tauri mode', () => {
     setSessionProfile.mockReset();
     setLocale.mockReset();
     setTheme.mockReset();
+    localAvailable.mockReset().mockResolvedValue(false);
+    localSearch.mockReset().mockResolvedValue([]);
+    localInventory.mockReset().mockResolvedValue([]);
+    localInstall.mockReset();
     pendingCleanup = [];
     retryCleanup.mockClear();
     httpFetch.mockImplementation(async () => new Response(
@@ -90,6 +107,33 @@ describe('Settings connection check in Tauri mode', () => {
     await user.click(await screen.findByTestId(`tab-${tab}`));
     return user;
   }
+
+  it('shows recommendations, cancels a download, and refreshes offline inventory after retry', async () => {
+    const model = { repository: 'mlx-community/example', label: 'Example Qwen', revision: 'pinned', downloadBytes: 100 };
+    localAvailable.mockResolvedValue(true);
+    localSearch.mockResolvedValue([model]);
+    localInstall.mockImplementationOnce(async (_, signal, progress) => {
+      progress({ state: 'downloading', downloadedBytes: 25, totalBytes: 100 });
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject({ code: 'aborted' }), { once: true });
+      });
+    }).mockImplementationOnce(async () => {
+      localInventory.mockResolvedValue([{ providerId: 'abrys-local-mlx', modelId: 'example', label: model.label }]);
+      return { state: 'complete', downloadedBytes: 100, totalBytes: 100 };
+    });
+
+    const user = await openSettings();
+    const panel = within(await screen.findByTestId('local-model-settings'));
+    await user.click(await panel.findByRole('button', { name: /Install: Example Qwen/ }));
+    expect(localSearch).toHaveBeenCalledWith('', true);
+    expect((await panel.findByRole('progressbar')).getAttribute('value')).toBe('25');
+    await user.click(panel.getByRole('button', { name: 'Cancel' }));
+    await panel.findByText('Installation cancelled.');
+
+    await user.click(panel.getByRole('button', { name: /Install: Example Qwen/ }));
+    await panel.findByText('Model installed and ready to select in chat.');
+    expect(panel.queryByText('No local models installed.')).toBeNull();
+  });
 
   it('sends the form model and key through native HTTP before showing success', async () => {
     const user = await openSettings();

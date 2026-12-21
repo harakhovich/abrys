@@ -99,6 +99,8 @@ export interface ProviderRegistry {
 export interface RegistryOptions {
   /** Optional application ceiling for tutor answers; undefined sends no default limit. */
   maxOutputTokens?: number;
+  /** App-owned text inference. Its inventory is authoritative and lives outside the database. */
+  localProvider?: LLMProvider;
 }
 
 export async function createRegistry(db: SqlDriver, deps: ProviderDeps, options: RegistryOptions = {}): Promise<ProviderRegistry> {
@@ -151,16 +153,26 @@ export async function createRegistry(db: SqlDriver, deps: ProviderDeps, options:
 
   const registry: ProviderRegistry = {
     get(id) {
+      if (options.localProvider?.id === id) return options.localProvider;
       const p = providers.get(id);
       if (!p) throw new Error(`Provider not found: ${id}`);
       return p;
     },
     async resolve(role, scope = {}) {
+      const local = options.localProvider;
       let picked = await pick(role, scope);
       if (!picked.ref && role === 'thread') picked = await pick('chat', scope);
-      if (!picked.ref && role === 'fast') {
-        const chat = await pick('chat', scope);
-        picked = { ref: chat.ref, params: picked.params };
+      if (role === 'fast' && (!picked.ref || local)) {
+        let chatScope = scope;
+        if (local && scope.chatId && !scope.projectId) {
+          const [chat] = await db.select<{ project_id: string | null }>('SELECT project_id FROM chats WHERE id = $1', [scope.chatId]);
+          if (chat?.project_id) chatScope = { ...scope, projectId: chat.project_id };
+        }
+        const chat = await pick('chat', chatScope);
+        // Keep conversation-derived background requests on the selected local model.
+        if (!picked.ref || (local && chat.ref?.providerId === local.id)) {
+          picked = { ref: chat.ref, params: picked.params };
+        }
       }
       let ref = picked.ref;
       const params = picked.params;
@@ -169,8 +181,17 @@ export async function createRegistry(db: SqlDriver, deps: ProviderDeps, options:
       }
       if (!ref) {
         const first = models.find((m) => m.purpose === 'chat' || m.purpose === 'any');
-        if (!first) throw new ModelUnavailableError(role, 'not_configured');
-        ref = { providerId: first.provider_id, modelId: first.model_id };
+        if (first) ref = { providerId: first.provider_id, modelId: first.model_id };
+        else if (local) {
+          const [installed] = await local.listModels();
+          if (installed) return { provider: local, model: installed.id, params, caps: installed.capabilities, role };
+        }
+        if (!ref) throw new ModelUnavailableError(role, 'not_configured');
+      }
+      if (local?.id === ref.providerId) {
+        const model = (await local.listModels()).find((item) => item.id === ref.modelId);
+        if (!model) throw new ModelUnavailableError(role, 'disabled');
+        return { provider: local, model: model.id, params, caps: model.capabilities, role };
       }
       const row = rows.find((r) => r.id === ref.providerId);
       if (!row) throw new ModelUnavailableError(role, 'disabled');

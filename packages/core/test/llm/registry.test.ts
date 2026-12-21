@@ -102,3 +102,37 @@ test('azure without a secret is unavailable and mock records calls', async () =>
   expect(mock.calls[0]?.messages[0]?.content).toBe('Hi');
   expect(chunks.some((c) => c.type === 'delta')).toBe(true);
 });
+
+test('installed inventory is authoritative and local chats keep background requests local', async () => {
+  const db = await testDb();
+  const local = new MockProvider({ id: 'local' });
+  const list = local.listModels.bind(local);
+  let installed = false;
+  local.listModels = async () => installed ? list() : [];
+  const registry = await createRegistry(db, { fetch, getSecret: async () => null }, { localProvider: local });
+  await expect(registry.resolve('chat')).rejects.toThrow('not_configured');
+  installed = true;
+  expect((await registry.resolve('chat')).provider).toBe(local);
+
+  const now = '2026-01-01T00:00:00.000Z';
+  await db.execute(
+    `INSERT INTO providers (id, kind, display_name, base_url, enabled, has_secret, created_at, updated_at)
+     VALUES ('remote','mock','Remote','http://mock',1,0,$1,$1)`, [now],
+  );
+  await db.execute(`INSERT INTO provider_models (provider_id, model_id, label, purpose, capabilities_json)
+    VALUES ('remote','chat','Remote','chat',$1)`, [CAPS]);
+  await db.execute(`INSERT INTO settings (key, value_json) VALUES ('models.fast', '{"providerId":"remote","modelId":"chat"}')`);
+  await registry.reload();
+  expect((await registry.resolve('chat')).provider.id).toBe('remote');
+  expect((await registry.resolve('fast')).provider.id).toBe('remote');
+
+  await db.execute(
+    `INSERT INTO chats (id, model_override, last_activity_at, created_at, updated_at) VALUES ('local-chat',$1,$2,$2,$2)`,
+    [JSON.stringify({ ref: { providerId: local.id, modelId: 'mock-chat' } }), now],
+  );
+  for (const role of ['chat', 'thread', 'fast'] as const) {
+    expect((await registry.resolve(role, { chatId: 'local-chat' })).provider).toBe(local);
+  }
+  installed = false;
+  await expect(registry.resolve('fast', { chatId: 'local-chat' })).rejects.toThrow('disabled');
+});

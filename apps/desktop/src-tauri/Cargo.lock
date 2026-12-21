@@ -9,10 +9,12 @@ dependencies = [
  "base64 0.23.1",
  "hybrid-array",
  "keyring",
+ "libc",
  "ml-dsa",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sqlx",
@@ -27,6 +29,7 @@ dependencies = [
  "tauri-plugin-updater",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -4980,6 +4983,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
