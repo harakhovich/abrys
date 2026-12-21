@@ -21,14 +21,14 @@ tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-base64 = "0.21"
+base64 = "0.23"
 hybrid-array = "0.4"
 ml-dsa = "0.1"
 keyring = { version = "4.2", features = ["v1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["sync"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
