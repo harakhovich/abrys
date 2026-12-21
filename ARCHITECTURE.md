@@ -30,6 +30,7 @@ This distribution of responsibilities applies within existing modules. A simple 
 - Before adding code, find its behavioral analog, review its call sites and tests. Reuse a single contract for identical rules. Visually similar elements with different behavior may stay separate.
 - Organize code by product feature. Chat and sub-chat share feed, message, composer, and renderer. Containers are responsible for layout, source selection, and navigation. Apply [DESIGN.md](DESIGN.md).
 - Introduce a shared interface only when multiple real implementations exist. For a single adapter, a typed function is enough. Avoid generic repositories, DI containers, base classes, empty wrappers, and separate packages for hypothetical clients.
+- A build can customize product identity, styling, and prompts at build time. Learning is the first default vertical in `verticals/learning/`.
 - A separate UI connects via domain operations. Changing transport preserves error, cancellation, and streaming behavior. For example, a local client may return an undo-delete action while a remote client binds the same action to a server ID.
 
 ## Change Verification
