@@ -3,7 +3,7 @@ title: "Schema — Profile and Settings"
 tags: [abrys, data-model]
 status: accepted
 related: ["[[DB Schema — Overview]]"]
-updated: 2026-10-30
+updated: 2026-12-21
 ---
 # Schema — Profile and Settings
 
@@ -29,6 +29,9 @@ CREATE TABLE learner_profile (
 --   created_at TEXT NOT NULL,
 --   remote_account_id TEXT                   -- NULL; hook for a future account
 ```
+
+`socratic_level` is an inactive legacy field. It accepts integer values from 0 to 3 and stores 2 by default. The stored default 2 is not a user selection. The app has no runtime or UI behavior for it, and the tutor system prompt ignores it. Do not map it to a guidance mode.
+
 Keys in `settings`: `onboarding.completed`, `ui.theme`, `ui.layout`, `ui.font_scale`, `ui.send_on_enter`, `models.*` ([[Provider Registry and Model Selection]]), `style.counter`, `threads.auto_summary` (true), `threads.click_opens` (true), `threads.include_summaries` (true), `context.*` ([[Token Budgets by Model]]), `compaction.*` ([[Compaction]]), `memory.auto_mode` (`add`|`suggest`), `draft:<chat|thread id>`.
 
 ---

@@ -16,6 +16,7 @@ import {
 import { bunSqliteDriver } from '@abrys/core/bun-sqlite';
 import { MockProvider } from '@abrys/core';
 import { memoryFileStore } from '@abrys/core';
+import { CHAT_SYSTEM_PROMPT } from '../../../verticals/learning/prompts/chatSystemPrompt';
 
 async function loadMigrations(): Promise<MigrationStep[]> {
   const dir = join(import.meta.dir, '../../../packages/core/migrations');
@@ -35,6 +36,7 @@ async function demo() {
     providers: MockProvider.registry({ script: 'echo' }),
     files: memoryFileStore(),
     now: () => new Date(),
+    chatSystemPrompt: CHAT_SYSTEM_PROMPT,
     config: readContextConfig({ CHAT_RECENT_MESSAGES: process.env.CHAT_RECENT_MESSAGES }),
   };
 

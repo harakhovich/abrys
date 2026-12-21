@@ -41,7 +41,7 @@ export async function buildTurnContext(
   if (!thread) throw new Error(`thread not found: ${args.threadId}`);
   const seed = await ensureBranchContext(ctx, thread.id);
   const chat = await getChat(ctx.db, thread.chatId);
-  const system = renderTutorSystemPrompt();
+  const system = renderTutorSystemPrompt(ctx.chatSystemPrompt);
 
   const boundary = args.turnMessageId
     ? ((await getMessage(ctx.db, args.turnMessageId))?.historySeq ?? Infinity)

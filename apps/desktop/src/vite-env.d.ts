@@ -6,6 +6,11 @@ interface ImportMetaEnv {
   readonly LLM_MAX_OUTPUT_TOKENS?: string;
 }
 
+declare module 'virtual:abrys/vertical' {
+  /** Neutral prompt contract for the selected vertical folder. */
+  export const CHAT_SYSTEM_PROMPT: string;
+}
+
 declare module '*.sql?raw' {
   const src: string;
   export default src;

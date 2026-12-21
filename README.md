@@ -132,6 +132,8 @@ cp .env.example .env                 # dev flags; no secrets in the repo
 bun run dev                          # Tauri desktop; first Rust build takes a few minutes
 ```
 
+Optional: set `ABRYS_VERTICAL_DIR` to choose a vertical folder for Vite dev or build. The default is `verticals/learning`. Relative paths resolve from the repository root, and absolute paths can point outside the repository. The folder must contain `prompts/chatSystemPrompt.ts`. That file must contain one `export const CHAT_SYSTEM_PROMPT` declaration and no other statements. Initialize it directly with a non-empty string literal or a template literal without substitutions. The type annotation `: string` is optional. A missing, invalid, or empty prompt fails the build. Restart Vite dev after you edit the prompt file.
+
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
 - **Windows:** Microsoft C++ Build Tools, WebView2 Runtime, MSVC Rust toolchain.
 - **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`; for the keychain, a running Secret Service (GNOME Keyring or KWallet).

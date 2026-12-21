@@ -3,7 +3,7 @@ title: "Mission and Principles"
 tags: [abrys, vision]
 status: accepted
 related: ["[[MVP Non-Goals]]", "[[Personas]]", "[[Thread Panel (Slack-style)]]", "[[Context Manager]]", "[[ADR-011 BYOK and Local Data]]"]
-updated: 2026-10-30
+updated: 2026-12-21
 ---
 # Mission and Principles
 
@@ -13,7 +13,7 @@ updated: 2026-10-30
 Working title — **Abrys**. Default cloud model in MVP — **Azure OpenAI** ([[Azure OpenAI Provider]]). Local inference on MLX is planned but not shipped ([[Local Inference]]).
 
 ## Principles
-1. **Think, don't just get answers.** Socratic method: guiding question → hint → partial step → full solution on request. → [[Tutor System Prompt]]
+1. **Think, don't just get answers.** Socratic guidance with questions, hints, and partial steps is optional. Give the full solution directly when the learner asks for it. → [[Tutor System Prompt]]
 2. **Thinking styles differ.** Explanations should adapt to intuition versus rigor, examples versus formulas, and top-down versus bottom-up. Explicit delivery controls are a future direction.
 3. **Familiar interface, powerful threads.** Chat and projects follow familiar ChatGPT patterns; clarifications live in threads like in Slack. → [[Main Chat]], [[Thread Panel (Slack-style)]]
 4. **Learn even without documents.** Chats themselves become a knowledge source: compaction turns them into knowledge notes and project memory. → [[Compaction]], [[US-11 Learning Without Documents]]
