@@ -5,6 +5,7 @@
 | [README.md](../README.md) | Install, run, providers, troubleshooting |
 | [design/Home.md](design/Home.md) | Current product and design specification |
 | [roadmap/Local Inference.md](roadmap/Local%20Inference.md) | Future local models on Apple Silicon |
+| [research/learning-science-sources.md](research/learning-science-sources.md) | Verified learning-science and AI-cognition sources |
 | [DEVIATIONS.md](DEVIATIONS.md) | Implementation choices that differ from the design |
 
 The design specification is the source of truth for product behavior. It is written for contributors who need to understand the rules before changing code, not as a user manual.
