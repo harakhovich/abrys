@@ -26,7 +26,8 @@
     }
   },
   "plugins": {
-    "sql": { "preload": ["sqlite:abrys.db"] }
+    "sql": { "preload": ["sqlite:abrys.db"] },
+    "updater": { "pubkey": "" }
   },
   "bundle": {
     "active": true,

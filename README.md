@@ -140,7 +140,9 @@ Optional: set `ABRYS_VERTICAL_DIR` to choose a vertical folder for Vite dev or b
 
 #### Apple Silicon build with local inference
 
-Use full Xcode with the Metal Toolchain and a checkout of `abrys-inference` alongside Abrys. Set `ABRYS_INFERENCE_SOURCE` to use another checkout or `ABRYS_INFERENCE_PRODUCTS` to use the native Swift release products from a separate build. Node.js runs the packaging script.
+Use full Xcode with the Metal Toolchain. The first `tauri:mlx` build fetches [Abrys Inference v0.1.0](https://github.com/harakhovich/abrys-inference/releases/tag/v0.1.0) and verifies its commit before building the Swift executables. Later builds reuse the checkout. The standard build does not fetch Abrys Inference.
+
+Set `ABRYS_INFERENCE_SOURCE` to build from a local checkout. Set `ABRYS_INFERENCE_PRODUCTS` to use Swift release products from a separate build. These overrides bypass the release pin.
 
 ```bash
 bun run --filter @abrys/desktop tauri:mlx dev
@@ -149,7 +151,7 @@ bun run --filter @abrys/desktop tauri:mlx build --bundles app
 
 The build includes both native executables and their resources. Signing uses `APPLE_SIGNING_IDENTITY` when set and defaults to an ad-hoc signature. macOS 14 is the deployment target; operation on macOS 14 has not been verified.
 
-In **Settings → Models → Local models**, review the hardware recommendations or search Hugging Face, then install a model. Select it in the existing chat model picker. Search and install need a network connection. Once installed, models can be listed and used for text chat offline. Installed weights live in Abrys's application data directory. The local models do not supply embeddings, vision, or web-search tools.
+In **Settings → Models**, open the **Local** tab, then select **Add model** or **+** to open the catalog. Review the hardware recommendations or turn off the hardware filter to see other supported models. Type a model name to filter the loaded list. Use **Back** to return to the model list. Select the installed model in the chat model picker. Loading the catalog and installing models need a network connection. You can list and use installed models for text chat offline. Installed weights are in the Abrys application data directory. Local models do not supply embeddings, vision, or web-search tools.
 
 ### Try the browser demo
 
