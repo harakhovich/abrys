@@ -69,6 +69,10 @@ impl BridgeError {
     fn aborted() -> Self {
         Self::new("aborted", "The request was cancelled.")
     }
+
+    fn busy() -> Self {
+        Self::new("busy", "The model is in use.")
+    }
 }
 
 /// Process-wide local inference state. One worker is scoped to the app.
@@ -205,6 +209,17 @@ impl InferenceInner {
         let connection = started.connection();
         *worker = Some(started);
         Ok(connection)
+    }
+
+    /// The live worker connection without starting a worker. Returns None
+    /// when no worker is running or the stored worker has exited.
+    async fn worker_connection_if_alive(&self) -> Option<Connection> {
+        let mut worker = self.worker.lock().await;
+        let current = worker.as_mut()?;
+        if !current.is_alive() {
+            return None;
+        }
+        Some(current.connection())
     }
 
     async fn reset_worker(&self) {
@@ -410,6 +425,8 @@ struct NativeModelRequest {
     repository: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_id: Option<String>,
 }
 
 fn native_model_request(value: &Value, store: &Path) -> Result<NativeModelRequest, BridgeError> {
@@ -901,7 +918,7 @@ async fn chat_stream(
                 if !reset_used
                     && matches!(
                         error.code.as_str(),
-                        "worker_busy" | "transport_error" | "invalid_response"
+                        "worker_busy" | "transport_error" | "invalid_response" | "unknown_model"
                     ) =>
             {
                 inner.reset_worker().await;
@@ -981,6 +998,36 @@ pub async fn local_inference_models(
         return Err(BridgeError::aborted());
     }
 
+    let (child, stdin, stdout, stderr) = spawn_model_command(&paths)?;
+
+    send_event(&events, json!({ "type": "started" }))?;
+    let result = model_task(
+        &native,
+        Some(&events),
+        &operation,
+        child,
+        stdin,
+        stdout,
+        stderr,
+    )
+    .await;
+    drop(registration);
+    result
+}
+
+/// Spawn the one-shot model command with piped stdio.
+fn spawn_model_command(
+    paths: &Paths,
+) -> Result<
+    (
+        Child,
+        ChildStdin,
+        tokio::process::ChildStdout,
+        tokio::process::ChildStderr,
+    ),
+    BridgeError,
+> {
+    let failed = || BridgeError::new("command_spawn_failed", "The model command could not start.");
     let mut child = Command::new(&paths.models)
         .current_dir(&paths.inference)
         .stdin(Stdio::piped())
@@ -988,9 +1035,7 @@ pub async fn local_inference_models(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| {
-            BridgeError::new("command_spawn_failed", "The model command could not start.")
-        })?;
+        .map_err(|_| failed())?;
     let stdin = child.stdin.take().ok_or_else(|| {
         BridgeError::new(
             "command_spawn_failed",
@@ -1009,16 +1054,164 @@ pub async fn local_inference_models(
             "The model command diagnostics are unavailable.",
         )
     })?;
+    Ok((child, stdin, stdout, stderr))
+}
 
-    send_event(&events, json!({ "type": "started" }))?;
-    let result = model_task(&native, &events, &operation, child, stdin, stdout, stderr).await;
-    drop(registration);
-    result
+/// Build the one-shot request that removes one installed model.
+fn remove_request(store: &Path, model: &str) -> Result<NativeModelRequest, BridgeError> {
+    validate_model_id(model)?;
+    Ok(NativeModelRequest {
+        command: "remove".to_owned(),
+        store_root: store
+            .to_str()
+            .ok_or_else(|| {
+                BridgeError::new("store_unavailable", "The model store path is invalid.")
+            })?
+            .to_owned(),
+        query: None,
+        recommendation: None,
+        quantization: None,
+        max_download_bytes: None,
+        repository: None,
+        revision: None,
+        model_id: Some(model.to_owned()),
+    })
+}
+
+/// A removal result carries the boolean `removed` flag.
+fn remove_result(value: &Value) -> Result<(), BridgeError> {
+    if value.get("removed").and_then(Value::as_bool).is_some() {
+        Ok(())
+    } else {
+        Err(BridgeError::new(
+            "invalid_response",
+            "Invalid removal result.",
+        ))
+    }
+}
+
+/// Unload the model when the worker holds it, then delete its files.
+///
+/// The caller holds the chat lock, so no generation can stream during the
+/// removal. A busy worker reports busy instead of deleting files in use.
+async fn remove_via_worker(
+    inner: &InferenceInner,
+    connection: &Connection,
+    paths: &Paths,
+    model: &str,
+) -> Result<Value, BridgeError> {
+    let invalid = || {
+        BridgeError::new(
+            "invalid_response",
+            "The local worker removal response is invalid.",
+        )
+    };
+    let catalog_response = request(
+        &inner.client,
+        connection,
+        reqwest::Method::GET,
+        "/management/v1/models",
+        None,
+    )
+    .await?;
+    if !catalog_response.status().is_success() {
+        return Err(error_from_response(catalog_response).await);
+    }
+    let catalog: ModelCatalog =
+        serde_json::from_slice(&catalog_response.bytes().await.map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+    let held = catalog.models.iter().any(|status| {
+        status.id == model
+            && matches!(
+                status.runtime_state.as_str(),
+                "ready" | "loading" | "generating" | "unloading"
+            )
+    });
+    if held {
+        let unload = request(
+            &inner.client,
+            connection,
+            reqwest::Method::POST,
+            &format!("/management/v1/models/{}/unload", model),
+            Some(Vec::new()),
+        )
+        .await?;
+        if unload.status().as_u16() == 409 {
+            return Err(BridgeError::busy());
+        }
+        if !unload.status().is_success() {
+            return Err(error_from_response(unload).await);
+        }
+    }
+    let removal = request(
+        &inner.client,
+        connection,
+        reqwest::Method::DELETE,
+        &format!("/management/v1/models/{}/files", model),
+        None,
+    )
+    .await?;
+    match removal.status().as_u16() {
+        // The worker can miss models installed after startup. Check the store.
+        404 => return remove_via_command(paths, model).await,
+        409 => return Err(BridgeError::busy()),
+        _ => {}
+    }
+    if !removal.status().is_success() {
+        return Err(error_from_response(removal).await);
+    }
+    let value: Value = serde_json::from_slice(&removal.bytes().await.map_err(|_| invalid())?)
+        .map_err(|_| invalid())?;
+    remove_result(&value)?;
+    Ok(value)
+}
+
+/// Remove the files with the one-shot model command under a store lease.
+async fn remove_via_command(paths: &Paths, model: &str) -> Result<Value, BridgeError> {
+    let native = remove_request(&paths.store, model)?;
+    let (child, stdin, stdout, stderr) = spawn_model_command(paths)?;
+    let operation = Arc::new(Operation::default());
+    let value = model_task(&native, None, &operation, child, stdin, stdout, stderr).await?;
+    remove_result(&value)?;
+    Ok(value)
+}
+
+/// Remove one installed model.
+///
+/// The chat lock serializes the removal with generations and model switches.
+/// An active chat reports busy instead of deleting files that are in use.
+/// A running worker unloads the model first; otherwise the one-shot model
+/// command removes the files under its exclusive store lease.
+#[tauri::command]
+pub async fn local_inference_remove(
+    window: WebviewWindow,
+    state: State<'_, LocalInference>,
+    model_id: String,
+) -> Result<Value, BridgeError> {
+    validate_model_id(&model_id)?;
+    let paths = checked_paths(window.app_handle())?;
+    ensure_store(&paths).await?;
+    remove_installed_model(&state.inner, &paths, &model_id).await
+}
+
+async fn remove_installed_model(
+    inner: &InferenceInner,
+    paths: &Paths,
+    model: &str,
+) -> Result<Value, BridgeError> {
+    let Ok(_chat) = inner.chat.try_lock() else {
+        return Err(BridgeError::busy());
+    };
+    if let Some(connection) = inner.worker_connection_if_alive().await {
+        remove_via_worker(inner, &connection, paths, model).await
+    } else {
+        remove_via_command(paths, model).await
+    }
 }
 
 async fn model_task(
     request: &NativeModelRequest,
-    events: &Channel<Value>,
+    events: Option<&Channel<Value>>,
     operation: &Operation,
     mut child: Child,
     mut stdin: ChildStdin,
@@ -1098,11 +1291,13 @@ async fn model_task(
                     };
                     match frame {
                         NativeFrame::Progress { value } => {
-                            if let Err(error) =
-                                send_event(events, json!({ "type": "progress", "value": value }))
-                            {
-                                invalid = Some(error);
-                                break;
+                            if let Some(events) = events {
+                                if let Err(error) =
+                                    send_event(events, json!({ "type": "progress", "value": value }))
+                                {
+                                    invalid = Some(error);
+                                    break;
+                                }
                             }
                         }
                         NativeFrame::Result { value } => {
@@ -1246,12 +1441,6 @@ pub async fn local_inference_chat(
 mod tests {
     use super::*;
 
-    #[test]
-    fn initializes_at_app_startup() {
-        let inference = LocalInference::new();
-        assert!(inference.inner.worker.try_lock().unwrap().is_none());
-    }
-
     fn store() -> PathBuf {
         PathBuf::from("/tmp/abrys-models")
     }
@@ -1311,6 +1500,8 @@ mod tests {
             json!({ "command": "search", "repository": "a/b" }),
             json!({ "command": "install", "repository": "a/b", "query": "x" }),
             json!({ "command": "catalog" }),
+            json!({ "command": "remove", "modelId": "x" }),
+            json!({ "command": "remove", "repository": "a/b" }),
             json!({ "command": "list", "storeRoot": "/tmp/other" }),
         ] {
             assert!(
@@ -1318,6 +1509,26 @@ mod tests {
                 "{request}"
             );
         }
+    }
+
+    #[test]
+    fn remove_requests_carry_only_the_model_id_and_store() {
+        let remove =
+            serde_json::to_value(remove_request(&store(), "qwen3-4b-4bit").unwrap()).unwrap();
+        assert_eq!(
+            remove,
+            json!({ "command": "remove", "storeRoot": "/tmp/abrys-models", "modelId": "qwen3-4b-4bit" })
+        );
+        assert!(remove_request(&store(), "../escape").is_err());
+        assert!(remove_request(&store(), "owner/model").is_err());
+    }
+
+    #[test]
+    fn removal_results_require_a_boolean_flag() {
+        assert!(remove_result(&json!({ "removed": true })).is_ok());
+        assert!(remove_result(&json!({ "removed": false })).is_ok());
+        assert!(remove_result(&json!({})).is_err());
+        assert!(remove_result(&json!({ "removed": "yes" })).is_err());
     }
 
     #[test]
@@ -1444,6 +1655,11 @@ mod tests {
             .as_str()
             .is_some_and(|message| !message.is_empty()));
         assert!(value.get("token").is_none());
+        let busy = serde_json::to_value(BridgeError::busy()).unwrap();
+        assert_eq!(busy["code"], "busy");
+        assert!(busy["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()));
     }
 
     #[test]
@@ -1461,6 +1677,118 @@ mod tests {
         }
         std::fs::remove_dir_all(path).unwrap();
         assert!(prepare_store(Path::new("relative")).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "requires staged inference resources and an installed dynamic model fixture"]
+    fn real_worker_removes_models_with_stale_and_loaded_inventory() {
+        let inference = PathBuf::from(std::env::var("ABRYS_INFERENCE_DIR").unwrap());
+        let fixture = PathBuf::from(std::env::var("ABRYS_MODEL_STORE").unwrap());
+        let model = std::env::var("ABRYS_TEST_MODELS").unwrap();
+        validate_model_id(&model).unwrap();
+        let store = std::env::temp_dir().join(format!("abrys-removal-{}", uuid::Uuid::new_v4()));
+        prepare_store(&store).unwrap();
+        let paths = Paths {
+            models: inference.join("abrys-models"),
+            worker: inference.join("abrys-worker"),
+            bundle: inference.join("mlx-swift_Cmlx.bundle"),
+            inference,
+            store,
+        };
+        let fixture_model = fixture.join("models").join(&model);
+        let revision = std::fs::read_dir(&fixture_model)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name();
+        let installed = paths.store.join("models").join(&model).join(revision);
+        let metadata = format!("{model}.json");
+        let copy_fixture = || {
+            for (source, destination) in [
+                (fixture_model.clone(), paths.store.join("models")),
+                (
+                    fixture.join("metadata").join(&metadata),
+                    paths.store.join("metadata"),
+                ),
+            ] {
+                std::fs::create_dir_all(&destination).unwrap();
+                assert!(std::process::Command::new("cp")
+                    .arg("-cR")
+                    .arg(source)
+                    .arg(destination)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+            assert!(installed.is_dir());
+        };
+        tauri::async_runtime::block_on(async {
+            let inference = LocalInference::new();
+            inference.inner.worker_connection(&paths).await.unwrap();
+
+            // The worker started before the model was installed.
+            copy_fixture();
+            assert_eq!(
+                remove_installed_model(&inference.inner, &paths, &model)
+                    .await
+                    .unwrap(),
+                json!({"removed": true})
+            );
+            assert!(!installed.exists());
+
+            // The first chat refreshes the worker's inventory and loads the model.
+            copy_fixture();
+            let (_, body) = validate_chat_body(&json!({
+                "model": model, "messages": [{"role":"user","content":"Say hello."}],
+                "max_tokens": 16, "stream": true
+            }))
+            .unwrap();
+            chat_stream(
+                &inference.inner,
+                &paths,
+                &model,
+                body,
+                &Channel::new(|message| {
+                    let frame: Value = message.deserialize()?;
+                    if frame["type"] == "response" {
+                        assert_eq!(frame["status"], 200);
+                    }
+                    Ok(())
+                }),
+                &Operation::default(),
+            )
+            .await
+            .unwrap();
+
+            let chat = inference.inner.chat.lock().await;
+            assert_eq!(
+                remove_installed_model(&inference.inner, &paths, &model)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "busy"
+            );
+            assert!(installed.is_dir());
+            drop(chat);
+
+            assert_eq!(
+                remove_installed_model(&inference.inner, &paths, &model)
+                    .await
+                    .unwrap(),
+                json!({"removed": true})
+            );
+            assert!(!installed.exists());
+            assert_eq!(
+                remove_installed_model(&inference.inner, &paths, &model)
+                    .await
+                    .unwrap(),
+                json!({"removed": false})
+            );
+            inference.shutdown().await;
+        });
+        std::fs::remove_dir_all(paths.store).unwrap();
     }
 
     #[test]

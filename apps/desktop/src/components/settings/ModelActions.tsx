@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useSession } from '../../session';
 import { AppIcon } from '../AppIcon';
 
-export function ModelActions({ name, onDelete, onTest, onDefault, isDefault = false, disabled = false }: { name: string; onDelete: () => void; onTest: () => void; onDefault?: (() => void) | undefined; isDefault?: boolean; disabled?: boolean }) {
+export function ModelActions({ name, onDelete, onTest, onDefault, isDefault = false, disabled = false }: { name: string; onDelete?: (() => void) | undefined; onTest?: (() => void) | undefined; onDefault?: (() => void) | undefined; isDefault?: boolean; disabled?: boolean }) {
   const { t } = useSession();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -16,7 +16,8 @@ export function ModelActions({ name, onDelete, onTest, onDefault, isDefault = fa
     const rect = button.getBoundingClientRect();
     const bounds = host.getBoundingClientRect();
     const below = rect.bottom - bounds.top + 4;
-    const height = onDefault && !isDefault ? 136 : 96;
+    const items = (onTest ? 1 : 0) + (onDefault && !isDefault ? 1 : 0) + (onDelete ? 1 : 0);
+    const height = items * 40 + 16;
     setPopup({ host, top: below + height < bounds.height - 12 ? below : Math.max(12, rect.top - bounds.top - height - 4), left: Math.max(12, rect.right - bounds.left - 224) });
   }
   useEffect(() => {
@@ -54,8 +55,8 @@ export function ModelActions({ name, onDelete, onTest, onDefault, isDefault = fa
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
           setPopup(null); trigger.current?.focus();
         }
-      }}><button type="button" role="menuitem" data-testid="test-saved-model" onClick={() => { setPopup(null); onTest(); }}><AppIcon name="refresh" size={17} />{t('settings.test')}</button>
+      }}>{onTest ? <button type="button" role="menuitem" data-testid="test-saved-model" onClick={() => { setPopup(null); onTest(); }}><AppIcon name="refresh" size={17} />{t('settings.test')}</button> : null}
       {onDefault && !isDefault ? <button type="button" role="menuitem" data-testid="set-default-model" onClick={() => { setPopup(null); onDefault(); }}><AppIcon name="check" size={17} />{t('settings.useAsDefault')}</button> : null}
-      <button type="button" className="danger" role="menuitem" data-testid="delete-model" onClick={() => { setPopup(null); onDelete(); }}><AppIcon name="trash" size={17} />{t('settings.deleteModel')}</button></div>, popup.host) : null}
+      {onDelete ? <button type="button" className="danger" role="menuitem" data-testid="delete-model" onClick={() => { setPopup(null); onDelete(); }}><AppIcon name="trash" size={17} />{t('settings.deleteModel')}</button> : null}</div>, popup.host) : null}
   </>;
 }

@@ -156,10 +156,10 @@ export { readerFor, chatBook, findMatches, locateExcerpt, quotation, selectionPa
 export { listMaterials } from './db/repos/materialsRepo';
 export { projectMaterials, materialFileExtensions } from './materials/projectMaterials';
 export { listSelectableModels, listConfiguredModels, type ConfiguredModel } from './db/repos/providersRepo';
-export { deleteConfiguredModel } from './settings/deleteModel';
+export { deleteConfiguredModel, deleteLocalModel, type DeleteLocalModelOptions, type LocalModelFallback } from './settings/deleteModel';
 export { testModelConnection, type ConnectionTestInput } from './settings/testConnection';
 export { compatibleModelConfig, providerNameFromUrl } from './settings/connectionConfig';
-export { setDefaultChatModel } from './settings/defaultModel';
+export { setDefaultChatModel, type DefaultModelOptions } from './settings/defaultModel';
 export { listPendingSecretDeletions, retrySecretDeletions } from './settings/secretCleanup';
 export { getMainThread, getThread } from './db/repos/threadsRepo';
 export { getSetting, setSetting } from './db/repos/settingsRepo';

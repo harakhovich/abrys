@@ -13,6 +13,9 @@ export type LocalCandidate = {
 export type LocalModel = {
   id: string;
   label: string;
+  /** Stable install identity: repository and exact revision. */
+  repository: string;
+  revision: string;
   contextWindow: number;
   maxOutputTokens: number;
 };
@@ -74,6 +77,12 @@ async function modelCommand<T>(request: ModelCommand, signal?: AbortSignal, prog
 
 export async function installedLocalModels(signal?: AbortSignal): Promise<LocalModel[]> {
   return (await modelCommand<{ models: LocalModel[] }>({ command: 'list' }, signal)).models;
+}
+
+// Remove one installed model. The native side unloads a loaded model under
+// the worker lock and reports busy while files are in use.
+export async function removeLocalModel(modelId: string): Promise<{ removed: boolean }> {
+  return invoke<{ removed: boolean }>('local_inference_remove', { modelId });
 }
 
 export async function searchLocalModels(query: string, recommended: boolean, signal?: AbortSignal): Promise<LocalCandidate[]> {

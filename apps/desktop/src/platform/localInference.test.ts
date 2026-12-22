@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { installLocalModel, localInferenceProvider } from './localInference';
+import { installLocalModel, localInferenceProvider, removeLocalModel } from './localInference';
 
 type Event = { type: string; [key: string]: unknown };
 const ipc = vi.hoisted(() => ({
-  invoke: vi.fn<(command: string, args: { requestId: string; events?: { onmessage: (event: Event) => void }; body?: unknown }) => Promise<unknown>>(),
+  invoke: vi.fn<(command: string, args: { requestId?: string; events?: { onmessage: (event: Event) => void }; body?: unknown; modelId?: string }) => Promise<unknown>>(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -62,4 +62,10 @@ it('forwards install progress and cancels even if the signal fires before Rust r
   accept?.();
   await expect(result).rejects.toMatchObject({ code: 'aborted' });
   expect(ipc.invoke).toHaveBeenLastCalledWith('local_inference_cancel', { requestId: ipc.invoke.mock.calls[0]?.[1].requestId });
+});
+
+it('removes an installed model through the native command', async () => {
+  ipc.invoke.mockResolvedValue({ removed: true });
+  await expect(removeLocalModel('qwen3-4b-4bit')).resolves.toEqual({ removed: true });
+  expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith('local_inference_remove', { modelId: 'qwen3-4b-4bit' });
 });

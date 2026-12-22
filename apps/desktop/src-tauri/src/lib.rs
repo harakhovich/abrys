@@ -139,6 +139,7 @@ pub fn run() {
             local_inference::local_inference_available,
             local_inference::local_inference_models,
             local_inference::local_inference_cancel,
+            local_inference::local_inference_remove,
             local_inference::local_inference_chat,
             updates_gate::download_and_install_verified
         ])
