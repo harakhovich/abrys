@@ -155,6 +155,12 @@ test('the sidebar animates its width and leaves quick actions in the strip', asy
   await strip.getByRole('button', { name: 'New conversation' }).click();
   await expect(page.getByTestId('chat-title')).toHaveText('New conversation');
 
+  const profile = page.getByTestId('rail-profile');
+  await expect(profile).toBeVisible();
+  await profile.selectOption('settings');
+  await expect(page.getByTestId('settings')).toBeVisible();
+  await page.getByTestId('close-settings').click();
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');

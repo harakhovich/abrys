@@ -136,6 +136,28 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
   align-items: flex-start;
   gap: var(--space-1);
 }
+.rail-profile {
+  margin-top: auto;
+  margin-bottom: var(--space-2);
+  display: grid;
+  place-items: center;
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.rail-profile:hover { background: var(--bg-hover); }
+.rail-profile-select {
+  margin-top: auto;
+  margin-bottom: var(--space-2);
+  appearance: auto;
+  width: var(--control-icon-size);
+  padding: 2px 4px;
+  font: inherit;
+  color: inherit;
+}
+.rail-profile-error { max-width: var(--sidebar-toggle-clearance); overflow-wrap: anywhere; }
 .shell > .nav-toggle {
   position: absolute;
   top: calc((var(--header-h) - var(--control-icon-size)) / 2);
