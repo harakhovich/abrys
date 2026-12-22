@@ -13,7 +13,7 @@ updated: 2026-12-19
 - Chats outside projects are grouped by last activity: Pinned, Today, Yesterday, Previous 7 days, Older. Each row shows a one-line title and an unread dot.
 - A chat row menu contains **Rename**, **Move to project**, and **Delete**. Rename is inline; Enter saves, Escape cancels. Delete asks for confirmation.
 - The profile menu at the bottom contains **Settings**.
-- The collapse button sits on the right of the header. When collapsed, the open button stays at the top-left and a narrow strip keeps a new-conversation action. Cmd/Ctrl+Backslash toggles the sidebar; the choice survives reloads.
+- The collapse button sits on the right of the header. When collapsed, the open button stays at the top-left and a narrow strip keeps a new-conversation action and the profile avatar at the bottom. The avatar opens a menu with **Settings**. Cmd/Ctrl+Backslash toggles the sidebar; the choice survives reloads.
 - Below 800px the sidebar becomes an overlay. It closes on Escape, click outside, or after selecting a chat.
 
 The sidebar has no command palette, global search, pin action, export, or archive action.

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AppIcon } from './AppIcon';
+import { profileInitials } from '../lib/profileInitials';
 
 export function ProfileMenu({ name, onSettings, label }: {
   name: string;
@@ -11,7 +12,7 @@ export function ProfileMenu({ name, onSettings, label }: {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
-  const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toLocaleUpperCase();
+  const initials = profileInitials(name);
   useEffect(() => {
     if (!open) return;
     menu.current?.querySelector<HTMLButtonElement>('button')?.focus();
