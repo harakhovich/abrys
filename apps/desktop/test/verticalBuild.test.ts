@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,20 +14,33 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function build(outDir: string, verticalDir?: string) {
+/**
+ * Runs one vite build in a child process. The call is asynchronous.
+ * A synchronous call would block the test event loop. Vitest would then
+ * time out its progress RPCs on slow runners.
+ */
+function build(outDir: string, verticalDir?: string): Promise<{ status: number | null; output: string }> {
   const env = { ...process.env };
   if (verticalDir === undefined) delete env.ABRYS_VERTICAL_DIR;
   else env.ABRYS_VERTICAL_DIR = verticalDir;
-  const result = spawnSync(process.execPath, [viteBin, 'build', '--outDir', outDir], {
-    cwd: appRoot,
-    env,
-    encoding: 'utf8',
-    timeout: 120_000,
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [viteBin, 'build', '--outDir', outDir], {
+      cwd: appRoot,
+      env,
+    });
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    const kill = setTimeout(() => { child.kill(); }, 120_000);
+    child.stdout?.on('data', (chunk) => { outChunks.push(chunk); });
+    child.stderr?.on('data', (chunk) => { errChunks.push(chunk); });
+    child.on('close', (status) => {
+      clearTimeout(kill);
+      resolve({
+        status,
+        output: `${Buffer.concat(outChunks).toString('utf8')}\n${Buffer.concat(errChunks).toString('utf8')}`,
+      });
+    });
   });
-  return {
-    status: result.status,
-    output: `${result.stdout ?? ''}\n${result.stderr ?? ''}`,
-  };
 }
 
 function emitFiles(dir: string): string[] {
@@ -48,16 +61,16 @@ afterEach(() => {
 });
 
 describe('desktop vertical build selection', () => {
-  test('default build bundles the Learning prompt', () => {
+  test('default build bundles the Learning prompt', async () => {
     const outDir = tempDir('abrys-default-build-');
-    const result = build(outDir);
+    const result = await build(outDir);
     expect(result.status, result.output).toBe(0);
     const emitted = emitFiles(outDir).map((file) => readFileSync(file, 'utf8')).join('\n');
     expect(emitted).toContain('Big picture first.');
     expect(emitted).toContain('Do not impose practice.');
   }, 120_000);
 
-  test('an external vertical folder replaces Learning and keeps Learning out of emitted output', () => {
+  test('an external vertical folder replaces Learning and keeps Learning out of emitted output', async () => {
     const verticalDir = tempDir('abrys-custom-vertical-');
     mkdirSync(join(verticalDir, 'prompts'), { recursive: true });
     const sentinel = 'CUSTOM_VERTICAL_SENTINEL_9f3a7c';
@@ -66,7 +79,7 @@ describe('desktop vertical build selection', () => {
       `export const CHAT_SYSTEM_PROMPT: string = '${sentinel}';`,
     );
     const outDir = tempDir('abrys-custom-build-');
-    const result = build(outDir, verticalDir);
+    const result = await build(outDir, verticalDir);
     expect(result.status, result.output).toBe(0);
     const emitted = emitFiles(outDir).map((file) => readFileSync(file, 'utf8')).join('\n');
     expect(emitted).toContain(sentinel);
@@ -74,17 +87,17 @@ describe('desktop vertical build selection', () => {
     expect(emitted).not.toContain('Do not impose practice.');
   }, 120_000);
 
-  test('an explicitly selected missing directory fails the build', () => {
+  test('an explicitly selected missing directory fails the build', async () => {
     const missing = join(tempDir('abrys-missing-parent-'), 'missing');
-    const result = build(tempDir('abrys-missing-out-'), missing);
+    const result = await build(tempDir('abrys-missing-out-'), missing);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain('ABRYS_VERTICAL_DIR');
     expect(result.output).toContain('missing vertical directory');
   }, 120_000);
 
-  test('an explicitly selected vertical without a prompt fails the build', () => {
+  test('an explicitly selected vertical without a prompt fails the build', async () => {
     const verticalDir = tempDir('abrys-no-prompt-vertical-');
-    const result = build(tempDir('abrys-no-prompt-out-'), verticalDir);
+    const result = await build(tempDir('abrys-no-prompt-out-'), verticalDir);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain('missing prompts/chatSystemPrompt.ts');
   }, 120_000);
