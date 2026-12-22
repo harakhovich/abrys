@@ -14,7 +14,6 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "reqwest 0.13.5",
  "serde",
  "serde_json",
  "sqlx",

@@ -20,6 +20,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{ipc::Channel, AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_http::reqwest;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, Command},
@@ -1244,6 +1245,12 @@ pub async fn local_inference_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initializes_at_app_startup() {
+        let inference = LocalInference::new();
+        assert!(inference.inner.worker.try_lock().unwrap().is_none());
+    }
 
     fn store() -> PathBuf {
         PathBuf::from("/tmp/abrys-models")
