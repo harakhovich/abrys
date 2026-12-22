@@ -14,6 +14,8 @@ updated: 2026-12-19
 
 Let a user run a model on their own machine, choose it like any other model, and keep the conversation local. The main target is Apple Silicon with MLX. Windows and Linux can use llama.cpp or an existing local server such as Ollama or LM Studio.
 
+The [MLX Package Implementation Plan](MLX%20Package%20Implementation%20Plan.md) proposes a first version for review: a reusable package, an app-owned MLX Swift LM worker, and an Abrys integration. The broader experience below is the long-term direction.
+
 ## Intended experience
 
 1. Settings → Models → Local shows a short catalog filtered by available RAM.
@@ -32,7 +34,7 @@ Let a user run a model on their own machine, choose it like any other model, and
 
 ## Open decisions
 
-- Whether the engine is a separate package (`mlxctl`) or a bundled sidecar.
+- Whether to publish the reusable SDK separately after validating the proposed bundled sidecar and the first integrations.
 - Which quantization and model formats ship first.
 - Minimum macOS version, RAM tiers, and download UX.
 - Whether Windows and Linux get a bundled engine or rely on Ollama/LM Studio.
