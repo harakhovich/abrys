@@ -9,6 +9,7 @@ import { useSession } from '../session';
 import { AppIcon } from './AppIcon';
 import { IconButton } from './ui/IconButton';
 import { ProfileMenu } from './ProfileMenu';
+import { RailProfileMenu } from './RailProfileMenu';
 import { Onboarding } from './Onboarding';
 import { SidebarProjectRows } from './projects/SidebarProjectRows';
 import { SidebarList } from './Sidebar';
@@ -212,6 +213,8 @@ export function Shell() {
       {!compact && !sidebarOpen && (
         <nav className="sidebar-rail" aria-label={t('nav.navigation')}>
           <IconButton icon="compose" size="icon" label={t('nav.newChat')} onClick={() => void newChat()} />
+          <RailProfileMenu name={profile.displayName} label={t}
+            onSettings={() => { closeOverlay(); void navigate({ to: '/settings' }); }} />
         </nav>
       )}
       <aside id="app-sidebar" className="sidebar" aria-label={t('a11y.sidebar')} inert={!sidebarOpen}>
