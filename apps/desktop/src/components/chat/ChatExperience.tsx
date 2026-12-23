@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ctx, isMockMode } from '../../app';
+import { installedModelsKey, listInstalledModels } from '../../localModels';
 import { useSendMessage } from '../../hooks/useSendMessage';
 import { useSession } from '../../session';
 import { ThreadPanel, type ThreadTarget } from '../ThreadPanel';
@@ -54,6 +55,7 @@ export function ChatExperience({
     queryFn: () => activeMessages(ctx, threadId),
   });
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => listConfiguredProviders(ctx) });
+  const installed = useQuery({ queryKey: installedModelsKey, queryFn: ({ signal }) => listInstalledModels(signal) });
   const chat = useQuery({ queryKey: ['chat', chatId], enabled: !isDraft, queryFn: () => getChat(ctx.db, chatId) });
   const projectId = isDraft ? draftProjectId : chat.data?.projectId;
   const remembered = useQuery({
@@ -177,7 +179,7 @@ export function ChatExperience({
           <div className="banner" data-testid="banner" style={{ margin: '0 16px' }}>
             {t('banner.practice')}
           </div>
-        ) : (providers.data ?? []).length === 0 ? (
+        ) : !providers.data?.length && !installed.data?.length && !installed.isPending ? (
           <div className="banner banner-action" data-testid="banner" style={{ margin: '0 16px' }}>
             <span>{t('banner.noModel')}</span>
             <Button variant="secondary" size="action" data-testid="open-model-settings"

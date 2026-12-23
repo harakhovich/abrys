@@ -48,6 +48,34 @@ test('Azure and Nebius chat models use the Responses API; other compatible provi
   expect(await caps(ollamaId, 'llama')).not.toHaveProperty('responses');
 });
 
+test('the shared chat default switches between installed local and remote models without database rows', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-only-key' });
+  const remoteId = await saveCompatibleProvider(ctx, { ...compatibleModelConfig('https://api.tokenfactory.nebius.com/v1', 'remote-chat'), id: 'remote', hasSecret: true });
+  const remote = { providerId: remoteId, modelId: 'remote-chat' };
+  expect((await readModelRoles(ctx)).chat).toEqual(remote);
+  const local = { providerId: 'local-provider', modelId: 'qwen3-4b-4bit' };
+  const options = { localProviderId: 'local-provider', localModelIds: ['qwen3-4b-4bit', 'qwen3-0-6b-4bit'] };
+  await setDefaultChatModel(ctx, local, options);
+  expect((await readModelRoles(ctx)).chat).toEqual(local);
+  await setDefaultChatModel(ctx, remote);
+  expect((await readModelRoles(ctx)).chat).toEqual(remote);
+  const providers = await ctx.db.select<{ id: string }>('SELECT id FROM providers');
+  expect(providers.map((row) => row.id)).toEqual(['remote']);
+});
+
+test('a local model that is not installed cannot become the chat default', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-only-key' });
+  await saveCompatibleProvider(ctx, { ...compatibleModelConfig('http://localhost:1234/v1', 'chat'), id: 'chat', hasSecret: false });
+  const options = { localProviderId: 'local', localModelIds: ['installed'] };
+  await expect(setDefaultChatModel(ctx, { providerId: 'local', modelId: 'missing' }, options)).rejects.toThrow('not available');
+  await expect(setDefaultChatModel(ctx, { providerId: 'local', modelId: 'installed' }, { localProviderId: 'local' })).rejects.toThrow('not available');
+  // Without the local option the ref stays on the database path and is rejected.
+  await expect(setDefaultChatModel(ctx, { providerId: 'local', modelId: 'installed' })).rejects.toThrow('not available');
+  expect((await readModelRoles(ctx)).chat).toEqual({ providerId: 'chat', modelId: 'chat' });
+});
+
 test('missing, disabled and embedding-only models cannot replace the chat default', async () => {
   const ctx = testCtx(await testDb());
   await saveCompatibleProvider(ctx, { ...compatibleModelConfig('http://localhost:1234/v1', 'chat'), id: 'chat', hasSecret: false });

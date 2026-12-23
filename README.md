@@ -107,7 +107,7 @@ That loop is the product. Everything else supports it.
 
 The macOS app is usable. Windows and Linux build from source. The macOS installer is ad-hoc signed and not notarized.
 
-**Not shipped yet:** OCR for scans, backup/export, in-app MLX inference, and a remote backend for sync or sharing. The roadmap is in [docs/design/Risks/Roadmap.md](docs/design/Risks/Roadmap.md); local inference is described in [docs/roadmap/Local%20Inference.md](docs/roadmap/Local%20Inference.md).
+**Not shipped yet:** OCR for scans, backup/export, bundled MLX in the standard installer, and a remote backend for sync or sharing. The roadmap is in [docs/design/Risks/Roadmap.md](docs/design/Risks/Roadmap.md).
 
 ## Install
 
@@ -137,6 +137,23 @@ Optional: set `ABRYS_VERTICAL_DIR` to choose a vertical folder for Vite dev or b
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
 - **Windows:** Microsoft C++ Build Tools, WebView2 Runtime, MSVC Rust toolchain.
 - **Linux (Debian/Ubuntu):** `sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`; for the keychain, a running Secret Service (GNOME Keyring or KWallet).
+
+#### Apple Silicon build with local inference
+
+The `tauri:mlx` build downloads the prebuilt Apple Silicon archive from [Abrys Inference v0.1.1](https://github.com/harakhovich/abrys-inference/releases/tag/v0.1.1). It checks the archive against the pinned SHA-256 digest before it extracts the files. Later builds can use the verified cache. Update the version and digest in [`tauri-mlx.mjs`](apps/desktop/scripts/tauri-mlx.mjs) to adopt a different release.
+
+The `tauri:mlx` build does not compile Swift or require the Metal Toolchain. The standard build does not fetch Abrys Inference.
+
+Set `ABRYS_INFERENCE_PRODUCTS` to use Swift release products from a separate build. Set `ABRYS_INFERENCE_SOURCE` to compile a local checkout with full Xcode and the Metal Toolchain. These overrides bypass the release download.
+
+```bash
+bun run --filter @abrys/desktop tauri:mlx dev
+bun run --filter @abrys/desktop tauri:mlx build --bundles app
+```
+
+The build includes both native executables and their resources. Signing uses `APPLE_SIGNING_IDENTITY` when set and defaults to an ad-hoc signature. macOS 14 is the deployment target; operation on macOS 14 has not been verified.
+
+In **Settings → Models**, open the **Local** tab, then select **Add model** or **+** to open the catalog. Review the hardware recommendations or turn off the hardware filter to see other supported models. Type a model name to filter the loaded list. Use **Back** to return to the model list. Select the installed model in the chat model picker. Loading the catalog and installing models need a network connection. You can list and use installed models for text chat offline. Installed weights are in the Abrys application data directory. Local models do not supply embeddings, vision, or web-search tools.
 
 ### Try the browser demo
 

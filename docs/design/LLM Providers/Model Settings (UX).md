@@ -3,7 +3,7 @@ title: "Model Settings (UX)"
 tags: [abrys, ux, settings, llm]
 status: accepted
 related: ["[[Settings Window]]", "[[Provider Registry and Model Selection]]", "[[Azure OpenAI Provider]]", "[[OpenAI-Compatible Provider]]", "[[Schema — Providers and Models]]"]
-updated: 2026-11-10
+updated: 2026-12-22
 ---
 # Model Settings (UX)
 
@@ -11,19 +11,33 @@ Tab **"Models"** in [[Settings Window]] and "Models" tab in project settings (ov
 
 ## Added Models List
 
-Per user decision on 2026-10-31, the main screen is a large list of models, one row per model (including models from the same provider).
+Per user decision on 2026-10-31, the main screen is a large list of models, one row per model (including models from the same provider). The Models tab groups the lists under a compact tab bar: Remote, Local, and Embeddings. The Local tab appears only in an MLX-enabled build. Remote is selected initially. Only the selected list and its controls are shown.
 
 - If no models: centered "No models added yet", below it an "Add model" button. Form doesn't take over the screen.
-- If models exist: model name, underneath provider inferred from URL (Azure, Nebius or host for other addresses), compact default-model badge. "+" button at top right.
+- If models exist: model name, underneath provider inferred from URL (Azure, Nebius or host for other addresses), compact default-model badge. A compact "+" button sits at the trailing edge of the tab bar, as a sibling of the tabs and outside the tab list. It acts on the selected Remote or Local tab. The Embeddings tab has no "+" button.
 - "Add model" opens a three-field form in the same panel: API URL, model/deployment ID, API key. Platform/type selector and connection name were removed per user decision. New connections use OpenAI-compatible v1 with Bearer auth; for Azure a resource URL without path is expanded with `/openai/v1`, full API URL is preserved. Provider name is derived from hostname and not used for key lookup.
 - Saving returns to the list and refreshes the chat selector. Cancel creates no record. Real connection check is preserved.
 - Row "⋯" menu contains test connection, set as default, and delete model. Confirmation preserves chats and messages, clears references to the deleted model in roles and overrides (params kept). If the default chat model is deleted, the remaining available chat model is selected. Connection is deleted with its last model. In the same transaction a key-cleanup job is recorded (connection ID only). Keychain is called after COMMIT: on SQL/COMMIT failure the key is untouched; on Keychain failure the model is already deleted, the job remains and a retry-cleanup button is shown. Successful key deletion is idempotent.
 - List doesn't show internal provider IDs. Key is stored in OS Keychain and cached only in process memory after first successful read; key update/deletion immediately refreshes the cache, access failure is not retried via network retry.
-- A connected external MLX HTTP server may be called "Local MLX" and use a compatible endpoint. Managing a local engine is currently out of MVP; no new inference backend is added.
+- External MLX servers can still be configured as OpenAI-compatible endpoints.
+
+### Local models on Apple Silicon
+
+The MLX-enabled build adds a **Local** tab to the Models tab bar. The Local tab shows **Add model** when empty and a compact **+** in the tab bar when it contains models. The control opens the local catalog in the same settings panel, in place of the lists. Use **Back** to return to the list of the tab you came from. The row menu keeps **Use as default** and **Delete model**. Deleting a local model removes its files from this Mac and keeps chats and messages. It clears the shared default and stale selections, then falls back to the next available chat model. If the removal is busy or fails, the row and the default stay and the dialog offers a retry.
+
+The catalog shows hardware recommendations by default. The switch changes the hardware filter. Type a model name to filter the loaded list. The name filter runs locally. The catalog excludes installed models by repository and exact revision. Each result shows its download size when known. A recommendation can also show estimated memory.
+
+Install downloads the selected revision and shows progress, verification, cancellation, and errors. Leaving the panel cancels an active install. The installed list works offline. Installed text models appear in the existing chat picker with a local label. A chat that selects a local model also uses it for titles and summaries. Embeddings have their own tab and remain a separate provider setting.
+
+The app starts the worker on the first local inference request. A request for a different local model unloads the previous one. The Rust host owns the worker and its loopback credentials. Search, installation, and inventory use a separate one-shot command.
+
+The MLX build bundles both commands and their resources from a prebuilt Apple Silicon release. The build verifies the release archive against the SHA-256 digest pinned in Abrys.
+
+If a model was installed after the worker started, the first chat request can restart the worker to refresh its inventory. If the worker cannot find a model during deletion, the one-shot command checks the store and removes the files under an exclusive lease.
 
 Connection identity is `providerId`, model identity is pair `(providerId, modelId)`, including same URLs and signatures. Checking a saved model runs from its menu and loads config/key only for that pair. Checking a new form uses its own temporary ID and only the entered key; matching URL doesn't grant access to other saved keys. Verification and subsequent save of the new form use one ID. Providers are created by core `settings/testConnection.ts`; platform passes HTTP and Keychain access.
 
-Default model is chosen via visible radio in the row or via "⋯ → Use as default". The first saved chat model becomes default automatically; subsequent additions keep the current selection. Switching saves to `models.chat`, affects chats without explicit override. UI responds immediately, on write error restores previous choice and shows notification.
+Default model is chosen via visible radio in the row or via "⋯ → Use as default". One chat default is shared by the Remote tab and the Local tab; the default indicator appears on the row of the selected model. The first saved chat model becomes default automatically; subsequent additions keep the current selection. Switching saves to `models.chat`, affects chats without explicit override. UI responds immediately, on write error restores previous choice and shows notification.
 
 Connection check shows spinner/compact status in the selected model's row, and detailed result in a toast without shifting the list. In the new form state is on the check button itself, resets on field edits. Statuses are results of the last check in the current window.
 

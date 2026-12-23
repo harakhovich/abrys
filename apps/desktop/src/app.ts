@@ -29,6 +29,7 @@ import { memoryKeychain, tauriDeleteSecret, tauriGetSecret, tauriSetSecret } fro
 import { connectionTestDeps } from './platform/connectionTest';
 import { loadNativeIcons } from './platform/icons';
 import { parseResponseTokenLimit } from './platform/responseLimit';
+import { localInferenceAvailable, localInferenceProvider } from './platform/localInference';
 import { useStreaming } from './stores/streaming';
 import { APP_ID } from './brand';
 import { CHAT_SYSTEM_PROMPT } from 'virtual:abrys/vertical';
@@ -199,6 +200,7 @@ async function openApp(): Promise<CoreCtx> {
       { fetch: tauriFetch, getSecret: tauriGetSecret },
       {
         maxOutputTokens: parseResponseTokenLimit(import.meta.env.LLM_MAX_OUTPUT_TOKENS),
+        ...(await localInferenceAvailable() ? { localProvider: localInferenceProvider() } : {}),
       },
     );
     ctx = {

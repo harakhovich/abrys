@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
-import { deleteConfiguredModel } from '../../src/settings/deleteModel';
+import { deleteConfiguredModel, deleteLocalModel } from '../../src/settings/deleteModel';
 import { readModelRoles, saveCompatibleProvider, setModelRole } from '../../src/settings/saveProvider';
+import { setDefaultChatModel } from '../../src/settings/defaultModel';
+import { compatibleModelConfig } from '../../src/settings/connectionConfig';
 import { listConfiguredModels, listProviders } from '../../src/db/repos/providersRepo';
 import { createChat, createProject, getChat, getProject, updateChat, updateProject } from '../../src/chats/chatService';
 import { createRegistry } from '../../src/llm/registry';
@@ -127,4 +129,112 @@ test('pending cleanup never deletes credentials belonging to a restored connecti
   expect(deleted).toBe(false);
   expect(await listPendingSecretDeletions(ctx)).toEqual([]);
   expect((await listConfiguredModels(ctx.db)).map((model) => model.modelId)).toEqual(['restored']);
+});
+
+test('deleting a remote default with no remote remaining falls back to an installed local model', async () => {
+  const ctx = testCtx(await testDb());
+  const remoteId = await saveCompatibleProvider(ctx, { ...compatibleModelConfig('http://127.0.0.1:1234/v1', 'remote-chat'), id: 'remote', hasSecret: false });
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  expect((await readModelRoles(ctx)).chat).toEqual({ providerId: remoteId, modelId: 'remote-chat' });
+  await deleteConfiguredModel(ctx, { providerId: remoteId, modelId: 'remote-chat' }, async () => {}, { localProviderId: 'local-provider', modelIds: ['qwen'] });
+  expect((await readModelRoles(ctx)).chat).toEqual({ providerId: 'local-provider', modelId: 'qwen' });
+});
+
+test('deleting the local default falls back to a remaining remote model and writes no provider row', async () => {
+  const ctx = testCtx(await testDb());
+  const remoteId = await saveCompatibleProvider(ctx, { ...compatibleModelConfig('http://127.0.0.1:1234/v1', 'remote-chat'), id: 'remote', hasSecret: false });
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  const local = { providerId: 'local-provider', modelId: 'qwen' };
+  await setDefaultChatModel(ctx, local, { localProviderId: 'local-provider', localModelIds: ['qwen', 'other'] });
+  expect((await readModelRoles(ctx)).chat).toEqual(local);
+  const removed: string[] = [];
+  await deleteLocalModel(ctx, 'qwen', {
+    localProviderId: 'local-provider',
+    modelIds: ['other'],
+    removeFiles: async (id) => { removed.push(id); return { removed: true }; },
+  });
+  expect(removed).toEqual(['qwen']);
+  expect((await readModelRoles(ctx)).chat).toEqual({ providerId: remoteId, modelId: 'remote-chat' });
+  const providers = await ctx.db.select<{ id: string }>('SELECT id FROM providers');
+  expect(providers.map((provider) => provider.id)).toEqual(['remote']);
+});
+
+test('deleting the local default with no remote remaining falls back to the first installed local model', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  const local = { providerId: 'local-provider', modelId: 'qwen' };
+  await setDefaultChatModel(ctx, local, { localProviderId: 'local-provider', localModelIds: ['qwen', 'other'] });
+  await deleteLocalModel(ctx, 'qwen', { localProviderId: 'local-provider', modelIds: ['other'], removeFiles: async () => ({ removed: true }) });
+  expect((await readModelRoles(ctx)).chat).toEqual({ providerId: 'local-provider', modelId: 'other' });
+});
+
+test('deleting a non-default local model preserves the current default', async () => {
+  const ctx = testCtx(await testDb());
+  await saveCompatibleProvider(ctx, { ...compatibleModelConfig('http://127.0.0.1:1234/v1', 'remote-chat'), id: 'remote', hasSecret: false });
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  const other = { providerId: 'local-provider', modelId: 'other' };
+  await setDefaultChatModel(ctx, other, { localProviderId: 'local-provider', localModelIds: ['qwen', 'other'] });
+  await deleteLocalModel(ctx, 'qwen', { localProviderId: 'local-provider', modelIds: ['other'], removeFiles: async () => ({ removed: true }) });
+  expect((await readModelRoles(ctx)).chat).toEqual(other);
+});
+
+test('deleting a local model preserves chats and clears its references while keeping parameters', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  const local = { providerId: 'local-provider', modelId: 'qwen' };
+  const project = await createProject(ctx, { title: 'Keep project' });
+  await updateProject(ctx.db, project.id, { modelOverridesJson: JSON.stringify({ chat: { ref: local, params: { temperature: 0.2 } } }), now: ctx.now().toISOString() });
+  const chat = await createChat(ctx, { projectId: project.id, title: 'Keep chat' });
+  await updateChat(ctx.db, chat.id, { modelOverride: JSON.stringify({ ref: local, params: { maxOutputTokens: 128 } }), now: ctx.now().toISOString() });
+  await setDefaultChatModel(ctx, local, { localProviderId: 'local-provider', localModelIds: ['qwen'] });
+  await deleteLocalModel(ctx, 'qwen', { localProviderId: 'local-provider', modelIds: [], removeFiles: async () => ({ removed: true }) });
+  const keptChat = (await getChat(ctx.db, chat.id))!;
+  expect(keptChat.title).toBe('Keep chat');
+  expect(JSON.parse(keptChat.modelOverride!)).toEqual({ params: { maxOutputTokens: 128 } });
+  expect(JSON.parse((await getProject(ctx.db, project.id))!.modelOverridesJson!)).toEqual({ chat: { params: { temperature: 0.2 } } });
+  expect(await readModelRoles(ctx)).toEqual({});
+});
+
+test('a busy native removal leaves every reference intact', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  const local = { providerId: 'local-provider', modelId: 'qwen' };
+  await setDefaultChatModel(ctx, local, { localProviderId: 'local-provider', localModelIds: ['qwen'] });
+  await expect(deleteLocalModel(ctx, 'qwen', {
+    localProviderId: 'local-provider',
+    modelIds: [],
+    removeFiles: async () => { throw { code: 'busy' }; },
+  })).rejects.toMatchObject({ code: 'busy' });
+  expect((await readModelRoles(ctx)).chat).toEqual(local);
+});
+
+test('an already-absent model completes the reconciliation without a native error', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  const local = { providerId: 'local-provider', modelId: 'qwen' };
+  await setDefaultChatModel(ctx, local, { localProviderId: 'local-provider', localModelIds: ['qwen'] });
+  await deleteLocalModel(ctx, 'qwen', { localProviderId: 'local-provider', modelIds: [], removeFiles: async () => ({ removed: false }) });
+  expect(await readModelRoles(ctx)).toEqual({});
+});
+
+test('a database failure after file removal is retryable and idempotent', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-key' });
+  const local = { providerId: 'local-provider', modelId: 'qwen' };
+  await setDefaultChatModel(ctx, local, { localProviderId: 'local-provider', localModelIds: ['qwen'] });
+  const database = ctx.db;
+  let failTransaction = true;
+  let removals = 0;
+  ctx.db = { ...database, transaction: (fn) => failTransaction ? Promise.reject(new Error('COMMIT failed')) : database.transaction(fn) };
+  const options = {
+    localProviderId: 'local-provider',
+    modelIds: [] as string[],
+    removeFiles: async () => { removals++; return { removed: removals > 1 }; },
+  };
+  await expect(deleteLocalModel(ctx, 'qwen', options)).rejects.toThrow('COMMIT failed');
+  expect((await readModelRoles(ctx)).chat).toEqual(local);
+  failTransaction = false;
+  await deleteLocalModel(ctx, 'qwen', options);
+  expect(removals).toBe(2);
+  expect(await readModelRoles(ctx)).toEqual({});
 });

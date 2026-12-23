@@ -1,6 +1,7 @@
 mod database;
 mod icons;
 mod keychain;
+mod local_inference;
 mod updates_gate;
 
 use tauri::Manager;
@@ -90,6 +91,7 @@ fn migrations() -> Vec<Migration> {
 pub fn run() {
     tauri::Builder::default()
         .manage(database::DatabaseAccess::default())
+        .manage(local_inference::LocalInference::new())
         .plugin(database::legacy_storage_plugin())
         .plugin(
             tauri_plugin_sql::Builder::default()
@@ -111,11 +113,19 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 database::release_database_page(webview.app_handle().clone(), webview.label());
+                webview
+                    .app_handle()
+                    .state::<local_inference::LocalInference>()
+                    .cancel_webview(webview.label());
             }
         })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 database::release_database_page(window.app_handle().clone(), window.label());
+                window
+                    .app_handle()
+                    .state::<local_inference::LocalInference>()
+                    .cancel_webview(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -126,8 +136,22 @@ pub fn run() {
             keychain::secret_get,
             keychain::secret_delete,
             icons::native_interface_icons,
+            local_inference::local_inference_available,
+            local_inference::local_inference_models,
+            local_inference::local_inference_cancel,
+            local_inference::local_inference_remove,
+            local_inference::local_inference_chat,
             updates_gate::download_and_install_verified
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Abrys");
+        .build(tauri::generate_context!())
+        .expect("error while building Abrys")
+        .run(|app_handle, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                let inference = app_handle.state::<local_inference::LocalInference>();
+                tauri::async_runtime::block_on(inference.shutdown());
+            }
+        });
 }
