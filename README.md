@@ -185,9 +185,19 @@ This is a build-time Vite setting; an installed app needs a new frontend build t
 ```bash
 bun run check                    # lint + typecheck + unit tests
 bun run e2e                      # Playwright in VITE_MOCK mode
+bun run e2e:native-local         # opt-in packaged app check for local models
 bun run release:check            # PDF import, citation, and side-chat gate
 bun apps/cli/src/main.ts demo    # headless core demo
 ```
+
+The opt-in native local check is not part of `bun run e2e`. It needs:
+
+- macOS on Apple Silicon
+- a packaged `Abrys.app` with local inference resources
+- Xcode Command Line Tools (`swiftc`)
+- Accessibility permission for the terminal application
+
+The default app is `apps/desktop/src-tauri/target/release/bundle/macos/Abrys.app`. To select another app, run `bun run e2e:native-local -- --app /path/to/Abrys.app`. The check launches the app with a temporary HOME and a fixture server on `127.0.0.1`. It does not use the real profile or download model weights. The check starts an install from the Local catalog, observes download progress, cancels the install, retries the same model, and checks the Local inventory. Cleanup stops the app and removes the temporary profile.
 
 ## Documentation
 

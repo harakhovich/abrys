@@ -11,7 +11,8 @@
     "tauri:mlx": "bun scripts/tauri-mlx.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:native-local": "bun scripts/nativeLocalE2e.ts"
   },
   "dependencies": {
     "@abrys/core": "workspace:*",
