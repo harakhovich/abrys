@@ -14,6 +14,7 @@
     "lint": "eslint .",
     "typecheck": "bun run --filter '*' typecheck",
     "e2e": "bun run --filter @abrys/desktop e2e",
+    "e2e:native-local": "bun apps/desktop/scripts/nativeLocalE2e.ts",
     "release:check": "bun run e2e --grep @release-gate",
     "check": "bun run lint && bun run typecheck && bun run test"
   },
