@@ -31,6 +31,8 @@ Install downloads the selected revision and shows progress, verification, cancel
 
 The app starts the worker on the first local inference request. A request for a different local model unloads the previous one. The Rust host owns the worker and its loopback credentials. Search, installation, and inventory use a separate one-shot command.
 
+The MLX build bundles both commands and their resources from a prebuilt Apple Silicon release. The build verifies the release archive against the SHA-256 digest pinned in Abrys.
+
 If a model was installed after the worker started, the first chat request can restart the worker to refresh its inventory. If the worker cannot find a model during deletion, the one-shot command checks the store and removes the files under an exclusive lease.
 
 Connection identity is `providerId`, model identity is pair `(providerId, modelId)`, including same URLs and signatures. Checking a saved model runs from its menu and loads config/key only for that pair. Checking a new form uses its own temporary ID and only the entered key; matching URL doesn't grant access to other saved keys. Verification and subsequent save of the new form use one ID. Providers are created by core `settings/testConnection.ts`; platform passes HTTP and Keychain access.

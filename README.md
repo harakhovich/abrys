@@ -140,9 +140,11 @@ Optional: set `ABRYS_VERTICAL_DIR` to choose a vertical folder for Vite dev or b
 
 #### Apple Silicon build with local inference
 
-Use full Xcode with the Metal Toolchain. The first `tauri:mlx` build fetches [Abrys Inference v0.1.0](https://github.com/harakhovich/abrys-inference/releases/tag/v0.1.0) and verifies its commit before building the Swift executables. Later builds reuse the checkout. The standard build does not fetch Abrys Inference.
+The `tauri:mlx` build downloads the prebuilt Apple Silicon archive from [Abrys Inference v0.1.1](https://github.com/harakhovich/abrys-inference/releases/tag/v0.1.1). It checks the archive against the pinned SHA-256 digest before it extracts the files. Later builds can use the verified cache. Update the version and digest in [`tauri-mlx.mjs`](apps/desktop/scripts/tauri-mlx.mjs) to adopt a different release.
 
-Set `ABRYS_INFERENCE_SOURCE` to build from a local checkout. Set `ABRYS_INFERENCE_PRODUCTS` to use Swift release products from a separate build. These overrides bypass the release pin.
+The `tauri:mlx` build does not compile Swift or require the Metal Toolchain. The standard build does not fetch Abrys Inference.
+
+Set `ABRYS_INFERENCE_PRODUCTS` to use Swift release products from a separate build. Set `ABRYS_INFERENCE_SOURCE` to compile a local checkout with full Xcode and the Metal Toolchain. These overrides bypass the release download.
 
 ```bash
 bun run --filter @abrys/desktop tauri:mlx dev

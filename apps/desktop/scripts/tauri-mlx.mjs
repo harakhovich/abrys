@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 const app = fileURLToPath(new URL('../', import.meta.url));
 const inference = {
-  repository: 'https://github.com/harakhovich/abrys-inference.git',
-  version: 'v0.1.0',
-  commit: 'a782886cc2a0eca346ba44fbbd8525dd5a6ec7e6',
+  releases: 'https://github.com/harakhovich/abrys-inference/releases/download',
+  version: 'v0.1.1',
+  sha256: 'bbae777b4eb7259da08e2f986fd207bcf683f778cc9190405b4d7261a1c4bdaa',
 };
 const [mode, ...args] = process.argv.slice(2);
 if (process.platform !== 'darwin' || process.arch !== 'arm64' || !['dev', 'build'].includes(mode)) {
@@ -23,62 +23,84 @@ function run(command, args, capture = false, env = process.env) {
   return result.stdout?.trim() ?? '';
 }
 
-function verifyCheckout(path) {
-  const commit = run('git', ['-C', path, 'rev-parse', 'HEAD'], true);
-  if (commit !== inference.commit) {
-    throw new Error(`Expected Abrys Inference ${inference.version} at ${inference.commit}, but found ${commit} in ${path}.`);
-  }
+function sha256(path) {
+  return run('shasum', ['-a', '256', path], true).split(/\s+/, 1)[0];
 }
 
-function pinnedCheckout() {
-  const cache = join(app, 'src-tauri/target/abrys-inference');
-  const path = join(cache, inference.commit);
-  if (!existsSync(path)) {
-    mkdirSync(cache, { recursive: true });
-    const temporary = mkdtempSync(join(cache, 'clone-'));
-    try {
-      run('git', ['clone', '--quiet', '--depth', '1', '--branch', inference.version, inference.repository, temporary]);
-      verifyCheckout(temporary);
-      try {
-        renameSync(temporary, path);
-      } catch (error) {
-        // Another build can publish the same checkout first.
-        if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error;
-      }
-    } finally {
-      rmSync(temporary, { recursive: true, force: true });
+function releaseArchive(cache) {
+  const name = `abrys-inference-${inference.version}-macos-arm64.tar.gz`;
+  const archive = join(cache, name);
+  if (existsSync(archive) && sha256(archive) === inference.sha256) return archive;
+
+  const temporary = mkdtempSync(join(cache, 'download-'));
+  try {
+    const download = join(temporary, name);
+    run('curl', [
+      '--fail', '--silent', '--show-error', '--location', '--retry', '3',
+      '--proto', '=https', '--proto-redir', '=https', '--output', download,
+      `${inference.releases}/${inference.version}/${name}`,
+    ]);
+    const digest = sha256(download);
+    if (digest !== inference.sha256) {
+      throw new Error(`Abrys Inference ${inference.version} SHA-256 mismatch: expected ${inference.sha256}, found ${digest}.`);
     }
+    renameSync(download, archive);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
   }
-  verifyCheckout(path);
-  return path;
+  return archive;
 }
 
-let products = process.env.ABRYS_INFERENCE_PRODUCTS;
-if (!products) {
-  const workspace = process.env.ABRYS_INFERENCE_SOURCE ?? pinnedCheckout();
-  const swiftArgs = ['build', '--package-path', join(resolve(workspace), 'native'), '--force-resolved-versions', '-c', 'release'];
-  for (const product of ['abrys-models', 'abrys-worker']) run('swift', [...swiftArgs, '--product', product]);
-  products = run('swift', [...swiftArgs, '--show-bin-path'], true);
+function localProducts(source) {
+  const swiftArgs = ['build', '--package-path', join(resolve(source), 'native'), '--force-resolved-versions', '-c', 'release'];
+  for (const executable of executables) run('swift', [...swiftArgs, '--product', executable]);
+  return run('swift', [...swiftArgs, '--show-bin-path'], true);
 }
-products = resolve(products);
 
-const stage = join(app, 'src-tauri/.inference');
-mkdirSync(stage, { recursive: true });
+function localLibraries(products) {
+  const scan = executables.flatMap((name) => ['--scan-executable', join(products, name)]);
+  return run('xcrun', ['swift-stdlib-tool', '--print', '--platform', 'macosx', ...scan], true)
+    .split('\n').filter(Boolean);
+}
+
+function stageProducts(products, stage, fromRelease) {
+  const entries = readdirSync(products);
+  const bundles = entries.filter((name) => name.endsWith('.bundle'));
+  if (!bundles.includes('mlx-swift_Cmlx.bundle')) throw new Error('The MLX Metal resource bundle is missing.');
+  const libraries = fromRelease ? entries.filter((name) => name.endsWith('.dylib')) : localLibraries(products);
+
+  const resources = {};
+  for (const file of [...executables, ...bundles, ...libraries]) {
+    const name = basename(file);
+    const target = join(stage, name);
+    cpSync(file.startsWith('/') ? file : join(products, file), target, { recursive: true, dereference: true });
+    run('codesign', ['--force', '--sign', identity, ...signOptions, target]);
+    resources[`.inference/${basename(stage)}/${name}`] = `inference/${name}`;
+  }
+  return resources;
+}
+
 const executables = ['abrys-models', 'abrys-worker'];
-const bundles = readdirSync(products).filter((name) => name.endsWith('.bundle'));
-if (!bundles.includes('mlx-swift_Cmlx.bundle')) throw new Error('The MLX Metal resource bundle is missing.');
-const scan = executables.flatMap((name) => ['--scan-executable', join(products, name)]);
-const libraries = run('xcrun', ['swift-stdlib-tool', '--print', '--platform', 'macosx', ...scan], true)
-  .split('\n').filter(Boolean);
 const identity = process.env.APPLE_SIGNING_IDENTITY || '-';
 const signOptions = identity === '-' ? ['--timestamp=none'] : ['--timestamp', '--options', 'runtime'];
-for (const file of [...executables, ...bundles, ...libraries]) {
-  const target = join(stage, basename(file));
-  cpSync(file.startsWith('/') ? file : join(products, file), target, { recursive: true, dereference: true });
-  run('codesign', ['--force', '--sign', identity, ...signOptions, target]);
+const localPath = process.env.ABRYS_INFERENCE_PRODUCTS
+  || (process.env.ABRYS_INFERENCE_SOURCE ? localProducts(process.env.ABRYS_INFERENCE_SOURCE) : undefined);
+const staging = join(app, 'src-tauri/.inference');
+mkdirSync(staging, { recursive: true });
+const stage = mkdtempSync(join(staging, 'products-'));
+try {
+  let products = localPath ? resolve(localPath) : undefined;
+  if (!products) {
+    const cache = join(app, 'src-tauri/target/abrys-inference');
+    mkdirSync(cache, { recursive: true });
+    products = join(stage, 'extract');
+    mkdirSync(products);
+    const archive = releaseArchive(cache);
+    run('tar', ['-xzf', archive, '-C', products]);
+  }
+  const resources = stageProducts(products, stage, !localPath);
+  const config = JSON.stringify({ bundle: { resources, macOS: { minimumSystemVersion: '14.0' } } });
+  run('bun', ['run', '--bun', 'tauri', mode, '--config', config, ...args], false, { ...process.env, APPLE_SIGNING_IDENTITY: identity });
+} finally {
+  rmSync(stage, { recursive: true, force: true });
 }
-
-const resources = Object.fromEntries([...executables, ...bundles, ...libraries.map((file) => basename(file))]
-  .map((file) => [`.inference/${file}`, `inference/${file}`]));
-const config = JSON.stringify({ bundle: { resources, macOS: { minimumSystemVersion: '14.0' } } });
-run('bun', ['run', '--bun', 'tauri', mode, '--config', config, ...args], false, { ...process.env, APPLE_SIGNING_IDENTITY: identity });
