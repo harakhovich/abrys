@@ -1,6 +1,6 @@
 .btn {
   border: 1px solid transparent;
-  background: var(--accent);
+  background: var(--btn-bg);
   color: var(--accent-fg);
   border-radius: var(--radius-md);
   padding: 8px 14px;
@@ -11,11 +11,35 @@
 
 .ui-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ui-button:disabled { opacity: 0.5; cursor: default; }
+.ui-button.btn:not(.secondary):hover:not(:disabled) { filter: brightness(0.94); }
+.ui-button.btn.secondary:hover:not(:disabled) { background: var(--bg-hover); }
 .button-ghost { display: inline-flex; align-items: center; justify-content: center; padding: var(--space-1); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-secondary); }
-.button-ghost:hover { background: var(--bg-hover); }
+.button-ghost:hover:not(:disabled) { background: var(--bg-hover); }
 .button-ghost[aria-pressed='true'] { color: var(--accent); }
 .button-action { min-width: var(--control-action-size); min-height: var(--control-action-size); font-size: var(--text-xs); }
 .button-icon { width: var(--control-icon-size); height: var(--control-icon-size); flex-shrink: 0; }
 .button-composer { flex: 0 0 var(--control-send-size); width: var(--control-send-size); height: var(--control-send-size); display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; }
-.button-composer:hover { filter: brightness(0.94); }
+.button-composer:hover:not(:disabled) { filter: brightness(0.94); }
 .button-composer:disabled { opacity: 0.4; }
+
+/* Single-line native input. The form sets the width. The base surface, border,
+   radius, and focus ring come from the global input rules; this adds the shared
+   single-line geometry and the invalid and disabled states. */
+.ui-input { height: 42px; padding: 0 12px; font-size: var(--text-sm); }
+.ui-input[aria-invalid='true'] { border-color: var(--danger); }
+.ui-input:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Field: one visible label above a control with help or an error below it.
+   Field owns the control id and the aria wiring; the caller supplies the
+   control, the help text, and the validation result. */
+.ui-field { display: flex; flex-direction: column; }
+.ui-field > label { margin-bottom: var(--space-2); }
+.ui-field-error { margin: var(--space-1) 0 0; color: var(--danger); font-size: var(--text-sm); }
+.ui-field-help { margin: var(--space-1) 0 0; color: var(--fg-secondary); font-size: var(--text-sm); }
+
+/* Line item: a title and optional detail at the start and one trailing control
+   or action group. The row has no border and is not a focus stop. Only the
+   controls receive focus. The text wraps; the trailing control stays visible. */
+.ui-line { display: flex; align-items: center; gap: var(--space-3); }
+.ui-line-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ui-line-trailing { flex-shrink: 0; }

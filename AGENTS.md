@@ -60,6 +60,7 @@ bunx playwright install --with-deps chromium  # for e2e
 
 - **English for public contributions.** Write all issue and sub-issue titles, descriptions, acceptance criteria, PR titles and descriptions, GitHub comments and reviews, source code comments, and documentation in English. Keep user-facing strings localized through i18n and preserve original quotations and test inputs where their language matters.
 - **UI: follow OS native components and standards.** When a system component/API exists, use it: action menus, context menus, and submenus on desktop are native Tauri Menus; file dialogs are native dialogs. Do not draw HTML/CSS imitations or portals. For the browser demo without desktop APIs, use standard HTML controls (for example `select`), preserving keyboard navigation and accessible labels. Icons and behavior must match macOS/Windows; shared contracts are in `DESIGN.md`.
+- **UI: use the base component rules.** Read [DESIGN.md](DESIGN.md#base-component-selection) before selecting or composing controls. Use its review checks for UI changes.
 - Small PRs: one coherent change or part of one; branch `m<NN>-<slug>` or `fix/<slug>`; describe the behavior change.
 - Tests do not hit the network and do not require keys (`MockProvider`, `HashEmbedding`, fake Azure server on `Bun.serve`, `bun:sqlite`).
 - No secrets in code, tests, logs, fixtures, `.env.example`. Keys only in the OS keychain (via Rust `secret_*` commands).

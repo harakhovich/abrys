@@ -30,22 +30,77 @@ ThreadFrame owns the shared side-panel layout, including header, Back, Close, ac
 
 ## Primitives
 
-- `ui/Button`: native button, default type `button`; variants default/secondary/danger/ghost, sizes default/icon/action/composer. Use for text actions.
-- `ui/IconButton`: Button + AppIcon, required localized `label`, automatic aria-label/title. Supports ref, disabled, aria-pressed, and standard events; does not add a DOM wrapper.
+- `ui/Button`: native button, default type `button`; variants default/secondary/danger/ghost, sizes default/icon/action/composer. Use for text actions. Source: `apps/desktop/src/components/ui/button.tsx`.
+- `ui/IconButton`: Button + AppIcon, required localized `label`, automatic aria-label/title. Supports ref, disabled, aria-pressed, and standard events; does not add a DOM wrapper. Source: `apps/desktop/src/components/ui/IconButton.tsx`.
+- `ui/Field`: groups one native control with a visible label above it and help or an error below it. It generates the control id, links the label and the feedback to the control, and marks the control invalid when an error is present. The caller supplies the control, the help text, and the validation result. Source: `apps/desktop/src/components/ui/Field.tsx`.
+- `ui/Switch`: an on/off switch on a native checkbox. WebKit draws the platform switch when it exposes the `switch` property; the component records this in `data-native-switch`. Other engines keep the styled checkbox fallback with switch semantics and keyboard behavior. The caller supplies the clickable label. Source: `apps/desktop/src/components/ui/Switch.tsx`.
 - `ui/Modal`: native dialog. Unchanged in this iteration.
+- Input and Line item: shared CSS in `styles/ui.css`, not wrapper components. `.ui-input` styles a single-line native input; `.ui-line` is a row with a wrapping text area and a fixed trailing control. A passive line is not a focus stop.
 - States: shared focus-visible via focus-ring, native disabled, hover, and aria-pressed. Do not lose the accessible name when replacing text with an icon.
 
 Do not introduce a wrapper for a single use. Add a new primitive when shared behavior across multiple real components exists.
+
+Example, a field with help and an error:
+
+```tsx
+<Field label={t('settings.endpoint')} help={hint} error={error}>
+  <input className="ui-input" value={endpoint} onChange={onChange} />
+</Field>
+```
+
+## Base Component Selection
+
+Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen.
+
+| Component | Use and appearance |
+| --- | --- |
+| **Button** | Use for a named action. Use one primary button per action group. Use secondary for an alternative, ghost for a low-emphasis action, and danger for the final destructive confirmation. Keep the shared radius and standard 8 px vertical and 14 px horizontal padding. Let longer labels fit. |
+| **IconButton** | Use when the icon and its location identify the action. Give it a localized accessible name and tooltip. Use the standard 32 px icon button target unless an existing contract specifies a different size. Use `+` beside a named, populated list. Use a labeled action such as **Add model** in an empty list or when `+` is ambiguous. |
+| **Input** | Use a native input for a single-line value. Use text, URL, password, or search according to the value. Share styles first. Use 42 px height, 14 px text, and the medium radius in Settings. Let the form set the width. Use read-only when the user still needs to copy a value. |
+| **Field** | Group one control with a visible label above it and help or an error below it. Start with 8 px from label to control and 4 px from control to feedback. Link the label and feedback to the control. Use placeholders for examples only. The caller supplies the validation result and message. |
+| **Switch** | Use for an on/off setting. Keep the same label in both states. Put the label and optional explanation at the start of the row. Put the switch at the end. Make the label clickable. Give the switch one keyboard focus stop. Space changes its state. |
+| **Line item** | Use a title, optional detail or status, and one trailing control or action group. Let text wrap. Keep trailing controls visible at narrow widths. Give focus to the controls only. Do not box a standalone row. Use a subtle divider between rows if needed. Put an outline around the group if the group needs a boundary. |
+
+### Switch Appearance and Behavior
+
+- In the macOS desktop app, use the native WebKit switch appearance. Let the system draw its track and thumb.
+- In the browser, show a switch. If native appearance is unavailable, style a native checkbox as a switch and keep its switch semantics and keyboard behavior.
+- Show on and off with the thumb position as well as color. Keep a visible keyboard focus outline.
+- Keep **Use in answers** and **Accepts images** as switches. Web search saves immediately. Accepts images changes the Add model draft until **Save**.
+- If an immediate save fails, restore the last saved value and show the error on the affected row.
+
+### Feedback and Navigation
+
+| Situation | Rule |
+| --- | --- |
+| Button hover or focus | Keep the size and label position. Show the shared 2 px keyboard focus outline without clipping it. |
+| Pending action | Keep the action in place. Show a short status when necessary. Prevent repeat submission. |
+| Field error | Keep the entered value. Mark the input invalid and associate the message with it. On submit, focus the first invalid input. Keep essential help available. |
+| Form error | Put it near the submit action. Use this placement when the error does not identify a field. |
+| Row or panel error | Put it on the affected row or where the unavailable content would appear. Announce new failures once. |
+| Back or Escape | Return from an idle form to its originating panel. Restore focus to its entry action or the replacement action. Escape dismisses an open menu or confirmation first. At the Settings root, Close or Escape returns focus to the Settings opener. |
+
+Add model stays URL-first. The detected provider is information. Keep the fields, their order, and **Save**. Keep action menus native on desktop and use the standard HTML fallback in the browser.
+
+Use the shared `ChatComposer` for chat. It combines a native text area, a model selector, and a Send or Stop icon button. Use the composer dimensions below. Keep keyboard focus distinguishable on each control. Keep send errors below the composer.
+
+### Review a Component Change
+
+1. Use the closest existing example. Use the Settings pilot for fields, switches, rows, and Back.
+2. Specify the affected states and focus behavior before implementation.
+3. Check the normal state and the relevant pending, error, disabled, or empty state.
+4. Check keyboard use, light and dark themes, and narrow widths. Verify native controls in the desktop app.
+5. For a visual change, compare before and after views with the same content. Report any check that could not run.
 
 ## Tokens and CSS
 
 - `styles/tokens.css`: colors for both themes, system fonts, spacing/radius, sizes. Use semantic variables instead of repeated values.
 - `styles/globals.css`: base rules, shell, and remaining existing screens.
-- `styles/ui.css`: shared buttons and their states.
+- `styles/ui.css`: shared buttons and their states, plus the shared Field, single-line Input, and Line item styles.
 - `styles/chat.css`: sole styles for messages, renderer, input, and side-chat frame, including responsiveness.
 - Load order: globals → ui → chat. Global rules must not override narrower component states and media rules.
 
-Current values: reading 16/26, user 16/24; action 28px, icon 32px, send 36px. Composer minimum 52px, textarea 36–180px; composer radius 28px, user bubble 22px. Colors — only existing semantic tokens; light and dark themes are required.
+Current values: reading 16/26, user 16/24; action 28px, icon 32px, send 36px. Composer minimum 52px, textarea 36–180px; composer radius 28px, user bubble 22px. Colors — existing semantic tokens plus `--btn-bg`, the primary button background that keeps its label at 4.5:1 contrast in both themes; light and dark themes are required.
 
 ## Content and Responsiveness
 

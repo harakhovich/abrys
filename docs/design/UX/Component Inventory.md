@@ -12,7 +12,7 @@ The shared foundation is in `apps/desktop/src/components/` and `styles/`.
 | Area | Components |
 |---|---|
 | Shell and navigation | `Shell`, `SidebarList`, `ChatListRow`, `ProfileMenu`, `UnreadDot` |
-| UI primitives | `ui/Button`, `ui/IconButton`, `ui/Modal`, `AppIcon`, `ActionMenu`, `TitleMenu` |
+| UI primitives | `ui/Button`, `ui/IconButton`, `ui/Field`, `ui/Switch`, `ui/Modal`, `AppIcon`, `ActionMenu`, `TitleMenu` |
 | Chat | `ChatExperience`, `ChatConversation`, `ChatMessage`, `ChatComposer`, `ModelPicker`, `ResponsePending`, `MessageActionsMenu` |
 | Markdown | `MarkdownRenderer`, math, code, Mermaid, Vega-Lite, and function-plot blocks |
 | Threads | `ThreadFrame`, `ThreadPanel`, `ThreadList`, `ThreadActionsMenu`, `BranchMerge` |
