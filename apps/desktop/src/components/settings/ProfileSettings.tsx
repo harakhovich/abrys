@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { resetLocalProfile, saveProfileName } from '../../app';
 import { useSession } from '../../session';
 import { Button } from '../ui/button';
+import { Field } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { Modal } from '../ui/Modal';
 
@@ -46,36 +47,38 @@ export function ProfileSettings({ onBusyChange }: { onBusyChange: (busy: boolean
   return <section className="settings-section" data-testid="profile-settings">
     <h2>{t('settings.profile')}</h2>
     <div className="settings-list">
-      <div className="settings-row">
-        <div className="settings-row-copy">
+      <div className="settings-row ui-line">
+        <div className="ui-line-text">
           <span className="settings-row-title">{t('settings.name')}</span>
           <span className="settings-row-hint">{t('settings.nameHint')}</span>
         </div>
-        <div className="settings-row-actions">
+        <div className="ui-line-trailing">
           <span className="settings-row-value" data-testid="profile-name">{profile?.displayName}</span>
           <IconButton icon="edit" label={t('settings.editName')} data-testid="edit-name" disabled={!profile || rename.isPending} onClick={startEditingName} />
         </div>
       </div>
     </div>
     <div className="settings-list">
-      <div className="settings-row">
-        <div className="settings-row-copy">
+      <div className="settings-row ui-line">
+        <div className="ui-line-text">
           <span className="settings-row-title">{t('settings.deleteAccount')}</span>
           <span className="settings-row-hint">{t('settings.deleteAccountHint')}</span>
         </div>
-        <Button variant="danger" size="action" data-testid="delete-account" disabled={deletion.isPending}
-          onClick={() => { deletion.reset(); setDeleting(true); }}>
-          {t('nav.delete')}
-        </Button>
+        <div className="ui-line-trailing">
+          <Button variant="danger" size="action" data-testid="delete-account" disabled={deletion.isPending}
+            onClick={() => { deletion.reset(); setDeleting(true); }}>
+            {t('nav.delete')}
+          </Button>
+        </div>
       </div>
     </div>
 
     {editingName ? <Modal title={t('settings.editName')} busy={rename.isPending} onClose={() => setEditingName(false)}>
       <form className="dialog-form" onSubmit={saveName}>
-        <label>{t('settings.name')}
-          <input autoFocus required autoComplete="name" data-testid="profile-name-input" value={name} disabled={rename.isPending}
+        <Field label={t('settings.name')}>
+          <input className="ui-input" autoFocus required autoComplete="name" data-testid="profile-name-input" value={name} disabled={rename.isPending}
             onChange={(event) => setName(event.target.value)} />
-        </label>
+        </Field>
         {rename.isError ? <p role="alert" className="note">{t('error.generic')}</p> : null}
         <div className="dialog-actions">
           <Button variant="secondary" disabled={rename.isPending} onClick={() => setEditingName(false)}>{t('project.cancel')}</Button>

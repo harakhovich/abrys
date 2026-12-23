@@ -17,7 +17,7 @@ export function Switch({ className = '', ref, ...props }: SwitchProps) {
       type="checkbox"
       role="switch"
       {...{ switch: '' }}
-      className={['search-toggle', className].filter(Boolean).join(' ')}
+      className={['ui-switch', className].filter(Boolean).join(' ')}
       ref={(node) => {
         if (node) node.dataset.nativeSwitch = String('switch' in node);
         if (typeof ref === 'function') return ref(node);

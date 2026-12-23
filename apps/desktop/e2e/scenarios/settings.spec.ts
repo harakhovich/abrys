@@ -43,7 +43,12 @@ test('Given an endpoint marked as failing, when the learner saves the model, the
   await app.settings.deployment.fill('gpt-chat');
   await page.getByTestId('provider-key').fill('test-only-key');
   await app.settings.save.click();
-  await expect(app.settings.message).toHaveText('The API key was not accepted. Check the provider settings.');
+  // The failing endpoint returns an authentication error, so the message
+  // identifies the key field and focus returns to it.
+  const key = page.getByTestId('provider-key');
+  await expect(key).toHaveAttribute('aria-invalid', 'true');
+  await expect(key).toBeFocused();
+  await expect(page.locator('.ui-field-error')).toContainText('The API key was not accepted');
   await expect(app.settings.endpoint).toBeVisible();
   await expect(app.settings.providers).toHaveCount(0);
 });

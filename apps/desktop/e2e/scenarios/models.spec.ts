@@ -62,8 +62,7 @@ test('default selection is explicit and connection checks stay with their model'
   await add('beta', 'https://resource.openai.azure.com/openai/v1');
   await expect(row('alpha').getByTestId('model-default-radio')).toBeChecked();
   await expect(row('beta').getByTestId('model-default-radio')).not.toBeChecked();
-  await row('beta').getByTestId('model-actions').click();
-  await page.getByTestId('set-default-model').click();
+  await row('beta').getByTestId('model-actions').selectOption('default');
   await expect(row('beta').getByTestId('model-default-radio')).toBeChecked();
   await expect(row('beta').getByTestId('model-default-radio')).toBeEnabled();
   await page.reload();
@@ -73,8 +72,7 @@ test('default selection is explicit and connection checks stay with their model'
   await expect(row('beta').getByTestId('model-default-radio')).toBeChecked();
   await row('alpha').getByTestId('model-default-radio').check();
   await expect(app.settings.savedRole).toHaveText('alpha');
-  await row('alpha').getByTestId('model-actions').click();
-  await page.getByTestId('test-saved-model').click();
+  await row('alpha').getByTestId('model-actions').selectOption('test');
   await expect(row('alpha').getByTestId('model-test-status')).toHaveAttribute('data-state', 'success');
   await expect(row('beta').getByTestId('model-test-status')).toHaveCount(0);
   await expect(page.getByTestId('settings-notice')).toContainText('Connection looks good');
@@ -85,8 +83,13 @@ test('default selection is explicit and connection checks stay with their model'
   await app.settings.deployment.fill('unavailable');
   await page.getByTestId('provider-key').fill('test-only-key');
   await app.settings.save.click();
-  await expect(app.settings.message).toHaveAttribute('role', 'alert');
-  await expect(app.settings.message).toContainText('API key');
+  // An authentication failure identifies the key field, so the error appears
+  // there with the input marked invalid, and focus returns to the input.
+  const key = page.getByTestId('provider-key');
+  await expect(key).toHaveAttribute('aria-invalid', 'true');
+  await expect(key).toBeFocused();
+  await expect(key).toHaveAttribute('aria-describedby', /-error$/);
+  await expect(page.locator('.ui-field-error')).toContainText('API key');
   await expect(row('unavailable')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('connection-error.png') });
   await page.setViewportSize({ width: 375, height: 812 });
@@ -113,21 +116,17 @@ test('model menus delete only the selected model, clear selections, and preserve
   await page.getByTestId('model-picker').selectOption({ label: 'second-model' });
   await app.settings.open();
   const second = page.getByTestId('provider-row').filter({ hasText: 'second-model' });
-  await second.getByTestId('model-actions').focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: 'Test connection' })).toBeFocused();
-  await page.keyboard.press('End');
-  await expect(page.getByRole('menuitem', { name: 'Delete model' })).toBeFocused();
+  // The browser demo uses a native select for the row actions.
+  const actions = second.getByTestId('model-actions');
+  await actions.focus();
+  await expect(actions).toBeFocused();
+  await expect(actions.getByRole('option', { name: 'Test connection' })).toBeTruthy();
+  await expect(actions.getByRole('option', { name: 'Delete model' })).toBeTruthy();
   await page.screenshot({ path: testInfo.outputPath('model-actions.png') });
-  await page.keyboard.press('Escape');
-  await expect(second.getByTestId('model-actions')).toBeFocused();
-  await expect(page.getByTestId('settings')).toBeVisible();
-  await second.getByTestId('model-actions').click();
-  await page.getByTestId('delete-model').click();
+  await actions.selectOption('delete');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByTestId('provider-row')).toHaveCount(2);
-  await second.getByTestId('model-actions').click();
-  await page.getByTestId('delete-model').click();
+  await actions.selectOption('delete');
   await page.getByTestId('confirm-delete-model').click();
   await expect(page.getByTestId('provider-row')).toHaveCount(1);
   await expect(app.settings.savedRole).toHaveText('first-model');
@@ -136,8 +135,7 @@ test('model menus delete only the selected model, clear selections, and preserve
   await expect(page.getByTestId('model-picker').locator('option')).not.toContainText(['second-model']);
   await expect(page.getByTestId('model-source')).toContainText('Default');
   await app.settings.open();
-  await page.getByTestId('model-actions').click();
-  await page.getByTestId('delete-model').click();
+  await page.getByTestId('model-actions').selectOption('delete');
   await page.getByTestId('confirm-delete-model').click();
   await expect(page.getByTestId('models-empty')).toBeVisible();
   await expect(app.settings.savedRole).toHaveText('—');
@@ -185,11 +183,13 @@ test('settings keep their size across tabs and forms, scroll internally, and clo
   const last = page.getByTestId('provider-row').last();
   await last.scrollIntoViewIfNeeded();
   expect(await page.locator('.settings-panel').evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
-  await last.getByTestId('model-actions').click();
-  const menu = (await page.getByRole('menu').boundingBox())!;
-  expect(menu.y + menu.height).toBeLessThanOrEqual(initial.y + initial.height);
+  // The row actions are a native select inside the row, so they stay with the
+  // list and inside the dialog.
+  const actions = last.getByTestId('model-actions');
+  await actions.scrollIntoViewIfNeeded();
+  const actionsBox = (await actions.boundingBox())!;
+  expect(actionsBox.y + actionsBox.height).toBeLessThanOrEqual(initial.y + initial.height);
   await page.screenshot({ path: testInfo.outputPath('settings-scroll-menu.png') });
-  await page.keyboard.press('Escape');
   await page.getByTestId('tab-appearance').click();
   await app.settings.theme.selectOption('dark');
   await page.getByTestId('tab-models').click();

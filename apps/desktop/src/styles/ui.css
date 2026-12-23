@@ -41,5 +41,19 @@
    or action group. The row has no border and is not a focus stop. Only the
    controls receive focus. The text wraps; the trailing control stays visible. */
 .ui-line { display: flex; align-items: center; gap: var(--space-3); }
-.ui-line-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ui-line-text { flex: 1; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--space-1); }
 .ui-line-trailing { flex-shrink: 0; }
+
+/* Shared on/off switch on a native checkbox. WebKit draws the platform switch
+   when it exposes the `switch` property; the component records that so this
+   stylesheet reverts to the system appearance. Other engines keep the styled
+   fallback below with switch semantics and keyboard behavior. */
+.ui-switch { flex-shrink: 0; margin: 0; cursor: pointer; }
+.ui-switch[data-native-switch='true'] { all: revert; flex-shrink: 0; margin: 0; cursor: pointer; }
+.ui-switch:not([data-native-switch='true']) { appearance: none; display: grid; align-items: center; width: 36px; height: 22px; padding: 2px; border: 0; border-radius: 999px; background: var(--border-strong); }
+.ui-switch:not([data-native-switch='true'])::before { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--accent-fg); box-shadow: 0 1px 3px #0003; transition: transform var(--dur-fast) var(--ease-standard); }
+.ui-switch:not([data-native-switch='true']):checked { background: var(--accent); }
+.ui-switch:not([data-native-switch='true']):checked::before { transform: translateX(14px); }
+.ui-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.ui-switch:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .ui-switch::before { transition: none; } }

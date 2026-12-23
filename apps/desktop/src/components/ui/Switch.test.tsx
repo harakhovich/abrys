@@ -42,7 +42,7 @@ describe('Switch', () => {
   it('keeps the shared switch class and merges extra classes', () => {
     render(<Switch aria-label="Use in answers" className="extra" />);
     const className = screen.getByRole('switch', { name: 'Use in answers' }).className;
-    expect(className).toContain('search-toggle');
+    expect(className).toContain('ui-switch');
     expect(className).toContain('extra');
   });
 });
