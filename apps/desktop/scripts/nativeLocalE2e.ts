@@ -671,6 +671,12 @@ async function main(): Promise<void> {
     await axPress(driver, { role: 'AXButton', title: 'Open settings' });
     await axWait(driver, { role: 'AXHeading', title: 'Settings', domId: 'settings-title' }, UI_TIMEOUT_MS);
     await axPress(driver, { domId: 'settings-tab-models' });
+    await axPress(driver, { role: 'AXButton', title: 'Add model' });
+    const imageSwitch = { title: 'This model accepts images' };
+    await axWait(driver, { ...imageSwitch, value: '0' }, UI_TIMEOUT_MS);
+    await axPress(driver, imageSwitch);
+    await axWait(driver, { ...imageSwitch, value: '1' }, UI_TIMEOUT_MS);
+    await axPress(driver, { role: 'AXButton', title: 'Back to models' });
     await axPress(driver, { domId: 'models-subtab-local' });
     await axWait(driver, { role: 'AXStaticText', value: 'No models added yet' }, UI_TIMEOUT_MS);
     await axPress(driver, { role: 'AXButton', title: 'Add model' });
@@ -759,7 +765,7 @@ async function main(): Promise<void> {
 
     await axPress(driver, { role: 'AXButton', title: 'Back to models' });
     await axWait(driver, { role: 'AXStaticText', value: 'On this Mac' }, UI_TIMEOUT_MS);
-    await axWait(driver, { role: 'AXPopUpButton', title: `Model actions: ${MODEL_LABEL}` }, UI_TIMEOUT_MS);
+    await axWait(driver, { role: 'AXPopUpButton', title: `Model actions · ${MODEL_LABEL}` }, UI_TIMEOUT_MS);
     await axWait(driver, { role: 'AXRadioButton', title: `Use by default: ${MODEL_LABEL}` }, UI_TIMEOUT_MS);
     const installStillVisible = await axExists(driver, { role: 'AXButton', title: `Install: ${MODEL_LABEL}` });
     assert(!installStillVisible, 'The catalog still shows the installed model as installable.');
@@ -771,6 +777,7 @@ async function main(): Promise<void> {
       'Native local model check passed.',
       `  app: ${appPaths.appPath}`,
       `  profile: temporary HOME (isolated)`,
+      '  switch: changed the image setting in an unsaved model draft',
       `  catalog: ${MODEL_LABEL}`,
       `  progress: ${progress.value}; second shard response held`,
       `  cancel: ${cancelSignals}; no staging files or metadata`,

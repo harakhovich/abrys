@@ -153,6 +153,7 @@ for (const width of [1280, 375]) test(`single-key settings support adding, switc
 
   const toggle = panel.getByRole('switch', { name: 'Use in answers', exact: true });
   await expect(toggle).toBeChecked();
+  await expect(panel.getByTestId('search-permission')).toHaveCSS('border-top-width', '0px');
   await toggle.focus();
   await page.keyboard.press('Space');
   await expect(toggle).not.toBeChecked();
@@ -160,7 +161,8 @@ for (const width of [1280, 375]) test(`single-key settings support adding, switc
   await page.reload();
   await page.getByTestId('tab-search').click();
   await expect(toggle).not.toBeChecked();
-  await toggle.check();
+  await panel.getByText('Use in answers', { exact: true }).click();
+  await expect(toggle).toBeChecked();
   await expect(toggle).toBeEnabled();
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.screenshot({ path: testInfo.outputPath(`search-settings-dark-${width}.png`) });

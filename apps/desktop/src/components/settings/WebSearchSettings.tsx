@@ -73,7 +73,7 @@ export function WebSearchSettings({ adding, onAddingChange, onBusyChange }: {
         <div className="dialog-actions"><Button type="submit" disabled={!key.trim() || mutation.isPending} data-testid="search-save">{t('settings.save')}</Button></div>
       </form>
     ) : settings.data?.configured ? (
-      <><div className="search-settings-group" data-testid="search-permission">
+      <><div data-testid="search-permission">
         <div className="settings-row ui-line">
           <label className="ui-line-text" htmlFor={permissionId}>
             <span>{t('search.enabled')}</span>
