@@ -5,10 +5,9 @@ import { describe, expect, it } from 'vitest';
 // Vitest runs from the package root, so the stylesheet is resolved from cwd.
 const css = readFileSync(join(process.cwd(), 'src', 'styles', 'tokens.css'), 'utf8');
 
-function token(name: string): string {
-  const match = css.match(new RegExp(`--${name}:\\s*([^;]+);`));
-  if (!match?.[1]) throw new Error(`missing token --${name}`);
-  return match[1].trim();
+function token(scope: string, name: string): string | undefined {
+  const match = scope.match(new RegExp(`--${name}:\\s*([^;]+);`));
+  return match?.[1]?.trim();
 }
 
 function channel(hex: string, start: number): number {
@@ -27,9 +26,15 @@ function contrast(a: string, b: string): number {
 }
 
 describe('button text contrast', () => {
-  it('keeps the primary button label at 4.5:1 or better', () => {
-    // The primary button paints --accent-fg text on --btn-bg. The tokens are
-    // theme-invariant because the accent is the same in both themes.
-    expect(contrast(token('btn-bg'), token('accent-fg'))).toBeGreaterThanOrEqual(4.5);
+  it('keeps the primary button label at 4.5:1 or better in each theme', () => {
+    const [base, ...themes] = Array.from(css.matchAll(/:root[^{]*\{([^{}]*)\}/g), (match) => match[1]!);
+    if (!base) throw new Error('Missing base tokens');
+    const baseFill = token(base, 'btn-bg');
+    const baseLabel = token(base, 'accent-fg');
+    if (!baseFill || !baseLabel) throw new Error('Missing base button colors');
+    expect(contrast(baseFill, baseLabel)).toBeGreaterThanOrEqual(4.5);
+    for (const theme of themes) {
+      expect(contrast(token(theme, 'btn-bg') ?? baseFill, token(theme, 'accent-fg') ?? baseLabel)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

@@ -1,4 +1,6 @@
-import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, useId, type AriaAttributes, type ReactElement } from 'react';
+
+type ControlProps = Pick<AriaAttributes, 'aria-describedby' | 'aria-invalid'> & { id?: string };
 
 export interface FieldProps {
   /** Visible label shown above the control. */
@@ -9,27 +11,26 @@ export interface FieldProps {
   error?: string | null;
   className?: string;
   /** A single native input. Field links the label and the feedback to it. */
-  children: ReactNode;
+  children: ReactElement<ControlProps>;
 }
 
 /**
  * Groups one control with a visible label above it and help or an error below
- * it. Field generates the control id, points the label and the feedback at the
+ * it. Field supplies a control id if needed, points the label and feedback at the
  * control, and marks the control invalid when an error is present. The caller
  * supplies the control, the help text, and the validation result.
  */
 export function Field({ label, help, error, className = '', children }: FieldProps) {
-  const id = useId();
-  const helpId = `${id}-help`;
-  const errorId = `${id}-error`;
-  const describedBy = [error ? errorId : null, help ? helpId : null].filter(Boolean).join(' ') || undefined;
-  const control = isValidElement(children)
-    ? cloneElement(children as ReactElement<Record<string, unknown>>, {
-        id,
-        'aria-describedby': describedBy,
-        'aria-invalid': error ? true : undefined,
-      })
-    : children;
+  const generatedId = useId();
+  const id = children.props.id ?? generatedId;
+  const helpId = `${generatedId}-help`;
+  const errorId = `${generatedId}-error`;
+  const describedBy = [error ? errorId : null, help ? helpId : null, children.props['aria-describedby']].filter(Boolean).join(' ') || undefined;
+  const control = cloneElement(children, {
+    id,
+    'aria-describedby': describedBy,
+    'aria-invalid': error ? true : children.props['aria-invalid'],
+  });
   return (
     <div className={['ui-field', className].filter(Boolean).join(' ')}>
       <label htmlFor={id}>{label}</label>
