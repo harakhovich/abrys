@@ -6,6 +6,7 @@
   "user": { "mac": "person.crop.circle", "windows": "e77b" },
   "trash": { "mac": "trash", "windows": "e74d" },
   "down": { "mac": "arrow.down", "windows": "e74b" },
+  "up": { "mac": "arrow.up", "windows": "e724" },
   "file": { "mac": "doc", "windows": "e8a5" },
   "folder": { "mac": "folder", "windows": "e8b7" },
   "plus": { "mac": "plus", "windows": "e710" },
