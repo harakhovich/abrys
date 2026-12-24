@@ -94,7 +94,7 @@ Dependency direction:
 
 ## Base Component Selection
 
-Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen. The [Component Pyramid](#component-pyramid) shows how these pieces compose.
+Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen. The [Component Pyramid](#component-pyramid) shows how these pieces compose. The [Settings Visual Reference](docs/design/UX/Settings%20Visual%20Reference.md) records the Settings hierarchy, row spacing, and grouping rules.
 
 | Component | Use and appearance |
 | --- | --- |

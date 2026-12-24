@@ -89,7 +89,7 @@ export function WebSearchSettings({ adding, onAddingChange, onBusyChange }: {
             onChange={(event) => { const enabled = event.currentTarget.checked; setPendingEnabled(enabled); mutation.mutate({ type: 'toggle', enabled }); }} />
         </div>
         {failedAction === 'toggle' ? rowError : null}
-      </div><div className="search-settings-group" data-testid="search-connection">
+      </div><div className="search-settings-connection" data-testid="search-connection">
         <div className="settings-row ui-line">
           <div className="ui-line-text">
             <span>Tavily</span>
