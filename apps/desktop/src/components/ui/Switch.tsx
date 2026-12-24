@@ -1,4 +1,4 @@
-import { type InputHTMLAttributes, type Ref } from 'react';
+import { useCallback, type InputHTMLAttributes, type Ref } from 'react';
 
 export interface SwitchProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'role'> {
   ref?: Ref<HTMLInputElement>;
@@ -12,17 +12,19 @@ export interface SwitchProps extends Omit<InputHTMLAttributes<HTMLInputElement>,
  * semantics and keyboard behavior. The caller supplies the clickable label.
  */
 export function Switch({ className = '', ref, ...props }: SwitchProps) {
+  const attach = useCallback((node: HTMLInputElement | null) => {
+    if (node) node.dataset.nativeSwitch = String('switch' in node);
+    if (typeof ref === 'function') return ref(node);
+    if (ref) ref.current = node;
+  }, [ref]);
+
   return (
     <input
       type="checkbox"
       role="switch"
       {...{ switch: '' }}
       className={['search-toggle', className].filter(Boolean).join(' ')}
-      ref={(node) => {
-        if (node) node.dataset.nativeSwitch = String('switch' in node);
-        if (typeof ref === 'function') return ref(node);
-        else if (ref) ref.current = node;
-      }}
+      ref={attach}
       {...props}
     />
   );

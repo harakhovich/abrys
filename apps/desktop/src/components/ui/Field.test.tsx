@@ -57,4 +57,18 @@ describe('Field', () => {
     );
     expect(screen.getByTestId('ctrl').closest('label')).toBeNull();
   });
+
+  it('preserves the caller ID and links both descriptions', () => {
+    render(
+      <>
+        <p id="external-help">External help</p>
+        <Field label="Key" help="Field help">
+          <input id="model-key" aria-describedby="external-help" />
+        </Field>
+      </>,
+    );
+    const control = screen.getByLabelText('Key');
+    expect(control.id).toBe('model-key');
+    expect(control.getAttribute('aria-describedby')).toBe(`${screen.getByText('Field help').id} external-help`);
+  });
 });
