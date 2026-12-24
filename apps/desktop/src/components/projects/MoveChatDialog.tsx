@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ctx } from '../../app';
 import { useSession } from '../../session';
+import { Button } from '../ui/button';
+import { Field } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 
 export function MoveChatDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
@@ -24,15 +26,15 @@ export function MoveChatDialog({ chatId, onClose }: { chatId: string; onClose: (
   });
   return <Modal title={t('nav.moveChat')} onClose={onClose} busy={mutation.isPending}>
     <form className="dialog-form" onSubmit={(event) => { event.preventDefault(); if (selection !== '__select') mutation.mutate(); }}>
-      <label>{t('nav.projects')}
+      <Field label={t('nav.projects')}>
         <select autoFocus data-testid="move-chat-selection" value={selection} onChange={(event) => setSelection(event.target.value)}>
           <option value="__select" disabled>{t('project.choose')}</option>
           <option value="">{t('project.noProject')}</option>{(projects.data ?? []).map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
         </select>
-      </label>
+      </Field>
       {mutation.isError ? <p role="alert" className="note">{t('error.generic')}</p> : null}
-      <div className="dialog-actions"><button type="button" className="btn secondary" disabled={mutation.isPending} onClick={onClose}>{t('project.cancel')}</button>
-        <button type="submit" className="btn" data-testid="move-chat-submit" disabled={mutation.isPending || selection === '__select'}>{t('project.move')}</button></div>
+      <div className="dialog-actions"><Button variant="secondary" disabled={mutation.isPending} onClick={onClose}>{t('project.cancel')}</Button>
+        <Button type="submit" data-testid="move-chat-submit" disabled={mutation.isPending || selection === '__select'}>{t('project.move')}</Button></div>
     </form>
   </Modal>;
 }

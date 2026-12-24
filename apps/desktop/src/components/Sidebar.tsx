@@ -4,6 +4,8 @@ import { useEffect, useId, useState } from 'react';
 import { ChatListRow } from './ChatListRow';
 import { AppIcon } from './AppIcon';
 import { UnreadDot } from './UnreadDot';
+import { Button } from './ui/button';
+import { IconButton } from './ui/IconButton';
 
 type Label = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -57,8 +59,9 @@ export function SidebarList({
       {projects.length > 0 || onCreateProject ? (
         <section>
           <div className="group-label project-group-label"><span>{label('nav.projects')}</span>
-            {onCreateProject ? <button type="button" className="icon-btn" aria-label={label('project.create')} title={label('project.create')} data-testid="new-project" onClick={onCreateProject}><AppIcon name="plus" size={16} /></button> : null}
+            {onCreateProject && projects.length > 0 ? <IconButton icon="plus" size="icon" iconSize={16} label={label('project.create')} data-testid="new-project" onClick={onCreateProject} /> : null}
           </div>
+          {onCreateProject && projects.length === 0 ? <Button className="project-create" data-testid="new-project" onClick={onCreateProject}>{label('project.create')}</Button> : null}
           {projects.map((project) => {
             const projectChats = chats.filter((chat) => chat.projectId === project.id);
             const contentsId = `${projectListId}-${project.id}`;

@@ -48,6 +48,47 @@ Example, a field with help and an error:
 </Field>
 ```
 
+## Component Pyramid
+
+The UI has three levels. Higher levels compose lower levels. Lower levels never import higher levels.
+
+```
+Feature components      ChatComposer · ChatConversation (optional)
+Reusable compositions   IconButton · Field · Line item · Modal
+Elementary pieces       tokens · native controls · shared styles · Button · Switch
+```
+
+| Level | Piece | Source | Role |
+| --- | --- | --- | --- |
+| Elementary | Tokens | `apps/desktop/src/styles/tokens.css` | Colors, fonts, spacing, radius, sizes. |
+| Elementary | Native controls | Platform | `button`, `input`, `select`, `textarea`, `dialog`. |
+| Elementary | Shared styles | `apps/desktop/src/styles/ui.css` | `.ui-input`, `.ui-line`, and button states. |
+| Elementary | Button | `apps/desktop/src/components/ui/button.tsx` | A named text action. |
+| Elementary | Switch | `apps/desktop/src/components/ui/Switch.tsx` | An on/off switch on a native checkbox. |
+| Reusable | IconButton | `apps/desktop/src/components/ui/IconButton.tsx` | Button and icon with an accessible name. |
+| Reusable | Field | `apps/desktop/src/components/ui/Field.tsx` | A native control with a label and feedback. |
+| Reusable | Line item | `apps/desktop/src/styles/ui.css` | Wrapping text with one trailing control. |
+| Reusable | Modal | `apps/desktop/src/components/ui/Modal.tsx` | A native dialog. |
+| Feature | ChatComposer | `apps/desktop/src/components/chat/ChatComposer.tsx` | Text area, model picker, and send/stop. |
+| Feature (optional) | ChatConversation | `apps/desktop/src/components/chat/ChatConversation.tsx` | Feed and shared composer. |
+
+The pyramid is a documentation contract. Do not create directory layers or wrapper abstractions for it.
+
+### Build-Up Example: ChatComposer
+
+`ChatComposer` composes existing pieces. It adds no new primitive.
+
+1. A native `textarea` receives the text. The elementary level supplies the element and the shared styles.
+2. `ModelPicker` (`apps/desktop/src/components/chat/ModelPicker.tsx`) supplies the model selection. It reuses the existing native select and the shared styles.
+3. `IconButton` supplies the send and stop actions with accessible names.
+4. `ChatComposer` combines these pieces and owns the keyboard behavior: Enter sends, Shift+Enter inserts a newline, IME composition is safe, and the text area resizes.
+
+Dependency direction:
+
+- A feature component imports elementary and reusable pieces. It never defines a new level.
+- Shared UI never imports feature code. A primitive does not know about chat, projects, or settings.
+- `ChatComposer` owns input and keyboard behavior and the send/stop toggle. It does not own sending, session state, or navigation. The caller passes `text`, `onTextChange`, `onSubmit`, `onStop`, and `sending` as props. The caller owns sending, session state, and navigation.
+
 ## Base Component Selection
 
 Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen.
@@ -91,6 +132,7 @@ Use the shared `ChatComposer` for chat. It combines a native text area, a model 
 3. Check the normal state and the relevant pending, error, disabled, or empty state.
 4. Check keyboard use, light and dark themes, and narrow widths. Verify native controls in the desktop app.
 5. For a visual change, compare before and after views with the same content. Report any check that could not run.
+6. Check the [Component Pyramid](#component-pyramid). Reuse the closest existing level. Feature code imports shared UI. Shared UI never imports feature code.
 
 ## Tokens and CSS
 

@@ -44,6 +44,28 @@ describe('SidebarList', () => {
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('c1');
   });
 
+  it('shows one labeled text create action when the project list is empty', async () => {
+    const onCreateProject = vi.fn();
+    render(<SidebarList chats={[]} projects={[]} onCreateProject={onCreateProject} label={(key) => key}
+      onOpen={vi.fn()} onRename={vi.fn()} />);
+    const create = screen.getByTestId('new-project');
+    expect(create.textContent).toBe('project.create');
+    expect(create.getAttribute('aria-label')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'project.create' })).toHaveLength(1);
+    await userEvent.setup().click(create);
+    expect(onCreateProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows one icon create action with an accessible name when the project list is populated', () => {
+    render(<SidebarList chats={[]} projects={[{ id: 'p1', title: 'Algebra' }]} onCreateProject={vi.fn()}
+      label={(key) => key} onOpen={vi.fn()} onRename={vi.fn()} />);
+    const create = screen.getByTestId('new-project');
+    expect(create.getAttribute('aria-label')).toBe('project.create');
+    expect(create.textContent).toBe('');
+    expect(screen.getAllByRole('button', { name: 'project.create' })).toHaveLength(1);
+    expect(screen.queryByText('project.create')).toBeNull();
+  });
+
   it('renames through the actions menu without opening the conversation', async () => {
     const { user, onOpen, onRename } = setup();
     await user.selectOptions(screen.getAllByTestId('chat-actions')[0]!, 'rename');
