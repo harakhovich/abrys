@@ -9,6 +9,7 @@ import { useSession } from '../session';
 import { newChatLocation } from '../lib/newChat';
 import { useNativeRenameMenu } from '../hooks/useNativeRenameMenu';
 import { nativeChatMenus } from '../platform/chatMenu';
+import { Button } from './ui/button';
 import { IconButton } from './ui/IconButton';
 import { ChatComposer } from './chat/ChatComposer';
 import { Modal } from './ui/Modal';
@@ -207,23 +208,17 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
           <p>{t('project.deleteWarning')}</p>
           {removal.isError ? <p role="alert">{t('error.generic')}</p> : null}
           <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn secondary"
-              disabled={removal.isPending}
-              onClick={() => setDeleting(false)}
-            >
+            <Button variant="secondary" disabled={removal.isPending} onClick={() => setDeleting(false)}>
               {t('project.cancel')}
-            </button>
-            <button
-              type="button"
-              className="btn danger"
+            </Button>
+            <Button
+              variant="danger"
               data-testid="confirm-delete-project"
               disabled={removal.isPending}
               onClick={() => removal.mutate()}
             >
               {t('project.delete')}
-            </button>
+            </Button>
           </div>
         </Modal>
       ) : null}
