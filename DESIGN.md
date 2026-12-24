@@ -50,7 +50,7 @@ Example, a field with help and an error:
 
 ## Base Component Selection
 
-Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen.
+Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen. The Settings hierarchy, row spacing, and grouping rules are recorded in [Settings Visual Reference](docs/design/UX/Settings%20Visual%20Reference.md).
 
 | Component | Use and appearance |
 | --- | --- |
