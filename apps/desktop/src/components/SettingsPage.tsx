@@ -49,6 +49,8 @@ export type SettingsTab = 'profile' | 'models' | 'search' | 'appearance' | 'upda
 /** Inner tabs of the Models settings panel. Remote is always present; Local only with capability. */
 export type ModelsSubtab = 'remote' | 'local' | 'embeddings';
 
+type ModelField = 'endpoint' | 'deployment' | 'key';
+
 export function SettingsPage() {
   const { t } = useSession();
   const search = useSearch({ from: '/settings' });
@@ -78,14 +80,15 @@ export function SettingsPage() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [optimisticDefault, setOptimisticDefault] = useState<ModelRef | null>(null);
   const [apiKey, setApiKey] = useState('');
-  const [keyError, setKeyError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<{ field: ModelField; text: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [tab, setTab] = useState<SettingsTab>(search.tab ?? 'profile');
-  const keyInput = useRef<HTMLInputElement>(null);
+  const modelForm = useRef<HTMLFormElement>(null);
   const visionId = useId();
-  // Test id of the entry action to focus after the add form closes. The effect
-  // below runs once the replacement list has rendered.
-  const pendingFocus = useRef<string | null>(null);
+  const modelEntry = useRef<HTMLButtonElement>(null);
+  const selectedModelTab = useRef<HTMLButtonElement>(null);
+  const restoreModelFocus = useRef(false);
+  const submittingModel = useRef(false);
   const tabs = ['profile', 'models', 'search', 'appearance', 'updates'] as const;
   const tabIcons = { profile: 'user', models: 'model', search: 'search', appearance: 'theme', updates: 'refresh' } as const;
   const tabKeys = { profile: 'settings.tabProfile', models: 'settings.tabModels', search: 'search.settingsTitle', appearance: 'settings.tabAppearance', updates: 'settings.tabUpdates' } as const;
@@ -102,17 +105,16 @@ export function SettingsPage() {
   function close() {
     if (saving || checking || removal.isPending || localRemoval.isPending || defaultChoice.isPending) return;
     dialog.current?.close();
-    // The opener lives in the persistent sidebar and stays focusable.
-    document.querySelector<HTMLElement>('[data-testid="profile-menu-trigger"], [data-testid="rail-profile-menu-trigger"]')?.focus();
     if (canGoBack) router.history.back(); else void navigate({ to: '/' });
   }
-  function startAdding(kind: 'chat' | 'embedding' = 'chat') { setVision(false); setDraftProviderId(ulid()); setEndpoint(''); setDeployment(''); setApiKey(''); setKeyError(null); setNotice(null); setAddingModel(kind); }
+  function startAdding(kind: 'chat' | 'embedding' = 'chat') { setVision(false); setDraftProviderId(ulid()); setEndpoint(''); setDeployment(''); setApiKey(''); setFieldError(null); setNotice(null); setAddingModel(kind); }
   function startAddingLocal() {
     if (panel.current) panel.current.scrollTop = 0;
     setNotice(null);
     setAddingModel('local');
   }
-  function cancelAdding() { setAddingModel(null); setApiKey(''); setKeyError(null); setNotice(null); }
+  function cancelAdding() { setAddingModel(null); setApiKey(''); setFieldError(null); setNotice(null); }
+  function returnToModels() { restoreModelFocus.current = true; cancelAdding(); }
   async function refreshModels() {
     await Promise.all(['providers', 'roles', 'models', 'configured-models', 'chat', 'project', 'projects', 'chats', 'secret-cleanup'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
   }
@@ -136,16 +138,10 @@ export function SettingsPage() {
   // After the add form closes, move focus to the entry action that opened it.
   // The effect runs once the replacement list has rendered.
   useEffect(() => {
-    if (!pendingFocus.current) return;
-    const target = pendingFocus.current;
-    pendingFocus.current = null;
-    const entry = document.querySelector<HTMLElement>(`[data-testid="${target}"]`);
-    if (entry) entry.focus();
-    else document.querySelector<HTMLElement>(`[data-testid="models-subtab-${activeModelsSubtab}"]`)?.focus();
-  }, [addingModel, addingSearchKey, activeModelsSubtab]);
-  function modelsEntryTestId(): string {
-    return activeModelsSubtab === 'local' ? 'add-local-model' : activeModelsSubtab === 'embeddings' ? 'add-embedding-model' : 'add-model';
-  }
+    if (!restoreModelFocus.current || addingModel || saving) return;
+    restoreModelFocus.current = false;
+    (modelEntry.current ?? selectedModelTab.current)?.focus();
+  }, [addingModel, saving]);
 
   function embeddingDraft() {
     return {
@@ -216,21 +212,36 @@ export function SettingsPage() {
   function reportSaveFailure(result: { ok: boolean; error?: { code: string } | undefined }) {
     const feedback = connectionFeedback({ ...result, ok: false });
     if (result.error?.code === 'auth') {
-      setKeyError(feedback.text);
+      setFieldError({ field: 'key', text: feedback.text });
       return;
     }
     setNotice(feedback);
   }
   useEffect(() => {
-    if (keyError) keyInput.current?.focus();
-  }, [keyError]);
+    if (!saving && fieldError) {
+      const input = modelForm.current?.elements.namedItem(fieldError.field);
+      if (input instanceof HTMLInputElement) input.focus();
+    }
+  }, [fieldError, saving]);
+
+  function clearFieldError(field: ModelField) {
+    if (fieldError?.field === field) setFieldError(null);
+    clearNotice();
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (submittingModel.current || checking) return;
     setNotice(null);
-    if (addingModel === 'embedding') {
-      setSaving(true);
-      try {
+    setFieldError(null);
+    if (!deployment.trim()) {
+      setFieldError({ field: 'deployment', text: t('settings.validation') });
+      return;
+    }
+    submittingModel.current = true;
+    try {
+      if (addingModel === 'embedding') {
+        setSaving(true);
         const result = await configureEmbeddingModel(embeddingDraft());
         if (!result.ok || !('ref' in result)) {
           reportSaveFailure(result);
@@ -239,24 +250,17 @@ export function SettingsPage() {
         const detail = t('settings.testOk');
         setProbes((current) => ({ ...current, [refKey(result.ref)]: { state: 'success', detail } }));
         await refreshModels();
-        pendingFocus.current = modelsEntryTestId();
-        cancelAdding();
+        returnToModels();
         setNotice({ tone: 'success', text: detail });
         void queryClient.invalidateQueries({ queryKey: ['materials'] });
         const refreshMaterials = () => queryClient.invalidateQueries({ queryKey: ['materials'] });
         void result.indexing.then(refreshMaterials, refreshMaterials);
-      } catch {
-        setNotice({ tone: 'error', text: t('error.generic') });
-      } finally {
-        setSaving(false);
+        return;
       }
-      return;
-    }
-    let config: ReturnType<typeof compatibleModelConfig>;
-    try { config = compatibleModelConfig(endpoint, deployment); }
-    catch { setNotice({ tone: 'error', text: t('settings.validation') }); return; }
-    setSaving(true);
-    try {
+      let config: ReturnType<typeof compatibleModelConfig>;
+      try { config = compatibleModelConfig(endpoint, deployment); }
+      catch { setFieldError({ field: 'endpoint', text: t('settings.validation') }); return; }
+      setSaving(true);
       const id = draftProviderId;
       const result = await testModelConnection(ctx, { source: 'draft', providerId: id, endpoint, modelId: deployment, apiKey }, await connectionTestDeps());
       const feedback = connectionFeedback(result);
@@ -272,14 +276,13 @@ export function SettingsPage() {
       await saveCompatibleProvider(ctx, { ...config, id, hasSecret, vision });
       const ref = { providerId: id, modelId: config.models[0]!.modelId };
       setProbes((current) => ({ ...current, [refKey(ref)]: { state: 'success', detail: feedback.text } }));
-      setApiKey('');
       await refreshModels();
-      pendingFocus.current = modelsEntryTestId();
-      setAddingModel(null);
+      returnToModels();
       setNotice(feedback);
     } catch {
       setNotice({ tone: 'error', text: t('error.generic') });
     } finally {
+      submittingModel.current = false;
       setSaving(false);
     }
   }
@@ -330,7 +333,7 @@ export function SettingsPage() {
 
   return (
     <dialog ref={dialog} className="settings-dialog" data-testid="settings" aria-labelledby="settings-title"
-      onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (saving || checking) return; if (addingModel) { pendingFocus.current = modelsEntryTestId(); cancelAdding(); } else if (addingSearchKey) { pendingFocus.current = 'search-add-key'; setAddingSearchKey(false); } else close(); }}
+      onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (saving || checking) return; if (addingModel) returnToModels(); else if (addingSearchKey) setAddingSearchKey(false); else close(); }}
       onClick={(event) => {
         if (event.target !== event.currentTarget) return;
         const bounds = event.currentTarget.getBoundingClientRect();
@@ -381,23 +384,23 @@ export function SettingsPage() {
                   setModelsSubtab(modelsSubtabs[next]!);
                   event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
                 }}>
-                {modelsSubtabs.map((name) => <button key={name} type="button" role="tab" id={`models-subtab-${name}`}
+                {modelsSubtabs.map((name) => <button key={name} ref={activeModelsSubtab === name ? selectedModelTab : null} type="button" role="tab" id={`models-subtab-${name}`}
                   data-testid={`models-subtab-${name}`} aria-controls="models-subpanel" aria-selected={activeModelsSubtab === name}
                   tabIndex={activeModelsSubtab === name ? 0 : -1} onClick={() => setModelsSubtab(name)}>{modelsSubtabLabels[name]}</button>)}
               </div>
-              {modelsAdd ? <IconButton icon="plus" size="icon" label={t('settings.addModel')} data-testid={modelsAdd.testId} onClick={modelsAdd.run} disabled={checking || saving} /> : null}
+              {modelsAdd ? <IconButton ref={modelEntry} icon="plus" size="icon" label={t('settings.addModel')} data-testid={modelsAdd.testId} onClick={modelsAdd.run} disabled={checking || saving} /> : null}
             </div>
             <div id="models-subpanel" role="tabpanel" aria-labelledby={`models-subtab-${activeModelsSubtab}`}>
               {activeModelsSubtab === 'remote' ? <>
                 {models.isPending ? <p className="project-empty" role="status">{t('project.loading')}</p> : models.isError ? <p role="alert">{t('error.generic')}</p> : !chatModels?.length ? (
-                  <div className="models-empty" data-testid="models-empty"><p>{t('settings.noModels')}</p><Button data-testid="add-model" onClick={() => startAdding()} disabled={checking || saving}>{t('settings.addModel')}</Button></div>
+                  <div className="models-empty" data-testid="models-empty"><p>{t('settings.noModels')}</p><Button ref={modelEntry} data-testid="add-model" onClick={() => startAdding()} disabled={checking || saving}>{t('settings.addModel')}</Button></div>
                 ) : <ul className="models-list" data-testid="models-list">{chatModels?.map(renderModelRow)}</ul>}
               </> : null}
               {activeModelsSubtab === 'local' ? <section data-testid="local-model-settings">
                 {installed.isPending ? <p className="project-empty" role="status">{t('project.loading')}</p>
                   : installed.isError ? <p role="alert">{t('localModels.listError')}</p>
                   : !installed.data?.length ? (
-                    <div className="models-empty"><p>{t('settings.noModels')}</p><Button data-testid="add-local-model" onClick={startAddingLocal} disabled={checking || saving}>{t('settings.addModel')}</Button></div>
+                    <div className="models-empty"><p>{t('settings.noModels')}</p><Button ref={modelEntry} data-testid="add-local-model" onClick={startAddingLocal} disabled={checking || saving}>{t('settings.addModel')}</Button></div>
                   ) : <ul className="models-list" data-testid="local-models-list">{installed.data.map(renderLocalRow)}</ul>}
               </section> : null}
               {activeModelsSubtab === 'embeddings' ? <section data-testid="embedding-settings">
@@ -406,7 +409,7 @@ export function SettingsPage() {
                   : embeddingModel ? <ul className="models-list">{renderModelRow(embeddingModel)}</ul>
                   : <div className="models-empty">
                       <p>{t('settings.embeddingNotConfigured')}</p>
-                      <Button data-testid="add-embedding-model" onClick={() => startAdding('embedding')} disabled={saving || checking}>
+                      <Button ref={modelEntry} data-testid="add-embedding-model" onClick={() => startAdding('embedding')} disabled={saving || checking}>
                         {t('settings.addModel')}
                       </Button>
                       <p className="muted">{t('settings.embeddingSearchLimited')}</p>
@@ -415,17 +418,17 @@ export function SettingsPage() {
             </div>
           </> : null}
           <p className="sr-only" data-testid="saved-role">{chatRole?.modelId ?? '—'}</p>
-          {addingModel ? <div className="settings-add-model"><div className="models-heading"><div className="settings-section-title"><IconButton icon="back" size="icon" label={t('settings.backToModels')} onClick={() => { pendingFocus.current = modelsEntryTestId(); cancelAdding(); }} disabled={saving || checking} /><h2>{t('settings.addModel')}</h2></div></div>
-           {addingModel === 'local' ? <LocalModelCatalog /> : <form onSubmit={(event) => void save(event)} className="model-form">
+          {addingModel ? <div className="settings-add-model"><div className="models-heading"><div className="settings-section-title"><IconButton icon="back" size="icon" label={t('settings.backToModels')} onClick={returnToModels} disabled={saving || checking} /><h2>{t('settings.addModel')}</h2></div></div>
+           {addingModel === 'local' ? <LocalModelCatalog /> : <form ref={modelForm} onSubmit={(event) => void save(event)} className="model-form">
           <fieldset disabled={saving || checking}>
-            <Field label={t('settings.endpoint')} help={endpoint.trim() ? detectedProvider(endpoint) : undefined}>
-              <input className="ui-input" value={endpoint} placeholder="https://api.example.com/v1" autoFocus inputMode="url" onChange={(event) => { setEndpoint(event.target.value); clearNotice(); }} data-testid="provider-endpoint" required />
-            </Field>
-            <Field label={t('settings.modelId')}>
-              <input className="ui-input" value={deployment} onChange={(event) => { setDeployment(event.target.value); clearNotice(); }} data-testid="provider-deployment" required />
-            </Field>
-            <Field label={t('settings.key')} error={keyError}>
-              <input ref={keyInput} className="ui-input" type="password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); setKeyError(null); clearNotice(); }} data-testid="provider-key" autoComplete="off" />
+            <Field label={t('settings.endpoint')} help={endpoint.trim() ? detectedProvider(endpoint) : undefined} error={fieldError?.field === 'endpoint' ? fieldError.text : null}>
+              <input name="endpoint" className="ui-input" value={endpoint} placeholder="https://api.example.com/v1" autoFocus inputMode="url" onChange={(event) => { setEndpoint(event.target.value); clearFieldError('endpoint'); }} data-testid="provider-endpoint" required />
+             </Field>
+            <Field label={t('settings.modelId')} error={fieldError?.field === 'deployment' ? fieldError.text : null}>
+              <input name="deployment" className="ui-input" value={deployment} onChange={(event) => { setDeployment(event.target.value); clearFieldError('deployment'); }} data-testid="provider-deployment" required />
+             </Field>
+            <Field label={t('settings.key')} error={fieldError?.field === 'key' ? fieldError.text : null}>
+              <input name="key" className="ui-input" type="password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); clearFieldError('key'); }} data-testid="provider-key" autoComplete="off" />
             </Field>
             {addingModel === 'chat' ? <div className="ui-line">
               <label className="ui-line-text" htmlFor={visionId}>{t('reader.vision')}</label>

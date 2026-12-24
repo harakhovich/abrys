@@ -126,17 +126,20 @@ for (const width of [1280, 375]) test(`single-key settings support adding, switc
   await expect(panel.getByTestId('search-save')).toBeDisabled();
   await panel.getByTestId('search-key').fill('test-only-unsaved');
   await panel.getByTestId('search-back').click();
+  await expect(panel.getByTestId('search-add-key')).toBeFocused();
   await panel.getByTestId('search-add-key').click();
   await expect(panel.getByTestId('search-key')).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
   await expect(panel.getByTestId('search-key')).toHaveCount(0);
+  await expect(panel.getByTestId('search-add-key')).toBeFocused();
 
   await panel.getByTestId('search-add-key').click();
   await panel.getByTestId('search-key').fill('test-only-tavily-key');
   await page.screenshot({ path: testInfo.outputPath(`search-settings-add-${width}.png`) });
   await panel.getByTestId('search-save').click();
   await expect(panel.getByTestId('search-connection')).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Web search' })).toBeFocused();
   await expect(panel.getByText('Tavily', { exact: true })).toHaveCount(1);
   await expect(panel.getByTestId('search-key-preview')).toHaveText('test••••••••-key');
   const permissionBox = await panel.getByTestId('search-permission').boundingBox();

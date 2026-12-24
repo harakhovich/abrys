@@ -23,14 +23,10 @@ export function WebSearchSettings({ adding, onAddingChange, onBusyChange }: {
   const [key, setKey] = useState('');
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const [failedAction, setFailedAction] = useState<FailedAction | null>(null);
-  // Back and Escape return to the entry action without saving.
-  const focusEntry = useRef(false);
-  useEffect(() => {
-    if (!focusEntry.current || adding) return;
-    focusEntry.current = false;
-    document.querySelector<HTMLElement>('[data-testid="search-add-key"]')?.focus();
-  }, [adding]);
-  useEffect(() => { if (!adding) setKey(''); }, [adding]);
+  const entry = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const keyInput = useRef<HTMLInputElement>(null);
+  const restoreFocus = useRef(false);
   const settings = useQuery({ queryKey: ['web-search-settings'], queryFn: () => readWebSearchSettings(ctx) });
   const secrets = isMockMode ? memoryKeychain : { getSecret: tauriGetSecret, setSecret: tauriSetSecret, deleteSecret: tauriDeleteSecret };
   const keyPreview = useQuery({
@@ -54,20 +50,29 @@ export function WebSearchSettings({ adding, onAddingChange, onBusyChange }: {
       finally { setPendingEnabled(null); onBusyChange(false); }
     },
   });
+  useEffect(() => {
+    if (adding || mutation.isPending || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    setKey('');
+    setFailedAction(null);
+    (entry.current ?? heading.current)?.focus();
+  }, [adding, mutation.isPending]);
+  useEffect(() => {
+    if (!mutation.isPending && failedAction === 'save') keyInput.current?.focus();
+  }, [failedAction, mutation.isPending]);
   const showForm = adding && !settings.data?.configured;
-  function back() { setKey(''); mutation.reset(); focusEntry.current = true; onAddingChange(false); }
   const rowError = failedAction ? <p role="alert" className="model-form-error" data-testid="search-row-error">{t('error.generic')}</p> : null;
   return <section className="search-settings" data-testid="web-search-settings">
     <div className="settings-section-title">
-      {showForm ? <IconButton icon="back" label={t('search.back')} data-testid="search-back" onClick={back} disabled={mutation.isPending} /> : null}
-      <h2>{t(showForm ? 'search.addKey' : 'search.settingsTitle')}</h2>
+      {showForm ? <IconButton icon="back" size="icon" label={t('search.back')} data-testid="search-back" onClick={() => onAddingChange(false)} disabled={mutation.isPending} /> : null}
+      <h2 ref={heading} tabIndex={-1}>{t(showForm ? 'search.addKey' : 'search.settingsTitle')}</h2>
     </div>
     {settings.isPending ? <p className="muted" role="status">{t('project.loading')}</p> : settings.isError ? null : showForm ? (
       <form className="model-form" onSubmit={(event) => { event.preventDefault(); if (key.trim() && !mutation.isPending) mutation.mutate({ type: 'save' }); }}>
         <fieldset disabled={mutation.isPending}>
           <Field label={t('search.apiKey')} error={failedAction === 'save' ? t('error.generic') : null}>
-            <input type="password" className="ui-input" value={key} autoFocus autoComplete="off" data-testid="search-key" maxLength={1024}
-              onChange={(event) => { setKey(event.target.value); mutation.reset(); }} />
+            <input ref={keyInput} type="password" className="ui-input" value={key} autoFocus autoComplete="off" data-testid="search-key" maxLength={1024}
+              onChange={(event) => { setKey(event.target.value); setFailedAction(null); }} />
           </Field>
         </fieldset>
         <div className="dialog-actions"><Button type="submit" disabled={!key.trim() || mutation.isPending} data-testid="search-save">{t('settings.save')}</Button></div>
@@ -97,7 +102,7 @@ export function WebSearchSettings({ adding, onAddingChange, onBusyChange }: {
         </div>
         {failedAction === 'delete' ? rowError : null}
       </div></>
-    ) : <><p className="search-intro">{t('search.settingsHint')}</p><Button variant="secondary" className="search-add-key" data-testid="search-add-key" onClick={() => { mutation.reset(); onAddingChange(true); }}>{t('search.addKey')}</Button></>}
+    ) : <><p className="search-intro">{t('search.settingsHint')}</p><Button ref={entry} variant="secondary" className="search-add-key" data-testid="search-add-key" onClick={() => { restoreFocus.current = true; onAddingChange(true); }}>{t('search.addKey')}</Button></>}
     {settings.isError || keyPreview.isError ? <p role="alert">{t('error.generic')}</p> : null}
   </section>;
 }

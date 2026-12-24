@@ -1,3 +1,4 @@
+import { useMutation } from '@tanstack/react-query';
 import { useId } from 'react';
 import { useSession } from '../../session';
 import { useUpdates } from '../../stores/updates';
@@ -8,6 +9,7 @@ import { Switch } from '../ui/Switch';
 export function UpdateSettings() {
   const { t } = useSession();
   const autoDownloadId = useId();
+  const autoDownloadHintId = useId();
   const state = useUpdates((s) => s.state);
   const autoDownload = useUpdates((s) => s.autoDownload);
   const version = useUpdates((s) => s.version);
@@ -15,6 +17,7 @@ export function UpdateSettings() {
   const download = useUpdates((s) => s.download);
   const restartToUpdate = useUpdates((s) => s.restartToUpdate);
   const setAutoDownloadSetting = useUpdates((s) => s.setAutoDownloadSetting);
+  const changeAutoDownload = useMutation({ mutationFn: setAutoDownloadSetting });
 
   const primaryAction = (() => {
     switch (state.status) {
@@ -54,11 +57,13 @@ export function UpdateSettings() {
       <div className="settings-row ui-line">
         <label className="ui-line-text" htmlFor={autoDownloadId}>
           <span>{t('updates.autoDownload')}</span>
-          <span className="search-setting-hint">{t('updates.autoDownloadHint')}</span>
+          <span className="search-setting-hint" id={autoDownloadHintId}>{t('updates.autoDownloadHint')}</span>
         </label>
         <Switch id={autoDownloadId} className="ui-line-trailing" aria-label={t('updates.autoDownload')} checked={autoDownload}
-          data-testid="updates-auto-download" onChange={(event) => void setAutoDownloadSetting(event.currentTarget.checked)} />
+          aria-describedby={autoDownloadHintId} data-testid="updates-auto-download" disabled={changeAutoDownload.isPending}
+          onChange={(event) => changeAutoDownload.mutate(event.currentTarget.checked)} />
       </div>
+      {changeAutoDownload.isError ? <p role="alert" className="model-form-error">{t('error.generic')}</p> : null}
       {statusText ? (
         <p className="muted" data-testid="updates-status" role={state.status === 'error' ? 'alert' : 'status'}>{statusText.text}</p>
       ) : null}

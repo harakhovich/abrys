@@ -52,9 +52,9 @@ export function ProfileSettings({ onBusyChange }: { onBusyChange: (busy: boolean
           <span className="settings-row-title">{t('settings.name')}</span>
           <span className="settings-row-hint">{t('settings.nameHint')}</span>
         </div>
-        <div className="ui-line-trailing">
+        <div className="ui-line-trailing settings-profile-value">
           <span className="settings-row-value" data-testid="profile-name">{profile?.displayName}</span>
-          <IconButton icon="edit" label={t('settings.editName')} data-testid="edit-name" disabled={!profile || rename.isPending} onClick={startEditingName} />
+          <IconButton icon="edit" size="icon" label={t('settings.editName')} data-testid="edit-name" disabled={!profile || rename.isPending} onClick={startEditingName} />
         </div>
       </div>
     </div>

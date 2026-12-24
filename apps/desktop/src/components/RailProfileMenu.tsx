@@ -31,6 +31,7 @@ export function RailProfileMenu({ name, label, onSettings }: {
         onSettings: () => {
           if (request !== generation.current) return;
           generation.current++;
+          trigger.current?.focus();
           onSettings();
         },
       });
@@ -68,7 +69,10 @@ export function RailProfileMenu({ name, label, onSettings }: {
     onChange={(event) => {
       const action = event.currentTarget.value;
       event.currentTarget.value = '';
-      if (action === 'settings') onSettings();
+      if (action === 'settings') {
+        event.currentTarget.focus();
+        onSettings();
+      }
     }}>
     <option value="" disabled>{initials || '…'}</option>
     <option value="settings">{label('nav.settings')}</option>

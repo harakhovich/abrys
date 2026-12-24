@@ -496,7 +496,7 @@ describe('Settings connection check in Tauri mode', () => {
     expect(screen.getByTestId('models-empty')).toBeTruthy();
   });
 
-  it('focuses the entry action after a successful save replaces the empty-state button', async () => {
+  it('focuses the entry action after a successful save', async () => {
     const user = await openSettings();
     // The list stays empty in this fixture, so the text button remains the entry.
     await user.click(await screen.findByTestId('add-model'));

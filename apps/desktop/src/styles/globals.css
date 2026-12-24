@@ -353,7 +353,8 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
 .settings-row + .settings-row { border-top: 1px solid var(--border-subtle); }
 .settings-row-title { font-weight: 500; }
 .settings-row-hint { color: var(--fg-muted); font-size: var(--text-xs); line-height: 18px; }
-.settings-row-value { max-width: 260px; color: var(--fg-secondary); text-align: right; overflow-wrap: anywhere; }
+.settings-profile-value { display: flex; align-items: center; gap: var(--space-3); min-width: 0; max-width: 60%; }
+.settings-row-value { min-width: 0; max-width: 260px; color: var(--fg-secondary); text-align: right; overflow-wrap: anywhere; }
 .settings-control { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .settings-picker { min-width: 160px; }
 button.settings-picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--fg-primary); font-size: var(--text-sm); }
