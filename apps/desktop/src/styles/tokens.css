@@ -31,6 +31,9 @@
   --border-strong: rgba(0, 0, 0, 0.18);
   --accent: #3a83f7;
   --accent-fg: #ffffff;
+  /* Primary button background. It is darker than --accent so the label
+     reaches 4.5:1 contrast. The accent is the same in both themes. */
+  --btn-bg: #2f6fe0;
   --focus-ring: #3a83f7;
   --anchor-highlight: #fff0ac;
   --unread: #3a83f7;
