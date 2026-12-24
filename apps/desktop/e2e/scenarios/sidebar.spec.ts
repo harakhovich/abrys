@@ -159,7 +159,11 @@ test('the sidebar animates its width and leaves quick actions in the strip', asy
   await expect(profile).toBeVisible();
   await profile.selectOption('settings');
   await expect(page.getByTestId('settings')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(profile).toBeFocused();
+  await profile.selectOption('settings');
   await page.getByTestId('close-settings').click();
+  await expect(profile).toBeFocused();
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await toggle.click();

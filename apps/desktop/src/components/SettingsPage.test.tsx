@@ -259,8 +259,7 @@ describe('Settings connection check in Tauri mode', () => {
     localInventory.mockResolvedValue([installedModel]);
     const user = await openSettings('models', 'local');
     const section = await screen.findByTestId('local-model-settings');
-    await user.click(within(section).getByTestId('model-actions'));
-    await user.click(screen.getByTestId('delete-model'));
+    await user.selectOptions(within(section).getByTestId('model-actions'), 'delete');
     expect(screen.getByText(translate('en', 'localModels.deleteModelConfirm'))).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByTestId('confirm-delete-local-model')).toBeNull());
@@ -276,8 +275,7 @@ describe('Settings connection check in Tauri mode', () => {
     localRemove.mockRejectedValue({ code: 'busy' });
     const user = await openSettings('models', 'local');
     const section = await screen.findByTestId('local-model-settings');
-    await user.click(within(section).getByTestId('model-actions'));
-    await user.click(screen.getByTestId('delete-model'));
+    await user.selectOptions(within(section).getByTestId('model-actions'), 'delete');
     await user.click(screen.getByTestId('confirm-delete-local-model'));
     await screen.findByText(translate('en', 'localModels.removeError'));
     // The dialog stays open; the row and the default are intact.
@@ -302,8 +300,7 @@ describe('Settings connection check in Tauri mode', () => {
     });
     const user = await openSettings('models', 'local');
     const section = await screen.findByTestId('local-model-settings');
-    await user.click(within(section).getByTestId('model-actions'));
-    await user.click(screen.getByTestId('delete-model'));
+    await user.selectOptions(within(section).getByTestId('model-actions'), 'delete');
     await user.click(screen.getByTestId('confirm-delete-local-model'));
     expect(localRemove).toHaveBeenCalledExactlyOnceWith('example');
     await waitFor(() => expect(screen.queryByTestId('local-models-list')).toBeNull());
@@ -325,8 +322,7 @@ describe('Settings connection check in Tauri mode', () => {
     });
     const user = await openSettings('models', 'local');
     const section = await screen.findByTestId('local-model-settings');
-    await user.click(within(section).getByTestId('model-actions'));
-    await user.click(screen.getByTestId('delete-model'));
+    await user.selectOptions(within(section).getByTestId('model-actions'), 'delete');
     await user.click(screen.getByTestId('confirm-delete-local-model'));
     await waitFor(() => expect(screen.queryByTestId('confirm-delete-local-model')).toBeNull());
     // The reconciled default lives on the Remote tab.
@@ -348,8 +344,7 @@ describe('Settings connection check in Tauri mode', () => {
     configuredModels.mockResolvedValue([remote]);
     savedChatRole = { providerId: 'account-a', modelId: 'remote-chat' };
     const user = await openSettings();
-    await user.click(within(screen.getByTestId('provider-row')).getByTestId('model-actions'));
-    await user.click(screen.getByTestId('delete-model'));
+    await user.selectOptions(within(screen.getByTestId('provider-row')).getByTestId('model-actions'), 'delete');
     await user.click(screen.getByTestId('confirm-delete-model'));
     await waitFor(() => expect(deleteConfiguredModelSpy).toHaveBeenCalled());
     // The chat default can fall back to an installed local model, so the
@@ -487,6 +482,31 @@ describe('Settings connection check in Tauri mode', () => {
     expect(textButton.textContent).toBe(translate('en', 'settings.addModel'));
   });
 
+  it('restores focus to the add entry after Back and after Escape', async () => {
+    const user = await openSettings();
+    // Back from the form returns focus to the entry action that opened it.
+    await user.click(await screen.findByTestId('add-model'));
+    await user.click(screen.getByRole('button', { name: translate('en', 'settings.backToModels') }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('add-model')));
+    // Escape from the form returns focus to the same entry action. jsdom does
+    // not raise the dialog cancel event on Escape, so the test raises it.
+    await user.click(screen.getByTestId('add-model'));
+    screen.getByTestId('settings').dispatchEvent(new Event('cancel', { cancelable: true }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('add-model')));
+    expect(screen.getByTestId('models-empty')).toBeTruthy();
+  });
+
+  it('focuses the entry action after a successful save', async () => {
+    const user = await openSettings();
+    // The list stays empty in this fixture, so the text button remains the entry.
+    await user.click(await screen.findByTestId('add-model'));
+    await user.type(screen.getByTestId('provider-endpoint'), 'https://api.tokenfactory.eu-north1.nebius.com/v1');
+    await user.type(screen.getByTestId('provider-deployment'), 'saved-model');
+    await user.click(screen.getByTestId('provider-save'));
+    await waitFor(() => expect(screen.getByTestId('settings-message').textContent).toBe('Connection looks good'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('add-model')));
+  });
+
   it('sends the form model and key through native HTTP before showing success', async () => {
     const user = await openSettings();
     await user.click(await screen.findByTestId('add-model'));
@@ -519,8 +539,7 @@ describe('Settings connection check in Tauri mode', () => {
       : []);
     const user = await openSettings();
     const actions = await screen.findAllByTestId('model-actions');
-    await user.click(actions[1]!);
-    await user.click(screen.getByTestId('test-saved-model'));
+    await user.selectOptions(actions[1]!, 'test');
     await waitFor(() => expect(screen.getByTestId('settings-message').textContent).toBe(translate('en', 'error.auth')));
     expect(httpFetch).toHaveBeenCalledOnce();
     expect(getSecret).toHaveBeenCalledExactlyOnceWith('account-b');
@@ -535,7 +554,14 @@ describe('Settings connection check in Tauri mode', () => {
     await user.type(screen.getByTestId('provider-endpoint'), 'https://demo.openai.azure.com');
     await user.type(screen.getByTestId('provider-deployment'), 'gpt-chat');
     await user.click(screen.getByTestId('provider-save'));
-    await waitFor(() => expect(screen.getByTestId('settings-message').textContent).toBe(translate('en', 'error.auth')));
+    // The auth failure identifies the key field, so it is shown there with the
+    // input marked invalid and focus returned to it. The draft stays masked.
+    const key = await screen.findByTestId('provider-key');
+    await waitFor(() => expect(key.getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByText(translate('en', 'error.auth')).id).toBe(`${key.id}-error`);
+    expect(key.getAttribute('aria-describedby')).toContain(`${key.id}-error`);
+    expect(document.activeElement).toBe(key);
+    expect((key as HTMLInputElement).value).toBe('');
     expect(getSecret).not.toHaveBeenCalled();
     expect(httpFetch).toHaveBeenCalledOnce();
     expect(new Headers(httpFetch.mock.calls[0]?.[1]?.headers).has('authorization')).toBe(false);
@@ -623,9 +649,10 @@ describe('Settings connection check in Tauri mode', () => {
     await within(saved).findByText(embedding.label);
     expect(screen.queryByTestId('add-embedding-model')).toBeNull();
     expect(within(saved).queryByTestId('model-default-radio')).toBeNull();
-    await user.click(within(saved).getByTestId('model-actions'));
-    expect(screen.getByTestId('delete-model')).toBeTruthy();
-    await user.click(screen.getByTestId('test-saved-model'));
+    // The browser select runs the same permitted actions as the native menu.
+    const actions = within(saved).getByTestId('model-actions');
+    expect(within(actions).getByRole('option', { name: translate('en', 'settings.deleteModel') })).toBeTruthy();
+    await user.selectOptions(actions, 'test');
     await waitFor(() => expect(checkEmbedding).toHaveBeenLastCalledWith(embedding));
   });
 

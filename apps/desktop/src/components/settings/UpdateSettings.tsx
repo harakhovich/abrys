@@ -1,9 +1,15 @@
+import { useMutation } from '@tanstack/react-query';
+import { useId } from 'react';
 import { useSession } from '../../session';
 import { useUpdates } from '../../stores/updates';
+import { Button } from '../ui/button';
+import { Switch } from '../ui/Switch';
 
 /** The Updates section of Settings. One primary action per state, per ADR-026 D6. */
 export function UpdateSettings() {
   const { t } = useSession();
+  const autoDownloadId = useId();
+  const autoDownloadHintId = useId();
   const state = useUpdates((s) => s.state);
   const autoDownload = useUpdates((s) => s.autoDownload);
   const version = useUpdates((s) => s.version);
@@ -11,6 +17,7 @@ export function UpdateSettings() {
   const download = useUpdates((s) => s.download);
   const restartToUpdate = useUpdates((s) => s.restartToUpdate);
   const setAutoDownloadSetting = useUpdates((s) => s.setAutoDownloadSetting);
+  const changeAutoDownload = useMutation({ mutationFn: setAutoDownloadSetting });
 
   const primaryAction = (() => {
     switch (state.status) {
@@ -47,14 +54,16 @@ export function UpdateSettings() {
       <h2>{t('settings.tabUpdates')}</h2>
       <p className="muted" data-testid="updates-version">{t('updates.currentVersion')}: {version}</p>
       {forcedMessage ? <p className="note" role="alert" data-testid="updates-forced">{forcedMessage}</p> : null}
-      <div className="search-settings-group">
-        <label className="search-settings-row search-toggle-row">
-          <span className="search-setting-copy"><span>{t('updates.autoDownload')}</span><span className="search-setting-hint">{t('updates.autoDownloadHint')}</span></span>
-          <input type="checkbox" role="switch" {...{ switch: '' }} className="search-toggle" checked={autoDownload}
-            ref={(node) => { if (node) node.dataset.nativeSwitch = String('switch' in node); }}
-            aria-label={t('updates.autoDownload')} data-testid="updates-auto-download" onChange={(event) => void setAutoDownloadSetting(event.currentTarget.checked)} />
+      <div className="settings-row ui-line">
+        <label className="ui-line-text" htmlFor={autoDownloadId}>
+          <span>{t('updates.autoDownload')}</span>
+          <span className="search-setting-hint" id={autoDownloadHintId}>{t('updates.autoDownloadHint')}</span>
         </label>
+        <Switch id={autoDownloadId} className="ui-line-trailing" aria-label={t('updates.autoDownload')} checked={autoDownload}
+          aria-describedby={autoDownloadHintId} data-testid="updates-auto-download" disabled={changeAutoDownload.isPending}
+          onChange={(event) => changeAutoDownload.mutate(event.currentTarget.checked)} />
       </div>
+      {changeAutoDownload.isError ? <p role="alert" className="model-form-error">{t('error.generic')}</p> : null}
       {statusText ? (
         <p className="muted" data-testid="updates-status" role={state.status === 'error' ? 'alert' : 'status'}>{statusText.text}</p>
       ) : null}
@@ -62,7 +71,7 @@ export function UpdateSettings() {
         <progress max={100} value={state.progress} data-testid="updates-progress" aria-label={statusText?.text} />
       ) : null}
       {primaryAction ? (
-        <button type="button" className="btn secondary" data-testid={primaryAction.testId} disabled={busy} onClick={primaryAction.run}>{primaryAction.label}</button>
+        <Button variant="secondary" data-testid={primaryAction.testId} disabled={busy} onClick={primaryAction.run}>{primaryAction.label}</Button>
       ) : null}
     </section>
   );

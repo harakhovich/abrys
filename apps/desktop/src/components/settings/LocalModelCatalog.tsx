@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   installLocalModel, installedModelsKey, isInstalledCandidate, listInstalledModels,
   searchLocalModels, type InstallProgress, type LocalCandidate,
@@ -7,10 +7,13 @@ import {
 import { useSession } from '../../session';
 import { errorCode } from '../chat/chatErrors';
 import { Button } from '../ui/button';
+import { Field } from '../ui/Field';
+import { Switch } from '../ui/Switch';
 
 export function LocalModelCatalog() {
   const { t, locale } = useSession();
   const client = useQueryClient();
+  const recommendedId = useId();
   const [nameFilter, setNameFilter] = useState('');
   const [recommended, setRecommended] = useState(true);
   const [progress, setProgress] = useState<InstallProgress>();
@@ -76,23 +79,22 @@ export function LocalModelCatalog() {
       <p className="muted">{t('localModels.hint')}</p>
       <div className="model-form">
         <fieldset disabled={install.isPending}>
-          <label>{t('localModels.filter')}
-            <input type="search" value={nameFilter} maxLength={100} autoFocus onChange={(event) => setNameFilter(event.target.value)} />
-          </label>
-          <label className="model-vision-toggle">
-            <span>{t('localModels.recommended')}</span>
-            <input type="checkbox" role="switch" {...{ switch: '' }} className="search-toggle" checked={recommended}
-              ref={(node) => { if (node) node.dataset.nativeSwitch = String('switch' in node); }}
+          <Field label={t('localModels.filter')}>
+            <input type="search" className="ui-input" value={nameFilter} maxLength={100} autoFocus onChange={(event) => setNameFilter(event.target.value)} />
+          </Field>
+          <div className="ui-line">
+            <label className="ui-line-text" htmlFor={recommendedId}>{t('localModels.recommended')}</label>
+            <Switch id={recommendedId} className="ui-line-trailing" checked={recommended}
               onChange={(event) => setRecommended(event.target.checked)} />
-          </label>
+          </div>
         </fieldset>
       </div>
       {catalog.isFetching ? <p role="status">{t('project.loading')}</p> : null}
       {catalog.isError ? <p role="alert">{t('localModels.catalogError')}</p> : null}
       {catalog.isSuccess && candidates.length === 0 ? <p className="muted">{t('localModels.noResults')}</p> : null}
       {candidates.length ? <ul className="models-list">{candidates.map((candidate) =>
-        <li className="model-row" key={`${candidate.repository}@${candidate.revision}`}>
-          <div className="model-info">
+        <li className="model-row ui-line" key={`${candidate.repository}@${candidate.revision}`}>
+          <div className="ui-line-text">
             <h3>{candidate.label}</h3>
             <div className="model-subtitle">
               {candidate.downloadBytes !== null ? sizes.format(candidate.downloadBytes / 1e9) : null}
@@ -100,12 +102,14 @@ export function LocalModelCatalog() {
               {installing(candidate) ? <span role="status" data-testid="local-install-status">{installStatus()}</span> : null}
             </div>
           </div>
-          {installing(candidate)
-            ? <Button variant="secondary" disabled={cancelling} onClick={cancelInstall}>{t('project.cancel')}</Button>
-            : <Button variant="secondary" disabled={install.isPending} onClick={() => startInstall(candidate)}
-              aria-label={`${t('localModels.install')}: ${candidate.label}`}>
-              {t('localModels.install')}
-            </Button>}
+          <div className="ui-line-trailing">
+            {installing(candidate)
+              ? <Button variant="secondary" disabled={cancelling} onClick={cancelInstall}>{t('project.cancel')}</Button>
+              : <Button variant="secondary" disabled={install.isPending} onClick={() => startInstall(candidate)}
+                aria-label={`${t('localModels.install')}: ${candidate.label}`}>
+                {t('localModels.install')}
+              </Button>}
+          </div>
         </li>
       )}</ul> : null}
       {install.isSuccess ? <p role="status">{t('localModels.installDone')}</p> : null}

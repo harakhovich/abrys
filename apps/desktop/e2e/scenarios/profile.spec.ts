@@ -63,6 +63,19 @@ test('Given a local profile, when the learner deletes the account, then onboardi
   await expect(app.settings.profileName).toHaveText('Grace');
 });
 
+test('a long profile name keeps the edit action in the narrow Settings panel', async ({ page }) => {
+  const app = new AbrysApp(page);
+  const name = 'A'.repeat(57);
+  await app.startPractice(name);
+  await app.settings.open('profile');
+  await page.setViewportSize({ width: 375, height: 820 });
+  await expect(app.settings.profileName).toHaveText(name);
+  await expect.poll(() => page.getByRole('tabpanel').evaluate((panel) => panel.scrollWidth - panel.clientWidth)).toBe(0);
+  await expect(app.settings.editName).toBeInViewport();
+  await app.settings.editName.click();
+  await expect(app.settings.profileNameInput).toHaveValue(name);
+});
+
 test('Given a local profile, when the learner edits the name, then it updates and survives a reload', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice('Ada');

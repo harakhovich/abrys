@@ -20,14 +20,17 @@ import {
 } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCanGoBack, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { checkEmbeddingModel, configureEmbeddingModel, ctx, isMockMode } from '../app';
 import { memoryKeychain, tauriDeleteSecret, tauriSetSecret } from '../platform/keychain';
 import { useSession, type ThemeName } from '../session';
 import { localeNames, locales } from '../i18n';
 import { AppIcon } from './AppIcon';
+import { Button } from './ui/button';
+import { Field } from './ui/Field';
 import { IconButton } from './ui/IconButton';
 import { Modal } from './ui/Modal';
+import { Switch } from './ui/Switch';
 import { ModelRow } from './settings/ModelRow';
 import { LocalModelCatalog } from './settings/LocalModelCatalog';
 import {
@@ -45,6 +48,8 @@ export type SettingsTab = 'profile' | 'models' | 'search' | 'appearance' | 'upda
 
 /** Inner tabs of the Models settings panel. Remote is always present; Local only with capability. */
 export type ModelsSubtab = 'remote' | 'local' | 'embeddings';
+
+type ModelField = 'endpoint' | 'deployment' | 'key';
 
 export function SettingsPage() {
   const { t } = useSession();
@@ -75,8 +80,15 @@ export function SettingsPage() {
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [optimisticDefault, setOptimisticDefault] = useState<ModelRef | null>(null);
   const [apiKey, setApiKey] = useState('');
+  const [fieldError, setFieldError] = useState<{ field: ModelField; text: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [tab, setTab] = useState<SettingsTab>(search.tab ?? 'profile');
+  const modelForm = useRef<HTMLFormElement>(null);
+  const visionId = useId();
+  const modelEntry = useRef<HTMLButtonElement>(null);
+  const selectedModelTab = useRef<HTMLButtonElement>(null);
+  const restoreModelFocus = useRef(false);
+  const submittingModel = useRef(false);
   const tabs = ['profile', 'models', 'search', 'appearance', 'updates'] as const;
   const tabIcons = { profile: 'user', models: 'model', search: 'search', appearance: 'theme', updates: 'refresh' } as const;
   const tabKeys = { profile: 'settings.tabProfile', models: 'settings.tabModels', search: 'search.settingsTitle', appearance: 'settings.tabAppearance', updates: 'settings.tabUpdates' } as const;
@@ -92,15 +104,17 @@ export function SettingsPage() {
   }, [addingModel, notice]);
   function close() {
     if (saving || checking || removal.isPending || localRemoval.isPending || defaultChoice.isPending) return;
+    dialog.current?.close();
     if (canGoBack) router.history.back(); else void navigate({ to: '/' });
   }
-  function startAdding(kind: 'chat' | 'embedding' = 'chat') { setVision(false); setDraftProviderId(ulid()); setEndpoint(''); setDeployment(''); setApiKey(''); setNotice(null); setAddingModel(kind); }
+  function startAdding(kind: 'chat' | 'embedding' = 'chat') { setVision(false); setDraftProviderId(ulid()); setEndpoint(''); setDeployment(''); setApiKey(''); setFieldError(null); setNotice(null); setAddingModel(kind); }
   function startAddingLocal() {
     if (panel.current) panel.current.scrollTop = 0;
     setNotice(null);
     setAddingModel('local');
   }
-  function cancelAdding() { setAddingModel(null); setApiKey(''); setNotice(null); }
+  function cancelAdding() { setAddingModel(null); setApiKey(''); setFieldError(null); setNotice(null); }
+  function returnToModels() { restoreModelFocus.current = true; cancelAdding(); }
   async function refreshModels() {
     await Promise.all(['providers', 'roles', 'models', 'configured-models', 'chat', 'project', 'projects', 'chats', 'secret-cleanup'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
   }
@@ -120,6 +134,14 @@ export function SettingsPage() {
     : activeModelsSubtab === 'local' && Boolean(installed.data?.length)
       ? { testId: 'add-local-model', run: startAddingLocal }
       : null;
+
+  // After the add form closes, move focus to the entry action that opened it.
+  // The effect runs once the replacement list has rendered.
+  useEffect(() => {
+    if (!restoreModelFocus.current || addingModel || saving) return;
+    restoreModelFocus.current = false;
+    (modelEntry.current ?? selectedModelTab.current)?.focus();
+  }, [addingModel, saving]);
 
   function embeddingDraft() {
     return {
@@ -183,42 +205,67 @@ export function SettingsPage() {
     return { tone: result.ok ? 'success' as const : 'error' as const, text: t(result.ok ? 'settings.testOk' : message) };
   }
 
+  // An authentication failure identifies the key field, so it is shown there
+  // with focus. Other failures are ambiguous and stay near the submit action.
+  // The focus effect below runs after the fieldset is enabled again, because a
+  // disabled input cannot take focus.
+  function reportSaveFailure(result: { ok: boolean; error?: { code: string } | undefined }) {
+    const feedback = connectionFeedback({ ...result, ok: false });
+    if (result.error?.code === 'auth') {
+      setFieldError({ field: 'key', text: feedback.text });
+      return;
+    }
+    setNotice(feedback);
+  }
+  useEffect(() => {
+    if (!saving && fieldError) {
+      const input = modelForm.current?.elements.namedItem(fieldError.field);
+      if (input instanceof HTMLInputElement) input.focus();
+    }
+  }, [fieldError, saving]);
+
+  function clearFieldError(field: ModelField) {
+    if (fieldError?.field === field) setFieldError(null);
+    clearNotice();
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (submittingModel.current || checking) return;
     setNotice(null);
-    if (addingModel === 'embedding') {
-      setSaving(true);
-      try {
+    setFieldError(null);
+    if (!deployment.trim()) {
+      setFieldError({ field: 'deployment', text: t('settings.validation') });
+      return;
+    }
+    submittingModel.current = true;
+    try {
+      if (addingModel === 'embedding') {
+        setSaving(true);
         const result = await configureEmbeddingModel(embeddingDraft());
         if (!result.ok || !('ref' in result)) {
-          setNotice(connectionFeedback({ ...result, ok: false }));
+          reportSaveFailure(result);
           return;
         }
         const detail = t('settings.testOk');
         setProbes((current) => ({ ...current, [refKey(result.ref)]: { state: 'success', detail } }));
         await refreshModels();
-        cancelAdding();
+        returnToModels();
         setNotice({ tone: 'success', text: detail });
         void queryClient.invalidateQueries({ queryKey: ['materials'] });
         const refreshMaterials = () => queryClient.invalidateQueries({ queryKey: ['materials'] });
         void result.indexing.then(refreshMaterials, refreshMaterials);
-      } catch {
-        setNotice({ tone: 'error', text: t('error.generic') });
-      } finally {
-        setSaving(false);
+        return;
       }
-      return;
-    }
-    let config: ReturnType<typeof compatibleModelConfig>;
-    try { config = compatibleModelConfig(endpoint, deployment); }
-    catch { setNotice({ tone: 'error', text: t('settings.validation') }); return; }
-    setSaving(true);
-    try {
+      let config: ReturnType<typeof compatibleModelConfig>;
+      try { config = compatibleModelConfig(endpoint, deployment); }
+      catch { setFieldError({ field: 'endpoint', text: t('settings.validation') }); return; }
+      setSaving(true);
       const id = draftProviderId;
       const result = await testModelConnection(ctx, { source: 'draft', providerId: id, endpoint, modelId: deployment, apiKey }, await connectionTestDeps());
       const feedback = connectionFeedback(result);
       if (!result.ok) {
-        setNotice(feedback);
+        reportSaveFailure(result);
         return;
       }
       const hasSecret = apiKey.trim().length > 0;
@@ -229,13 +276,13 @@ export function SettingsPage() {
       await saveCompatibleProvider(ctx, { ...config, id, hasSecret, vision });
       const ref = { providerId: id, modelId: config.models[0]!.modelId };
       setProbes((current) => ({ ...current, [refKey(ref)]: { state: 'success', detail: feedback.text } }));
-      setApiKey('');
       await refreshModels();
-      setAddingModel(null);
+      returnToModels();
       setNotice(feedback);
     } catch {
       setNotice({ tone: 'error', text: t('error.generic') });
     } finally {
+      submittingModel.current = false;
       setSaving(false);
     }
   }
@@ -286,13 +333,13 @@ export function SettingsPage() {
 
   return (
     <dialog ref={dialog} className="settings-dialog" data-testid="settings" aria-labelledby="settings-title"
-      onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (saving || checking) return; if (addingModel) cancelAdding(); else if (addingSearchKey) setAddingSearchKey(false); else close(); }}
+      onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (saving || checking) return; if (addingModel) returnToModels(); else if (addingSearchKey) setAddingSearchKey(false); else close(); }}
       onClick={(event) => {
         if (event.target !== event.currentTarget) return;
         const bounds = event.currentTarget.getBoundingClientRect();
         if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) close();
       }}>
-      <header className="settings-header"><h1 id="settings-title">{t('settings.title')}</h1><button type="button" className="settings-icon-button" data-testid="close-settings" aria-label={t('a11y.close')} onClick={close} disabled={saving || checking || removal.isPending || localRemoval.isPending || defaultChoice.isPending}><AppIcon name="close" /></button></header>
+      <header className="settings-header"><h1 id="settings-title">{t('settings.title')}</h1><IconButton icon="close" size="icon" label={t('a11y.close')} data-testid="close-settings" onClick={close} disabled={saving || checking || removal.isPending || localRemoval.isPending || defaultChoice.isPending} /></header>
       <div className="settings-layout">
         <nav className="settings-tabs" role="tablist" aria-label={t('settings.title')} onKeyDown={(event) => {
           const keys = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'];
@@ -310,13 +357,13 @@ export function SettingsPage() {
         <section className="settings-section">
           <h2>{t('settings.appearance')}</h2>
           <div className="settings-list">
-            <div className="settings-row">
-              <span className="settings-row-label">{t('settings.language')}</span>
-              <LanguageSetting />
+            <div className="settings-row ui-line">
+              <span className="ui-line-text">{t('settings.language')}</span>
+              <div className="ui-line-trailing"><LanguageSetting /></div>
             </div>
-            <div className="settings-row">
-              <span className="settings-row-label">{t('settings.theme')}</span>
-              <ThemeSetting />
+            <div className="settings-row ui-line">
+              <span className="ui-line-text">{t('settings.theme')}</span>
+              <div className="ui-line-trailing"><ThemeSetting /></div>
             </div>
           </div>
         </section>
@@ -324,7 +371,7 @@ export function SettingsPage() {
         {tab === 'updates' ? <UpdateSettings /> : null}
         {tab === 'models' ? (
         <section className="models-settings">
-          {Boolean(pendingCleanup.data?.length) ? <div className="note" role="status" data-testid="secret-cleanup-pending"><p>{t('settings.secretCleanupPending')}</p><button type="button" className="btn secondary" data-testid="retry-secret-cleanup" disabled={cleanup.isPending} onClick={() => cleanup.mutate()}>{t('settings.retrySecretCleanup')}</button></div> : null}
+          {Boolean(pendingCleanup.data?.length) ? <div className="note" role="status" data-testid="secret-cleanup-pending"><p>{t('settings.secretCleanupPending')}</p><Button variant="secondary" data-testid="retry-secret-cleanup" disabled={cleanup.isPending} onClick={() => cleanup.mutate()}>{t('settings.retrySecretCleanup')}</Button></div> : null}
           {!addingModel ? <>
             <div className="models-toolbar">
               <div className="project-tabs" role="tablist" aria-label={t('settings.models')} data-testid="models-subtabs"
@@ -337,23 +384,23 @@ export function SettingsPage() {
                   setModelsSubtab(modelsSubtabs[next]!);
                   event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
                 }}>
-                {modelsSubtabs.map((name) => <button key={name} type="button" role="tab" id={`models-subtab-${name}`}
+                {modelsSubtabs.map((name) => <button key={name} ref={activeModelsSubtab === name ? selectedModelTab : null} type="button" role="tab" id={`models-subtab-${name}`}
                   data-testid={`models-subtab-${name}`} aria-controls="models-subpanel" aria-selected={activeModelsSubtab === name}
                   tabIndex={activeModelsSubtab === name ? 0 : -1} onClick={() => setModelsSubtab(name)}>{modelsSubtabLabels[name]}</button>)}
               </div>
-              {modelsAdd ? <IconButton icon="plus" size="icon" label={t('settings.addModel')} data-testid={modelsAdd.testId} onClick={modelsAdd.run} disabled={checking || saving} /> : null}
+              {modelsAdd ? <IconButton ref={modelEntry} icon="plus" size="icon" label={t('settings.addModel')} data-testid={modelsAdd.testId} onClick={modelsAdd.run} disabled={checking || saving} /> : null}
             </div>
             <div id="models-subpanel" role="tabpanel" aria-labelledby={`models-subtab-${activeModelsSubtab}`}>
               {activeModelsSubtab === 'remote' ? <>
                 {models.isPending ? <p className="project-empty" role="status">{t('project.loading')}</p> : models.isError ? <p role="alert">{t('error.generic')}</p> : !chatModels?.length ? (
-                  <div className="models-empty" data-testid="models-empty"><p>{t('settings.noModels')}</p><button type="button" className="btn" data-testid="add-model" onClick={() => startAdding()} disabled={checking || saving}>{t('settings.addModel')}</button></div>
+                  <div className="models-empty" data-testid="models-empty"><p>{t('settings.noModels')}</p><Button ref={modelEntry} data-testid="add-model" onClick={() => startAdding()} disabled={checking || saving}>{t('settings.addModel')}</Button></div>
                 ) : <ul className="models-list" data-testid="models-list">{chatModels?.map(renderModelRow)}</ul>}
               </> : null}
               {activeModelsSubtab === 'local' ? <section data-testid="local-model-settings">
                 {installed.isPending ? <p className="project-empty" role="status">{t('project.loading')}</p>
                   : installed.isError ? <p role="alert">{t('localModels.listError')}</p>
                   : !installed.data?.length ? (
-                    <div className="models-empty"><p>{t('settings.noModels')}</p><button type="button" className="btn" data-testid="add-local-model" onClick={startAddingLocal} disabled={checking || saving}>{t('settings.addModel')}</button></div>
+                    <div className="models-empty"><p>{t('settings.noModels')}</p><Button ref={modelEntry} data-testid="add-local-model" onClick={startAddingLocal} disabled={checking || saving}>{t('settings.addModel')}</Button></div>
                   ) : <ul className="models-list" data-testid="local-models-list">{installed.data.map(renderLocalRow)}</ul>}
               </section> : null}
               {activeModelsSubtab === 'embeddings' ? <section data-testid="embedding-settings">
@@ -362,44 +409,39 @@ export function SettingsPage() {
                   : embeddingModel ? <ul className="models-list">{renderModelRow(embeddingModel)}</ul>
                   : <div className="models-empty">
                       <p>{t('settings.embeddingNotConfigured')}</p>
-                      <button type="button" className="btn" data-testid="add-embedding-model" onClick={() => startAdding('embedding')} disabled={saving || checking}>
+                      <Button ref={modelEntry} data-testid="add-embedding-model" onClick={() => startAdding('embedding')} disabled={saving || checking}>
                         {t('settings.addModel')}
-                      </button>
+                      </Button>
                       <p className="muted">{t('settings.embeddingSearchLimited')}</p>
                     </div>}
               </section> : null}
             </div>
           </> : null}
           <p className="sr-only" data-testid="saved-role">{chatRole?.modelId ?? '—'}</p>
-          {addingModel ? <div className="settings-add-model"><div className="models-heading"><div className="settings-section-title"><button type="button" className="settings-icon-button" aria-label={t('settings.backToModels')} onClick={cancelAdding} disabled={saving || checking}><AppIcon name="back" /></button><h2>{t('settings.addModel')}</h2></div></div>
-           {addingModel === 'local' ? <LocalModelCatalog /> : <form onSubmit={(event) => void save(event)} className="model-form">
+          {addingModel ? <div className="settings-add-model"><div className="models-heading"><div className="settings-section-title"><IconButton icon="back" size="icon" label={t('settings.backToModels')} onClick={returnToModels} disabled={saving || checking} /><h2>{t('settings.addModel')}</h2></div></div>
+           {addingModel === 'local' ? <LocalModelCatalog /> : <form ref={modelForm} onSubmit={(event) => void save(event)} className="model-form">
           <fieldset disabled={saving || checking}>
-            <label>
-              <span className="model-url-label">{t('settings.endpoint')}{endpoint.trim() ? <span className="muted">{detectedProvider(endpoint)}</span> : null}</span>
-              <input value={endpoint} placeholder="https://api.example.com/v1" autoFocus inputMode="url" onChange={(event) => { setEndpoint(event.target.value); clearNotice(); }} data-testid="provider-endpoint" required />
-            </label>
-            <label>
-              {t('settings.modelId')}
-              <input value={deployment} onChange={(event) => { setDeployment(event.target.value); clearNotice(); }} data-testid="provider-deployment" required />
-            </label>
-            <label>
-              {t('settings.key')}
-              <input type="password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); clearNotice(); }} data-testid="provider-key" autoComplete="off" />
-            </label>
-            {addingModel === 'chat' ? <label className="model-vision-toggle">
-              <span>{t('reader.vision')}</span>
-              <input type="checkbox" role="switch" {...{ switch: '' }} className="search-toggle" data-testid="provider-vision"
-                checked={vision}
-                ref={(node) => { if (node) node.dataset.nativeSwitch = String('switch' in node); }}
+            <Field label={t('settings.endpoint')} help={endpoint.trim() ? detectedProvider(endpoint) : undefined} error={fieldError?.field === 'endpoint' ? fieldError.text : null}>
+              <input name="endpoint" className="ui-input" value={endpoint} placeholder="https://api.example.com/v1" autoFocus inputMode="url" onChange={(event) => { setEndpoint(event.target.value); clearFieldError('endpoint'); }} data-testid="provider-endpoint" required />
+             </Field>
+            <Field label={t('settings.modelId')} error={fieldError?.field === 'deployment' ? fieldError.text : null}>
+              <input name="deployment" className="ui-input" value={deployment} onChange={(event) => { setDeployment(event.target.value); clearFieldError('deployment'); }} data-testid="provider-deployment" required />
+             </Field>
+            <Field label={t('settings.key')} error={fieldError?.field === 'key' ? fieldError.text : null}>
+              <input name="key" className="ui-input" type="password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); clearFieldError('key'); }} data-testid="provider-key" autoComplete="off" />
+            </Field>
+            {addingModel === 'chat' ? <div className="ui-line">
+              <label className="ui-line-text" htmlFor={visionId}>{t('reader.vision')}</label>
+              <Switch id={visionId} className="ui-line-trailing" checked={vision} data-testid="provider-vision"
                 onChange={(event) => setVision(event.target.checked)} />
-            </label> : null}
+            </div> : null}
             </fieldset>
             {notice?.tone === 'error' ? <p className="model-form-error" role="alert" data-testid="settings-message">{notice.text}</p> : null}
             {saving ? <span className="sr-only" role="status">{t('settings.checkingConnection')}</span> : null}
             <div className="dialog-actions">
-              <button className="btn" type="submit" disabled={saving || checking} data-testid="provider-save">
+              <Button type="submit" disabled={saving || checking} data-testid="provider-save">
                 {saving ? t('settings.checkingConnection') : t('settings.save')}
-              </button>
+              </Button>
             </div>
            </form>}
           </div> : null}
@@ -409,16 +451,16 @@ export function SettingsPage() {
         {tab === 'profile' ? <ProfileSettings onBusyChange={setSaving} /> : null}
         </div>
       </div>
-      {notice && !(addingModel && notice.tone === 'error') ? <div className={`settings-notice ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="settings-notice"><AppIcon name={notice.tone === 'success' ? 'check' : 'close'} size={18} /><span data-testid="settings-message">{notice.text}</span><button type="button" className="settings-icon-button" aria-label={t('a11y.close')} onClick={() => setNotice(null)}><AppIcon name="close" size={16} /></button></div> : null}
+      {notice && !(addingModel && notice.tone === 'error') ? <div className={`settings-notice ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="settings-notice"><AppIcon name={notice.tone === 'success' ? 'check' : 'close'} size={18} /><span data-testid="settings-message">{notice.text}</span><IconButton icon="close" iconSize={16} label={t('a11y.close')} onClick={() => setNotice(null)} /></div> : null}
       {deletingModel ? <Modal title={t('settings.deleteModel')} busy={removal.isPending} onClose={() => setDeletingModel(null)}>
         <p className="delete-model-name">{deletingModel.label || deletingModel.modelId}</p><p className="muted">{t('settings.deleteModelConfirm')}</p>
         {removal.isError ? <p role="alert" className="note">{t('error.generic')}</p> : null}
-        <div className="dialog-actions"><button type="button" className="btn secondary" disabled={removal.isPending} onClick={() => setDeletingModel(null)}>{t('project.cancel')}</button><button type="button" className="btn danger" data-testid="confirm-delete-model" disabled={removal.isPending} onClick={() => removal.mutate(deletingModel)}>{t('settings.deleteModel')}</button></div>
+        <div className="dialog-actions"><Button variant="secondary" disabled={removal.isPending} onClick={() => setDeletingModel(null)}>{t('project.cancel')}</Button><Button variant="danger" data-testid="confirm-delete-model" disabled={removal.isPending} onClick={() => removal.mutate(deletingModel)}>{t('settings.deleteModel')}</Button></div>
       </Modal> : null}
       {deletingLocalModel ? <Modal title={t('settings.deleteModel')} busy={localRemoval.isPending} onClose={() => setDeletingLocalModel(null)}>
         <p className="delete-model-name">{deletingLocalModel.label}</p><p className="muted">{t('localModels.deleteModelConfirm')}</p>
         {localRemoval.isError ? <p role="alert" className="note">{t('localModels.removeError')}</p> : null}
-        <div className="dialog-actions"><button type="button" className="btn secondary" disabled={localRemoval.isPending} onClick={() => setDeletingLocalModel(null)}>{t('project.cancel')}</button><button type="button" className="btn danger" data-testid="confirm-delete-local-model" disabled={localRemoval.isPending} onClick={() => localRemoval.mutate(deletingLocalModel)}>{t('settings.deleteModel')}</button></div>
+        <div className="dialog-actions"><Button variant="secondary" disabled={localRemoval.isPending} onClick={() => setDeletingLocalModel(null)}>{t('project.cancel')}</Button><Button variant="danger" data-testid="confirm-delete-local-model" disabled={localRemoval.isPending} onClick={() => localRemoval.mutate(deletingLocalModel)}>{t('settings.deleteModel')}</Button></div>
       </Modal> : null}
     </dialog>
   );

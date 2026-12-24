@@ -23,7 +23,7 @@ export function Switch({ className = '', ref, ...props }: SwitchProps) {
       type="checkbox"
       role="switch"
       {...{ switch: '' }}
-      className={['search-toggle', className].filter(Boolean).join(' ')}
+      className={['ui-switch', className].filter(Boolean).join(' ')}
       ref={attach}
       {...props}
     />

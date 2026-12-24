@@ -46,7 +46,7 @@ export function ProfileMenu({ name, onSettings, label }: {
           trigger.current?.focus();
         }
       }}>
-      <button type="button" role="menuitem" tabIndex={-1} data-testid="open-settings" onClick={() => { setOpen(false); onSettings(); }}>
+      <button type="button" role="menuitem" tabIndex={-1} data-testid="open-settings" onClick={() => { setOpen(false); trigger.current?.focus(); onSettings(); }}>
         <AppIcon name="settings" size={18} />{label('nav.settings')}
       </button>
     </div> : null}

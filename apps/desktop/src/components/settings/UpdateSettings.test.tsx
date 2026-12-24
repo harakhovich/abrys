@@ -53,6 +53,10 @@ function manifestResponse() {
   return new Response(JSON.stringify(manifest), { status: 200, headers: { 'Content-Type': 'application/json' } });
 }
 
+function openSettings() {
+  return render(<QueryClientProvider client={new QueryClient()}><UpdateSettings /></QueryClientProvider>);
+}
+
 describe('UpdateSettings', () => {
   beforeEach(() => {
     useUpdates.setState({ state: { status: 'idle' }, autoDownload: false, version: mocks.version });
@@ -65,7 +69,7 @@ describe('UpdateSettings', () => {
 
   it('shows the current version, checks, and reaches ready-to-install through the real state machine', async () => {
     const user = userEvent.setup();
-    render(<UpdateSettings />);
+    openSettings();
     expect(screen.getByTestId('updates-version').textContent).toContain('Current version: 2026.1217.100');
     await user.click(screen.getByTestId('updates-check'));
     await waitFor(() => expect(screen.getByTestId('updates-status').textContent).toContain('Update available: 2026.1218.421'));
@@ -87,7 +91,7 @@ describe('UpdateSettings', () => {
   it('reports up-to-date and error states without losing the installed version', async () => {
     const user = userEvent.setup();
     manifest.version = '2026.1217.099';
-    render(<UpdateSettings />);
+    openSettings();
     await user.click(screen.getByTestId('updates-check'));
     await waitFor(() => expect(screen.getByTestId('updates-status').textContent).toContain('You have the latest version.'));
     cleanup();
@@ -95,7 +99,7 @@ describe('UpdateSettings', () => {
     useUpdates.setState({ state: { status: 'idle' } });
     manifest.version = '2026.1218.421';
     mocks.appFetch.mockRejectedValue(new Error('network error'));
-    render(<UpdateSettings />);
+    openSettings();
     await user.click(screen.getByTestId('updates-check'));
     await waitFor(() => expect(screen.getByTestId('updates-status').textContent).toContain('The update server is unreachable. Try again later.'));
     expect(screen.getByTestId('updates-check').textContent).toContain('Check for updates');
@@ -103,7 +107,7 @@ describe('UpdateSettings', () => {
 
   it('surfaces a rejected lattice signature as an error and keeps the installed version', async () => {
     const user = userEvent.setup();
-    render(<UpdateSettings />);
+    openSettings();
     await user.click(screen.getByTestId('updates-check'));
     await waitFor(() => expect(screen.getByTestId('updates-status').textContent).toContain('Update available: 2026.1218.421'));
     mocks.rustInstall.mockRejectedValue('the update failed the lattice signature check');
@@ -113,11 +117,25 @@ describe('UpdateSettings', () => {
 
   it('persists the auto-download checkbox setting', async () => {
     const user = userEvent.setup();
-    render(<UpdateSettings />);
+    openSettings();
     const checkbox = screen.getByTestId('updates-auto-download') as HTMLInputElement;
     await user.click(checkbox);
     await waitFor(() => expect(mocks.dbExecute).toHaveBeenCalled());
     expect(useUpdates.getState().autoDownload).toBe(true);
     expect(checkbox.checked).toBe(true);
   });
+
+  it('keeps the saved switch value and reports a save failure', async () => {
+    mocks.dbExecute.mockRejectedValueOnce(new Error('Write failed'));
+    const user = userEvent.setup();
+    openSettings();
+    const toggle = screen.getByRole<HTMLInputElement>('switch');
+    await user.click(toggle);
+    expect((await screen.findByRole('alert')).textContent).toBe(translate('en', 'error.generic'));
+    expect(toggle.checked).toBe(false);
+    await user.click(toggle);
+    await waitFor(() => expect(toggle.checked).toBe(true));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
