@@ -34,7 +34,7 @@ ThreadFrame owns the shared side-panel layout, including header, Back, Close, ac
 - `ui/IconButton`: Button + AppIcon, required localized `label`, automatic aria-label/title. Supports ref, disabled, aria-pressed, and standard events; does not add a DOM wrapper. Source: `apps/desktop/src/components/ui/IconButton.tsx`.
 - `ui/Field`: groups one native control with a visible label above it and help or an error below it. It supplies a control ID if needed and links the label and feedback to the control. It marks the control invalid when an error is present. The caller supplies the control, the help text, and the validation result. Source: `apps/desktop/src/components/ui/Field.tsx`.
 - `ui/Switch`: an on/off switch on a native checkbox. WebKit draws the platform switch when it exposes the `switch` property; the component records this in `data-native-switch`. Other engines keep the styled checkbox fallback with switch semantics and keyboard behavior. The caller supplies the clickable label. Source: `apps/desktop/src/components/ui/Switch.tsx`.
-- `ui/Modal`: native dialog. Unchanged in this iteration.
+- `ui/Modal`: native dialog.
 - Input and Line item: shared CSS in `styles/ui.css`, not wrapper components. `.ui-input` styles a single-line native input; `.ui-line` is a row with a wrapping text area and a fixed trailing control. A passive line is not a focus stop.
 - States: shared focus-visible via focus-ring, native disabled, hover, and aria-pressed. Do not lose the accessible name when replacing text with an icon.
 
@@ -48,9 +48,53 @@ Example, a field with help and an error:
 </Field>
 ```
 
+## Component Pyramid
+
+The UI has three levels. Higher levels compose lower levels. Lower levels never import higher levels.
+
+```
+Feature components      ChatConversation · ChatComposer · ModelPicker
+Reusable compositions   IconButton · Field · Line item · Modal
+Elementary pieces       tokens · native controls · shared styles · Button · Switch
+```
+
+| Level | Piece | Source | Role |
+| --- | --- | --- | --- |
+| Elementary | Tokens | [tokens.css](apps/desktop/src/styles/tokens.css) | Colors, fonts, spacing, radius, sizes. |
+| Elementary | Native controls | Platform | `button`, `input`, `select`, `textarea`, `dialog`. |
+| Elementary | Shared styles | [ui.css](apps/desktop/src/styles/ui.css) | `.ui-input` and the button states. |
+| Elementary | Button | [button.tsx](apps/desktop/src/components/ui/button.tsx) | A named text action. |
+| Elementary | Switch | [Switch.tsx](apps/desktop/src/components/ui/Switch.tsx) | An on/off switch on a native checkbox. |
+| Reusable | IconButton | [IconButton.tsx](apps/desktop/src/components/ui/IconButton.tsx) | Button and icon with an accessible name. |
+| Reusable | Field | [Field.tsx](apps/desktop/src/components/ui/Field.tsx) | A native control with a label and feedback. |
+| Reusable | Line item | [ui.css](apps/desktop/src/styles/ui.css) | A row with wrapping text and one trailing control. |
+| Reusable | Modal | [Modal.tsx](apps/desktop/src/components/ui/Modal.tsx) | A native dialog. |
+| Feature | ChatComposer | [ChatComposer.tsx](apps/desktop/src/components/chat/ChatComposer.tsx) | Text area, model picker, and send/stop. |
+| Feature | ChatConversation | [ChatConversation.tsx](apps/desktop/src/components/chat/ChatConversation.tsx) | The shared feed and composer. The main and side containers use it. |
+| Feature | ModelPicker | [ModelPicker.tsx](apps/desktop/src/components/chat/ModelPicker.tsx) | The native model select that ChatComposer uses. |
+
+The pyramid is a documentation contract. Use an existing component first. Extract shared behavior only when real callers need it. Do not create directory layers or wrapper abstractions for it.
+
+[chat.css](apps/desktop/src/styles/chat.css) styles the chat text area and the model picker. It reads the tokens. The shared [ui.css](apps/desktop/src/styles/ui.css) does not style them. It styles buttons, inputs, fields, and line items.
+
+### Build-Up Example: ChatComposer
+
+`ChatComposer` composes existing pieces. It adds no new primitive.
+
+1. A native `textarea` receives the text. chat.css styles it. The elementary level supplies the element and the tokens.
+2. `ChatComposer` always renders the `ModelPicker` child component using the required `model` prop. `ModelPicker` reuses the existing native select.
+3. `IconButton` supplies the send and stop actions with accessible names.
+4. `ChatComposer` combines these pieces and owns the keyboard behavior: Enter sends, Shift+Enter inserts a newline, IME composition is safe, and the text area resizes. Its `children` and `error` props are optional slots.
+
+Dependency direction:
+
+- A feature component may compose another feature component. ChatExperience and ThreadFrame both use ChatConversation. ProjectPage uses ChatComposer directly.
+- A lower level never imports a higher level. Feature components import elementary and reusable pieces. Shared UI never imports feature code. A primitive does not know about chat, projects, or settings.
+- `ChatComposer` owns input and keyboard behavior and the send/stop toggle. It does not own sending, session state, or navigation. The caller passes `text`, `onTextChange`, `onSubmit`, `onStop`, and `sending` as props. The caller owns sending, session state, and navigation.
+
 ## Base Component Selection
 
-Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen. The Settings hierarchy, row spacing, and grouping rules are recorded in [Settings Visual Reference](docs/design/UX/Settings%20Visual%20Reference.md).
+Use the current Abrys tokens in both themes. Keep the task order and navigation of the screen. The [Component Pyramid](#component-pyramid) shows how these pieces compose. The [Settings Visual Reference](docs/design/UX/Settings%20Visual%20Reference.md) records the Settings hierarchy, row spacing, and grouping rules.
 
 | Component | Use and appearance |
 | --- | --- |
@@ -91,6 +135,7 @@ Use the shared `ChatComposer` for chat. It combines a native text area, a model 
 3. Check the normal state and the relevant pending, error, disabled, or empty state.
 4. Check keyboard use, light and dark themes, and narrow widths. Verify native controls in the desktop app.
 5. For a visual change, compare before and after views with the same content. Report any check that could not run.
+6. Check the [Component Pyramid](#component-pyramid). Reuse the closest existing level. Feature code imports shared UI. Shared UI never imports feature code.
 
 ## Tokens and CSS
 

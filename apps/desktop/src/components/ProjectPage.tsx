@@ -1,8 +1,9 @@
 import { createChat, deleteProject, getProject, type ModelRef } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ctx, selectProjectModel } from '../app';
+import { useCreatedProjectFocus } from '../createdProjectFocus';
 import { useSendMessage } from '../hooks/useSendMessage';
 import { useSession } from '../session';
 import { newChatLocation } from '../lib/newChat';
@@ -29,6 +30,18 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
   const { openMenu, menuError } = useNativeRenameMenu(projectId);
   const sending = useSendMessage();
   const creating = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const createdFocus = useCreatedProjectFocus();
+  useEffect(() => {
+    // Focus the heading only for a project just created from the sidebar.
+    // The request arrives after navigation commits, so it survives cached
+    // and delayed project data and the mobile inert overlay. Clear it only
+    // after focus succeeds, and never clear it on unmount: StrictMode
+    // re-runs effects, and a cleanup could discard a valid request.
+    if (!project.data || createdFocus.projectId !== projectId || !heading.current) return;
+    heading.current.focus();
+    if (document.activeElement === heading.current) createdFocus.consume(projectId);
+  }, [project.data, projectId, createdFocus.projectId, createdFocus.consume]);
 
   const change = useMutation({
     mutationFn: (ref: ModelRef | null) => selectProjectModel(projectId, ref),
@@ -88,7 +101,7 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
       <div className="project-shell">
         <header className="project-heading">
           <div className="project-identity">
-            <h1>{current.title}</h1>
+            <h1 ref={heading} tabIndex={-1}>{current.title}</h1>
           </div>
           <div className="project-options">
             {nativeChatMenus ? (

@@ -211,6 +211,8 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
 .project-open { color: var(--fg-secondary); }
 .project-nested-chats { margin: 4px 0 8px 18px; padding-left: 8px; border-left: 1px solid var(--border-subtle); }
 .project-chats-placeholder { margin: 8px; font-size: 12px; color: var(--fg-muted); }
+/* Empty project list: a labeled text action instead of the trailing "+". */
+.project-create { display: block; width: 100%; }
 .app-dialog { margin: auto; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; padding: 24px; border: 1px solid var(--border-subtle); border-radius: 20px; background: var(--bg-elevated); color: var(--fg-primary); box-shadow: var(--shadow-2); }
 .app-dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
 .app-dialog h2 { margin: 0 0 20px; font-size: 20px; font-weight: 600; }

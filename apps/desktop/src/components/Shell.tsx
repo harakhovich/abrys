@@ -2,8 +2,9 @@ import { deleteChat, listChats, listProjects, updateChat } from '@abrys/core';
 import { APP_ID, APP_NAME } from '../brand';
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ctx } from '../app';
+import { CreatedProjectFocusProvider } from '../createdProjectFocus';
 import { newChatLocation } from '../lib/newChat';
 import { useSession } from '../session';
 import { AppIcon } from './AppIcon';
@@ -46,6 +47,13 @@ export function Shell() {
 
   const [creatingProject, setCreatingProject] = useState(false);
   const [movingChat, setMovingChat] = useState<string | null>(null);
+  // One-time heading focus handoff for a project created from the sidebar.
+  // Set only after the create navigation commits, and cleared once the
+  // heading receives focus or the user leaves the created project.
+  const [createdProjectFocusId, setCreatedProjectFocusId] = useState<string | null>(null);
+  const consumeCreatedProjectFocus = useCallback((projectId: string) => {
+    setCreatedProjectFocusId((current) => (current === projectId ? null : current));
+  }, []);
   const projectRouteId = useRouterState({ select: (state) => state.location.pathname.match(/\/projects\/([^/]+)/)?.[1] });
   const draftProjectId = useRouterState({ select: (state) => state.location.pathname.startsWith('/new/') ? (state.location.search as { projectId?: string }).projectId : undefined });
   const queryClient = useQueryClient();
@@ -59,6 +67,15 @@ export function Shell() {
     enabled: Boolean(profile),
     queryFn: () => listProjects(ctx.db),
   });
+
+  useEffect(() => {
+    // Drop a pending handoff when the user leaves the created project
+    // before the heading receives focus. Do not clear on unmount: StrictMode
+    // re-runs effects, and a cleanup could discard a valid request.
+    if (createdProjectFocusId && projectRouteId !== createdProjectFocusId) {
+      setCreatedProjectFocusId(null);
+    }
+  }, [createdProjectFocusId, projectRouteId]);
 
   useEffect(() => {
     const onChange = (event: MediaQueryListEvent) => {
@@ -269,11 +286,19 @@ export function Shell() {
           onSettings={() => { closeOverlay(); void navigate({ to: '/settings' }); }} />
       </aside>
       <div className="main" inert={compact && overlayOpen}>
-        <Outlet />
+        <CreatedProjectFocusProvider projectId={createdProjectFocusId} consume={consumeCreatedProjectFocus}>
+          <Outlet />
+        </CreatedProjectFocusProvider>
       </div>
       {creatingProject ? <ProjectDialog onClose={() => setCreatingProject(false)} onSaved={(project) => {
         closeOverlay();
-        void navigate({ to: '/projects/$projectId', params: { projectId: project.id } });
+        // Request heading focus only after the navigation commits. The
+        // dialog unmounts and its Modal cleanup runs before this resolves,
+        // so native focus restoration happens first and the heading wins.
+        void navigate({ to: '/projects/$projectId', params: { projectId: project.id } }).then(
+          () => setCreatedProjectFocusId(project.id),
+          () => undefined,
+        );
       }} /> : null}
       {movingChat ? <MoveChatDialog chatId={movingChat} onClose={() => setMovingChat(null)} /> : null}
       {help ? (
