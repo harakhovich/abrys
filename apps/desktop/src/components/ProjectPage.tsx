@@ -1,7 +1,7 @@
 import { createChat, deleteProject, getProject, type ModelRef } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ctx, selectProjectModel } from '../app';
 import { useSendMessage } from '../hooks/useSendMessage';
 import { useSession } from '../session';
@@ -29,6 +29,18 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
   const { openMenu, menuError } = useNativeRenameMenu(projectId);
   const sending = useSendMessage();
   const creating = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const headingFocused = useRef(false);
+  useEffect(() => {
+    // Hand focus to the page heading once the project loads. After a first
+    // create the sidebar replaces the create action, so the dialog trigger is
+    // removed and native restoration has no target; this handoff keeps focus in
+    // the workspace instead of the body.
+    if (project.data && !headingFocused.current) {
+      headingFocused.current = true;
+      heading.current?.focus();
+    }
+  }, [project.data]);
 
   const change = useMutation({
     mutationFn: (ref: ModelRef | null) => selectProjectModel(projectId, ref),
@@ -88,7 +100,7 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
       <div className="project-shell">
         <header className="project-heading">
           <div className="project-identity">
-            <h1>{current.title}</h1>
+            <h1 ref={heading} tabIndex={-1}>{current.title}</h1>
           </div>
           <div className="project-options">
             {nativeChatMenus ? (

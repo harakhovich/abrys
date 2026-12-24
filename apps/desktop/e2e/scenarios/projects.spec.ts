@@ -16,6 +16,7 @@ test('create a project, add documents, and start a chat with the first question'
   const app = new AbrysApp(page);
   await app.startPractice();
   await createProject(page, 'Algebra');
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   await expect(page.getByTestId('project-chat-row')).toHaveCount(0);
   await expect(page.getByTestId('material-row')).toHaveCount(0);
   await page.getByTestId('project-tab-chats').focus();
@@ -144,4 +145,72 @@ test('a first message started from a project can be stopped in its new chat', as
   await expect(app.chat.stop).toBeVisible();
   await app.chat.stop.click();
   await expect(page.getByTestId('stopped')).toBeVisible();
+});
+
+test('create dialog restores focus to its trigger on Escape and Cancel', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  // Empty project list: the create action is a text button without an aria-label.
+  const trigger = page.getByTestId('new-project');
+  await expect(trigger).toBeVisible();
+  await expect(trigger).not.toHaveAttribute('aria-label');
+  // Keyboard activation, then Escape, returns focus to the empty-state trigger.
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  // Cancel returns focus to the empty-state trigger.
+  await trigger.click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(trigger).toBeFocused();
+  // Create a project so the list is populated. Focus lands on the heading.
+  await trigger.click();
+  await page.getByTestId('project-name').fill('Geometry');
+  await page.getByTestId('project-submit').click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Geometry');
+  await expect(heading).toBeFocused();
+  // Populated list: the create action is an icon button with an accessible name.
+  const icon = page.getByTestId('new-project');
+  await expect(icon).toHaveAttribute('aria-label', 'New project');
+  // Keyboard activation, then Escape, returns focus to the populated-state trigger.
+  await icon.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(icon).toBeFocused();
+  // Cancel returns focus to the populated-state trigger.
+  await icon.click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(icon).toBeFocused();
+});
+
+test('first create at narrow width focuses the project heading, not the sidebar', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.setViewportSize({ width: 375, height: 812 });
+  // The sidebar is a closed overlay at narrow width. Open it.
+  await expect(page.getByTestId('nav-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await page.getByTestId('nav-toggle').click();
+  await page.getByTestId('new-project').click();
+  await page.getByTestId('project-name').fill('Geometry');
+  await page.getByTestId('project-submit').click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Geometry');
+  // Focus lands in the workspace heading. The sidebar overlay closed after create.
+  await expect(heading).toBeFocused();
+  await expect(page.getByTestId('nav-toggle')).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('create action and focus handoff work in the dark theme', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.locator('html').evaluate((element) => { element.dataset.theme = 'dark'; });
+  await page.getByTestId('new-project').click();
+  await page.getByTestId('project-name').fill('Geometry');
+  await page.getByTestId('project-submit').click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Geometry');
+  await expect(heading).toBeFocused();
 });
