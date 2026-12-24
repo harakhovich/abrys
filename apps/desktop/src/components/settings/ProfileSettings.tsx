@@ -46,30 +46,26 @@ export function ProfileSettings({ onBusyChange }: { onBusyChange: (busy: boolean
 
   return <section className="settings-section" data-testid="profile-settings">
     <h2>{t('settings.profile')}</h2>
-    <div className="settings-list">
-      <div className="settings-row ui-line">
-        <div className="ui-line-text">
-          <span className="settings-row-title">{t('settings.name')}</span>
-          <span className="settings-row-hint">{t('settings.nameHint')}</span>
-        </div>
-        <div className="ui-line-trailing settings-profile-value">
-          <span className="settings-row-value" data-testid="profile-name">{profile?.displayName}</span>
-          <IconButton icon="edit" size="icon" label={t('settings.editName')} data-testid="edit-name" disabled={!profile || rename.isPending} onClick={startEditingName} />
-        </div>
+    <div className="settings-row ui-line">
+      <div className="ui-line-text">
+        <span className="settings-row-title">{t('settings.name')}</span>
+        <span className="settings-row-hint">{t('settings.nameHint')}</span>
+      </div>
+      <div className="ui-line-trailing settings-profile-value">
+        <span className="settings-row-value" data-testid="profile-name">{profile?.displayName}</span>
+        <IconButton icon="edit" size="icon" label={t('settings.editName')} data-testid="edit-name" disabled={!profile || rename.isPending} onClick={startEditingName} />
       </div>
     </div>
-    <div className="settings-list">
-      <div className="settings-row ui-line">
-        <div className="ui-line-text">
-          <span className="settings-row-title">{t('settings.deleteAccount')}</span>
-          <span className="settings-row-hint">{t('settings.deleteAccountHint')}</span>
-        </div>
-        <div className="ui-line-trailing">
-          <Button variant="danger" size="action" data-testid="delete-account" disabled={deletion.isPending}
-            onClick={() => { deletion.reset(); setDeleting(true); }}>
-            {t('nav.delete')}
-          </Button>
-        </div>
+    <div className="settings-row ui-line">
+      <div className="ui-line-text">
+        <span className="settings-row-title">{t('settings.deleteAccount')}</span>
+        <span className="settings-row-hint">{t('settings.deleteAccountHint')}</span>
+      </div>
+      <div className="ui-line-trailing">
+        <Button variant="danger" size="action" data-testid="delete-account" disabled={deletion.isPending}
+          onClick={() => { deletion.reset(); setDeleting(true); }}>
+          {t('nav.delete')}
+        </Button>
       </div>
     </div>
 
