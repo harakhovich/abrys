@@ -67,7 +67,7 @@ export function SidebarList({
             const contentsId = `${projectListId}-${project.id}`;
             return <div key={project.id} className="sidebar-project">
               <button type="button" className={`project-link-row${activeProjectId === project.id ? ' active' : ''}`}
-                data-testid="project-toggle" title={label('project.toggleChats')} aria-expanded={!!expanded[project.id]}
+                data-testid="project-toggle" data-project-id={project.id} title={label('project.toggleChats')} aria-expanded={!!expanded[project.id]}
                 aria-controls={expanded[project.id] ? contentsId : undefined}
                 onClick={() => setExpanded((current) => ({ ...current, [project.id]: !current[project.id] }))}>
                 <span className="project-chevron" aria-hidden="true">

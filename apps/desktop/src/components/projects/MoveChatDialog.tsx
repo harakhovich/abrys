@@ -2,6 +2,7 @@ import { listProjects, moveChat } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ctx } from '../../app';
+import { useMovedChatFocus } from '../../movedChatFocus';
 import { useSession } from '../../session';
 import { Button } from '../ui/button';
 import { Field } from '../ui/Field';
@@ -9,6 +10,7 @@ import { Modal } from '../ui/Modal';
 
 export function MoveChatDialog({ chatId, onClose }: { chatId: string; onClose: () => void }) {
   const { t } = useSession();
+  const movedFocus = useMovedChatFocus();
   const queries = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => listProjects(ctx.db) });
   const [selection, setSelection] = useState('__select');
@@ -21,6 +23,9 @@ export function MoveChatDialog({ chatId, onClose }: { chatId: string; onClose: (
         queries.invalidateQueries({ queryKey: ['book', chat.id] }),
         queries.invalidateQueries({ queryKey: ['source-links'] }),
       ]);
+      // The opener row may be removed by the update above. Record the move
+      // before close so the shell can focus a visible target after unmount.
+      movedFocus.request(chat.id, chat.projectId);
       onClose();
     },
   });

@@ -106,7 +106,7 @@ export function ChatListRow({ chat, active, onOpen, onRename, onDelete, onMove, 
         </form>
       ) : (
         <button type="button" className="chat-link" aria-current={active ? 'page' : undefined} title={title}
-          data-testid="chat-link" onClick={() => onOpen(chat.id)}>
+          data-testid="chat-link" data-chat-id={chat.id} onClick={() => onOpen(chat.id)}>
           {chat.projectId && <AppIcon name="thread" size={16} />}
           <span className="chat-title">{title}</span>
           <UnreadDot count={chat.unreadCount} label={label('unread.messages', { count: chat.unreadCount ?? 0 })} testId="chat-unread" />
