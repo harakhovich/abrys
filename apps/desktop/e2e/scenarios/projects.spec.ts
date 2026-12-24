@@ -214,3 +214,48 @@ test('create action and focus handoff work in the dark theme', async ({ page }) 
   await expect(heading).toHaveText('Geometry');
   await expect(heading).toBeFocused();
 });
+
+test('keyboard entry from the sidebar keeps focus on the project link', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await createProject(page, 'Algebra');
+  await page.getByTestId('new-chat').click();
+  await expect(page.getByTestId('composer')).toBeVisible();
+  const link = page.getByTestId('project-link');
+  await link.focus();
+  await page.keyboard.press('Enter');
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Algebra');
+  await expect(link).toBeFocused();
+  await expect(heading).not.toBeFocused();
+});
+
+test('reload and history navigation do not focus the project heading', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await createProject(page, 'Algebra');
+  const heading = page.getByRole('heading', { level: 1 });
+  await page.reload();
+  await expect(heading).toHaveText('Algebra');
+  await expect(heading).not.toBeFocused();
+  await page.getByTestId('new-chat').click();
+  await expect(page.getByTestId('composer')).toBeVisible();
+  await page.goBack();
+  await expect(heading).toHaveText('Algebra');
+  await expect(heading).not.toBeFocused();
+  await page.goForward();
+  await expect(page.getByTestId('composer')).toBeVisible();
+  await page.goBack();
+  await expect(heading).toHaveText('Algebra');
+  await expect(heading).not.toBeFocused();
+});
+
+test('a second create from the populated list focuses the heading', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await createProject(page, 'First');
+  await createProject(page, 'Second');
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Second');
+  await expect(heading).toBeFocused();
+});

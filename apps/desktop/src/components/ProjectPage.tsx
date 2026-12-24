@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { ctx, selectProjectModel } from '../app';
+import { useCreatedProjectFocus } from '../createdProjectFocus';
 import { useSendMessage } from '../hooks/useSendMessage';
 import { useSession } from '../session';
 import { newChatLocation } from '../lib/newChat';
@@ -30,17 +31,17 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
   const sending = useSendMessage();
   const creating = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const headingFocused = useRef(false);
+  const createdFocus = useCreatedProjectFocus();
   useEffect(() => {
-    // Hand focus to the page heading once the project loads. After a first
-    // create the sidebar replaces the create action, so the dialog trigger is
-    // removed and native restoration has no target; this handoff keeps focus in
-    // the workspace instead of the body.
-    if (project.data && !headingFocused.current) {
-      headingFocused.current = true;
-      heading.current?.focus();
-    }
-  }, [project.data]);
+    // Focus the heading only for a project just created from the sidebar.
+    // The request arrives after navigation commits, so it survives cached
+    // and delayed project data and the mobile inert overlay. Clear it only
+    // after focus succeeds, and never clear it on unmount: StrictMode
+    // re-runs effects, and a cleanup could discard a valid request.
+    if (!project.data || createdFocus.projectId !== projectId || !heading.current) return;
+    heading.current.focus();
+    if (document.activeElement === heading.current) createdFocus.consume(projectId);
+  }, [project.data, projectId, createdFocus.projectId, createdFocus.consume]);
 
   const change = useMutation({
     mutationFn: (ref: ModelRef | null) => selectProjectModel(projectId, ref),
