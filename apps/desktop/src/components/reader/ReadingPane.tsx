@@ -6,7 +6,6 @@ import type { ReaderPdf } from '../../platform/pdfReader';
 import { macMessageGestures } from '../../platform/messageMenu';
 import { ActionMenu } from '../ActionMenu';
 import { AppIcon } from '../AppIcon';
-import { Button } from '../ui/button';
 import { IconButton } from '../ui/IconButton';
 import { BookDiscussionMarks, type DiscussionMarks } from './BookDiscussionMarks';
 import { PageContent } from './PageContent';
@@ -319,14 +318,12 @@ export function ReadingPane({
           ))}
         </select>
         {pdf && (
-          <Button
-            variant="ghost"
-            aria-label={t('reader.rotate')}
+          <IconButton
+            icon="refresh"
+            label={t('reader.rotate')}
             data-testid="rotate"
             onClick={() => patch({ rotation: (rotation + 90) % 360 })}
-          >
-            ↻
-          </Button>
+          />
         )}
         <div className="book-tools-end">
           {ranges.length > 0 && !selecting && (
@@ -373,24 +370,20 @@ export function ReadingPane({
                   <span role="status" className="book-search-count">
                     {matches.length ? index + 1 + ' / ' + matches.length : t(pending ? 'material.parsing' : 'reader.none')}
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="action"
-                    aria-label={t('reader.prev')}
+                  <IconButton
+                    icon="up"
+                    label={t('reader.prev')}
+                    data-testid="find-prev"
                     disabled={!matches.length}
                     onClick={() => find(query, index - 1)}
-                  >
-                    ↑
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="action"
-                    aria-label={t('reader.next')}
+                  />
+                  <IconButton
+                    icon="down"
+                    label={t('reader.next')}
+                    data-testid="find-next"
                     disabled={!matches.length}
                     onClick={() => find(query, index + 1)}
-                  >
-                    ↓
-                  </Button>
+                  />
                   <IconButton
                     icon="close"
                     size="icon"

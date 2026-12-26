@@ -89,6 +89,51 @@ test('a PDF can take its name from the first page or a readable filename', async
   await expect(page.getByTestId('file-title')).toHaveText('Principles of Mechanics');
 });
 
+test('reader toolbar icon controls use shared icon buttons and keep search navigation', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await setup(page);
+  await page.getByTestId('material-file').setInputFiles({
+    name: 'toolbar.pdf', mimeType: 'application/pdf', buffer: pdfFixture(4),
+  });
+  await expect(page.getByTestId('material-status')).toHaveText('Ready');
+  await page.getByTestId('material-row').getByTestId('read-book').click();
+  await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
+  const rotate = page.getByTestId('rotate');
+  await expect(rotate).toHaveAccessibleName('Rotate');
+  await expect(rotate).toHaveAttribute('title', 'Rotate');
+  await expect(rotate.locator('[data-icon="refresh"]')).toHaveCount(1);
+  await rotate.click();
+  await expect(page.locator('[data-page="1"] canvas')).toBeVisible();
+  await page.getByTestId('find-toggle').click();
+  await expect(page.getByTestId('find-field')).toBeVisible();
+  await expect(page.getByLabel('Find in book')).toBeFocused();
+  await page.getByLabel('Find in book').fill('North');
+  await expect(page.getByRole('status').filter({ hasText: '1 / 2' })).toBeVisible();
+  const previous = page.getByRole('button', { name: 'Previous match' });
+  const next = page.getByRole('button', { name: 'Next match' });
+  await expect(previous).toHaveAttribute('title', 'Previous match');
+  await expect(next).toHaveAttribute('title', 'Next match');
+  await expect(previous.locator('[data-icon="up"]')).toHaveCount(1);
+  await expect(next.locator('[data-icon="down"]')).toHaveCount(1);
+  await next.click();
+  await expect(page.getByRole('status').filter({ hasText: '2 / 2' })).toBeVisible();
+  await previous.click();
+  await expect(page.getByRole('status').filter({ hasText: '1 / 2' })).toBeVisible();
+  await page.getByLabel('Find in book').fill('zzzzqq');
+  await expect(page.getByRole('status').filter({ hasText: 'No matches' })).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeDisabled();
+  await page.getByTestId('find-clear').click();
+  await expect(page.getByTestId('find-field')).toBeVisible();
+  await page.getByTestId('page-number').click();
+  await expect(page.getByTestId('find-field')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 810 });
+  await expect(rotate).toBeVisible();
+  await expect(page.getByTestId('find-toggle')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+});
+
 test('PDF navigation, bounded rendering, literal search, crop and reload', async ({ page }, info) => {
   await setup(page);
   const buffer = pdfFixture(100);

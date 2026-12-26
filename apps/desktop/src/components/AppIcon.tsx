@@ -9,6 +9,7 @@ const paths: Record<IconName, string> = {
   user: 'M20 21v-2a7 7 0 0 0-14 0v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
   down: 'M12 4v16m-6-6 6 6 6-6',
+  up: 'M12 20V4m-6 6 6-6 6 6',
   file: 'M6 3h8l4 4v14H6zM14 3v5h4',
   folder: 'M3 5h7l2 2h9v13H3z',
   plus: 'M12 5v14M5 12h14',
