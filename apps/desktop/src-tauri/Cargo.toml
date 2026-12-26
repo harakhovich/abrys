@@ -15,7 +15,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2.12", features = [] }
 tauri-plugin-sql = { version = "2.7", features = ["sqlite"] }
-tauri-plugin-http = "2.8"
+# Use the same version as @tauri-apps/plugin-http in the desktop package.
+tauri-plugin-http = "=2.9.0"
 tauri-plugin-fs = "2.7"
 tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"

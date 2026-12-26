@@ -166,9 +166,9 @@ VITE_MOCK=1 bun run dev:web
 ## Connect a model
 
 1. Open **Settings → Models → Add model**.
-2. Choose Azure OpenAI or an OpenAI-compatible endpoint.
-3. Enter the base URL, model or deployment ID, and key.
-4. Run **Test connection** before saving.
+2. Paste the API base URL or the full URL ending in `/responses` or `/chat/completions`. For Azure, you can also paste the resource URL.
+3. Enter the API key and model ID. For Azure, enter the deployment name from Foundry.
+4. Select **Save**. Abrys checks a full URL as supplied. With a base URL, it checks Responses first, then Chat Completions if the first check fails.
 
 The first model becomes the default. Add a separate embeddings model to enable semantic search. Add a Tavily key in **Settings → Web Search** if you want the model to search the web.
 
@@ -215,6 +215,8 @@ Abrys is built in the open with AI-assisted development. Issues, small PRs, and 
 <details>
 <summary>Common issues</summary>
 
+Retry the remote chat model connection. Look for `[Abrys connection]` in the development terminal or web inspector console. Each line shows the API, HTTP status when available, and failure reason.
+
 | Symptom | Solution |
 |---|---|
 | `webkit2gtk-4.1 not found` (Linux) | install the packages from Requirements |
@@ -222,6 +224,7 @@ Abrys is built in the open with AI-assisted development. Issues, small PRs, and 
 | 401 from Azure | the key belongs to a different resource; check the endpoint and key |
 | 404 from Azure | use the deployment name, not the model name |
 | 429 from Azure | the deployment's TPM/RPM quota was reached; the app retries |
+| Tauri HTTP plugin version mismatch | run `bun install --frozen-lockfile`; if the mismatch remains, update both HTTP plugin versions together |
 | `bun install` fails on Windows | update Bun and run outside a OneDrive path |
 | Slow Rust build | Cargo is cached; CI uses `Swatinem/rust-cache` |
 

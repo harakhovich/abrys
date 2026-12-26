@@ -273,7 +273,7 @@ export function SettingsPage() {
         if (isMockMode) await memoryKeychain.setSecret(id, apiKey.trim());
         else await tauriSetSecret(id, apiKey.trim());
       }
-      await saveCompatibleProvider(ctx, { ...config, id, hasSecret, vision });
+      await saveCompatibleProvider(ctx, { ...config, id, hasSecret, vision, ...(result.chatApi ? { checkedApi: result.chatApi } : {}) });
       const ref = { providerId: id, modelId: config.models[0]!.modelId };
       setProbes((current) => ({ ...current, [refKey(ref)]: { state: 'success', detail: feedback.text } }));
       await refreshModels();

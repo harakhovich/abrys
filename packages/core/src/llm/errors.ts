@@ -11,8 +11,8 @@ export function isReasoningModelError(e: unknown): boolean {
   return /temperature|max_tokens/i.test(e.message) && /not supported|unsupported/i.test(e.message);
 }
 
-/** A 400/404 from a Responses call means this deployment/route lacks the Responses API. */
-export function isResponsesFallback(e: unknown): boolean {
+/** Try the other chat API after an HTTP 400 or 404. */
+export function isChatApiFallback(e: unknown): boolean {
   return isLLMError(e) && (e.code === 'bad_request' || e.code === 'not_found');
 }
 
@@ -33,19 +33,20 @@ export async function toLLMError(res: Response): Promise<LLMError> {
   }
   const code = body.error?.code ?? '';
   const message = body.error?.message ?? `HTTP ${res.status}`;
+  const httpStatus = res.status;
   const headerMs = res.headers.get('retry-after-ms');
   const headerSec = res.headers.get('retry-after');
   const ra = headerMs ?? (headerSec ? String(Number(headerSec) * 1000) : null);
   const retryAfterMs = ra && !Number.isNaN(Number(ra)) ? Number(ra) : undefined;
   if (res.status === 400 && code === 'content_filter') {
-    return { code: 'content_filter', message, retryable: false, details: body.error?.innererror };
+    return { code: 'content_filter', message, httpStatus, retryable: false, details: body.error?.innererror };
   }
-  if (res.status === 400 && code === 'context_length_exceeded') return { code: 'context_length', message, retryable: false };
-  if (res.status === 401 || res.status === 403) return { code: 'auth', message, retryable: false };
-  if (res.status === 404) return { code: 'not_found', message, retryable: false };
+  if (res.status === 400 && code === 'context_length_exceeded') return { code: 'context_length', message, httpStatus, retryable: false };
+  if (res.status === 401 || res.status === 403) return { code: 'auth', message, httpStatus, retryable: false };
+  if (res.status === 404) return { code: 'not_found', message, httpStatus, retryable: false };
   if (res.status === 429) {
-    return { code: 'rate_limit', message, retryable: true, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
+    return { code: 'rate_limit', message, httpStatus, retryable: true, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
   }
-  if (res.status >= 500) return { code: 'server', message, retryable: true };
-  return { code: 'bad_request', message, retryable: false };
+  if (res.status >= 500) return { code: 'server', message, httpStatus, retryable: true };
+  return { code: 'bad_request', message, httpStatus, retryable: false };
 }

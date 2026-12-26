@@ -1,14 +1,16 @@
-import { isReasoningModelError, isResponsesFallback, normalizeThrown, toLLMError } from './errors';
+import { isReasoningModelError, isChatApiFallback, normalizeThrown, toLLMError } from './errors';
 import { withRetry } from './retry';
 import { readChatStream } from './chatStream';
 import { buildResponsesBody, readResponsesStream } from './responses';
 import { probeToolSupport } from './toolSupport';
 import type {
+  ChatApi,
   ChatChunk,
   ChatRequest,
   ConnectionTestResult,
   EmbeddingProvider,
   LLMProvider,
+  LLMError,
   ModelCapabilities,
   ModelInfo,
   ProviderDeps,
@@ -25,11 +27,24 @@ function trimBase(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
-export function compatibleUrl(baseUrl: string, op: 'chat/completions' | 'responses' | 'models'): string {
+export function explicitChatApi(endpoint: string): ChatApi | undefined {
+  const path = trimBase(new URL(endpoint).pathname);
+  if (path.endsWith('/chat/completions')) return 'chat/completions';
+  if (path.endsWith('/responses')) return 'responses';
+}
+
+export function compatibleUrl(baseUrl: string, op: ChatApi | 'models'): string {
+  const explicit = explicitChatApi(baseUrl);
+  if (explicit === op) return baseUrl;
+  if (explicit) {
+    const url = new URL(baseUrl);
+    url.pathname = trimBase(url.pathname).slice(0, -explicit.length) + op;
+    return url.href;
+  }
   return `${trimBase(baseUrl)}/${op}`;
 }
 
-const COMPAT_DEFAULT: ModelCapabilities = {
+export const DEFAULT_COMPATIBLE_CAPS: ModelCapabilities = {
   ...DEFAULT_CAPS,
   contextWindow: 8192,
   maxOutputTokens: 2048,
@@ -39,8 +54,7 @@ const COMPAT_DEFAULT: ModelCapabilities = {
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly kind = 'openai_compatible' as const;
   readonly id: string;
-  /** Models whose server rejected the Responses API; served via Chat Completions from then on. */
-  private readonly responsesUnsupported = new Set<string>();
+  private readonly workingChatApis = new Map<string, ChatApi>();
   /** Models detected as reasoning (reject temperature/max_tokens); served with reasoning semantics. */
   private readonly detectedReasoning = new Set<string>();
   constructor(
@@ -50,7 +64,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
     this.id = cfg.id;
   }
 
-  private async openStream(req: ChatRequest, caps: ModelCapabilities, op: 'responses' | 'chat/completions'): Promise<Response> {
+  private async openStream(req: ChatRequest, caps: ModelCapabilities, op: ChatApi): Promise<Response> {
     return withRetry(
       async () => {
         const headers: Record<string, string> = {
@@ -73,7 +87,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   capabilities(modelId: string): ModelCapabilities {
-    return this.cfg.models.get(modelId) ?? COMPAT_DEFAULT;
+    return this.cfg.models.get(modelId) ?? DEFAULT_COMPATIBLE_CAPS;
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -87,20 +101,24 @@ export class OpenAICompatibleProvider implements LLMProvider {
       const res = await this.deps.fetch(compatibleUrl(this.cfg.baseUrl, 'models'), { headers });
       if (!res.ok) return [];
       const json = (await res.json()) as { data?: Array<{ id: string }> };
-      return (json.data ?? []).map((m) => ({ id: m.id, label: m.id, capabilities: COMPAT_DEFAULT }));
+      return (json.data ?? []).map((m) => ({ id: m.id, label: m.id, capabilities: DEFAULT_COMPATIBLE_CAPS }));
     } catch {
       return [];
     }
   }
 
-  async *chat(req: ChatRequest): AsyncIterable<ChatChunk> {
+  chat(req: ChatRequest): AsyncIterable<ChatChunk> {
+    return this.streamChat(req);
+  }
+
+  private async *streamChat(req: ChatRequest, testApi?: ChatApi): AsyncIterable<ChatChunk> {
     const baseCaps = this.capabilities(req.model);
     let caps = this.detectedReasoning.has(req.model) ? { ...baseCaps, reasoning: true } : baseCaps;
-    let op: 'responses' | 'chat/completions' =
-      caps.responses === true && !this.responsesUnsupported.has(req.model) ? 'responses' : 'chat/completions';
+    const explicit = testApi ?? explicitChatApi(this.cfg.baseUrl);
+    let op = explicit ?? this.workingChatApis.get(req.model) ?? (caps.responses ? 'responses' : 'chat/completions');
+    let triedAlternate = false;
     let res: Response | null = null;
-    // Up to two fallbacks: Responses → Chat Completions (server lacks the route),
-    // then Chat Completions → reasoning semantics (model rejects temperature/max_tokens).
+    // Retry once with reasoning parameters and once with the other API.
     for (let attempt = 0; attempt < 3 && !res; attempt++) {
       try {
         res = await this.openStream(req, caps, op);
@@ -111,10 +129,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
           caps = { ...baseCaps, reasoning: true };
           continue;
         }
-        // Responses route unavailable (400 "model not supported" / 404) → Chat Completions.
-        if (op === 'responses' && isResponsesFallback(e)) {
-          this.responsesUnsupported.add(req.model);
-          op = 'chat/completions';
+        if (!explicit && !triedAlternate && isChatApiFallback(e)) {
+          triedAlternate = true;
+          op = op === 'responses' ? 'chat/completions' : 'responses';
           continue;
         }
         yield { type: 'error', error: normalizeThrown(e, req.signal) };
@@ -125,6 +142,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       yield { type: 'error', error: { code: 'server', message: 'Request failed after fallbacks.', retryable: false } };
       return;
     }
+    this.workingChatApis.set(req.model, op);
     yield* (op === 'responses' ? readResponsesStream(res, req.signal) : readChatStream(res, req.signal));
   }
 
@@ -135,11 +153,23 @@ export class OpenAICompatibleProvider implements LLMProvider {
   async testConnection(modelId?: string): Promise<ConnectionTestResult> {
     const model = modelId ?? [...this.cfg.models.keys()][0] ?? 'default';
     const started = Date.now();
-    for await (const c of this.chat({ model, messages: [{ role: 'user', content: 'ping' }], maxOutputTokens: 16 })) {
-      if (c.type === 'error') return { ok: false, latencyMs: Date.now() - started, model, error: c.error };
-      if (c.type === 'delta' || c.type === 'done') return { ok: true, latencyMs: Date.now() - started, model };
+    const explicit = explicitChatApi(this.cfg.baseUrl);
+    const apis: ChatApi[] = explicit ? [explicit] : ['responses', 'chat/completions'];
+    const request: ChatRequest = { model, messages: [{ role: 'user', content: 'ping' }], maxOutputTokens: 16 };
+    let error: LLMError = { code: 'network', message: 'The model returned no response.', retryable: true };
+    for (const chatApi of apis) {
+      for await (const chunk of this.streamChat(request, chatApi)) {
+        if (chunk.type === 'delta' || chunk.type === 'done') {
+          return { ok: true, latencyMs: Date.now() - started, model, chatApi };
+        }
+        if (chunk.type === 'error') {
+          error = chunk.error;
+          this.deps.onConnectionTestFailure?.(chatApi, error);
+          break;
+        }
+      }
     }
-    return { ok: true, latencyMs: Date.now() - started, model };
+    return { ok: false, latencyMs: Date.now() - started, model, error };
   }
 }
 

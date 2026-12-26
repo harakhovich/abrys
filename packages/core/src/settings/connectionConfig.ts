@@ -1,4 +1,6 @@
-import { compatibleProviderSchema } from './providerConfig';
+import { DEFAULT_COMPATIBLE_CAPS, explicitChatApi } from '../llm/openaiCompatible';
+import type { ChatApi, ModelCapabilities } from '../llm/types';
+import { compatibleProviderSchema, type CompatibleProviderInput } from './providerConfig';
 
 export function providerNameFromUrl(endpoint: string): string {
   const url = new URL(endpoint);
@@ -13,11 +15,27 @@ export function providerNameFromUrl(endpoint: string): string {
 export function compatibleModelConfig(endpoint: string, modelId: string) {
   const url = new URL(endpoint.trim());
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('invalid API URL');
-  // Accept a pasted Azure resource URL as well as its full v1 base URL.
-  if (providerNameFromUrl(url.href) === 'Azure' && ['/', ''].includes(url.pathname)) url.pathname = '/openai/v1';
+  const displayName = providerNameFromUrl(url.href);
+  if (displayName === 'Azure' && url.pathname === '/') url.pathname = '/openai/v1';
   return compatibleProviderSchema.parse({
-    displayName: providerNameFromUrl(url.href),
-    baseUrl: url.href.replace(/\/+$/, ''),
+    displayName,
+    baseUrl: explicitChatApi(url.href) ? url.href : url.href.replace(/\/+$/, ''),
     models: [{ modelId, label: modelId, purpose: 'chat' }],
   });
+}
+
+export function compatibleModelCapabilities(
+  baseUrl: string,
+  purpose: CompatibleProviderInput['models'][number]['purpose'],
+  checkedApi?: ChatApi,
+): ModelCapabilities {
+  const provider = providerNameFromUrl(baseUrl);
+  const interactive = purpose === 'chat' || purpose === 'any';
+  const api = explicitChatApi(baseUrl) ?? checkedApi ?? (
+    interactive && (provider === 'Azure' || provider === 'Nebius') ? 'responses' : 'chat/completions'
+  );
+  return {
+    ...DEFAULT_COMPATIBLE_CAPS,
+    ...(api === 'responses' ? { responses: true } : {}),
+  };
 }

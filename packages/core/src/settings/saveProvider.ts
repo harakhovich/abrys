@@ -3,10 +3,11 @@ import { iso } from '../ctx';
 import { replaceModels, upsertProvider, listProviders, type ProviderRecord } from '../db/repos/providersRepo';
 import { deleteSetting, getSetting, setSetting } from '../db/repos/settingsRepo';
 import { ulid } from '../domain/ulid';
-import type { ModelCapabilities } from '../llm/types';
+import type { ChatApi, ModelCapabilities } from '../llm/types';
+import { explicitChatApi } from '../llm/openaiCompatible';
 import type { ModelRef, ModelRole } from '../llm/registry';
 import { azureProviderSchema, compatibleProviderSchema, type AzureProviderInput, type CompatibleProviderInput } from './providerConfig';
-import { providerNameFromUrl } from './connectionConfig';
+import { compatibleModelCapabilities, providerNameFromUrl } from './connectionConfig';
 
 const CHAT_CAPS: ModelCapabilities = {
   streaming: true,
@@ -102,7 +103,7 @@ export async function saveEmbeddingModel(ctx: CoreCtx, input: EmbeddingModelInpu
 
 export async function saveCompatibleProvider(
   ctx: CoreCtx,
-  input: CompatibleProviderInput & { id?: string; hasSecret: boolean; vision?: boolean },
+  input: CompatibleProviderInput & { id?: string; hasSecret: boolean; vision?: boolean; checkedApi?: ChatApi },
 ): Promise<string> {
   const parsed = compatibleProviderSchema.parse(input);
   const id = input.id ?? ulid();
@@ -110,33 +111,22 @@ export async function saveCompatibleProvider(
     id,
     kind: 'openai_compatible',
     displayName: parsed.displayName,
-    baseUrl: parsed.baseUrl.replace(/\/+$/, ''),
+    baseUrl: explicitChatApi(parsed.baseUrl) ? parsed.baseUrl : parsed.baseUrl.replace(/\/+$/, ''),
     hasSecret: input.hasSecret,
     now: iso(ctx),
   });
-  // Azure and Nebius both expose the OpenAI Responses API; other compatible
-  // servers (Ollama, LM Studio, vLLM, …) only speak Chat Completions.
-  const name = providerNameFromUrl(parsed.baseUrl);
-  const supportsResponses = name === 'Nebius' || name === 'Azure';
   await replaceModels(
     ctx.db,
     id,
-    parsed.models.map((d) => {
-      const interactive = d.purpose === 'chat' || d.purpose === 'any';
-      return {
-        modelId: d.modelId,
-        label: d.label,
-        purpose: d.purpose,
-        capabilitiesJson: JSON.stringify({
-          ...CHAT_CAPS,
-          contextWindow: 8192,
-          maxOutputTokens: 2048,
-          jsonMode: false,
-          vision: d.vision ?? (parsed.models.length === 1 && !!input.vision),
-          ...(supportsResponses && interactive ? { responses: true } : {}),
-        }),
-      };
-    }),
+    parsed.models.map((d) => ({
+      modelId: d.modelId,
+      label: d.label,
+      purpose: d.purpose,
+      capabilitiesJson: JSON.stringify({
+        ...compatibleModelCapabilities(parsed.baseUrl, d.purpose, input.checkedApi),
+        vision: d.vision ?? (parsed.models.length === 1 && !!input.vision),
+      }),
+    })),
   );
   const firstChat = parsed.models.find((model) => model.purpose !== 'embedding');
   if (firstChat) await ctx.db.execute(
