@@ -116,7 +116,10 @@ test('Given suggested memory, when the learner confirms it, then the next chat s
   await app.startPractice();
   await app.createProject('Algebra');
   await page.getByTestId('project-tab-memory').click();
+  await expect(page.getByLabel('Find things to remember')).toHaveAttribute('data-testid', 'memory-source');
+  await expect(page.getByTestId('extract-memory')).toBeDisabled();
   await page.getByTestId('memory-source').fill('Remember that I prefer examples.');
+  await expect(page.getByTestId('extract-memory')).toBeEnabled();
   await page.getByTestId('extract-memory').click();
   await expect(page.getByTestId('memory-suggested')).toContainText('prefer examples');
   await page.getByTestId('confirm-memory').click();
