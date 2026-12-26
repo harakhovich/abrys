@@ -126,13 +126,13 @@ jobs:
           if [[ -z "$IDENTITY" ]]; then echo "No codesigning identity found in the imported certificate"; exit 1; fi
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
 
-      - name: Build macOS installer (Apple Silicon)
+      - name: Build macOS installer with MLX (Apple Silicon)
         # Keep the app bundle too: a DMG-only build removes it before verification.
         run: |
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           fi
-          bun run --filter @abrys/desktop tauri build --ci --target aarch64-apple-darwin --bundles app,dmg \
+          bun run --filter @abrys/desktop tauri:mlx build --ci --target aarch64-apple-darwin --bundles app,dmg \
             --config "${{ steps.args.outputs.config }}" -- --locked
         env:
           APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity || '-' }}
@@ -143,6 +143,12 @@ jobs:
         working-directory: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
         run: |
           file macos/Abrys.app/Contents/MacOS/abrys | grep -q "arm64"
+          inference="macos/Abrys.app/Contents/Resources/inference"
+          for executable in abrys-models abrys-worker; do
+            test -x "$inference/$executable"
+            file "$inference/$executable" | grep -q "arm64"
+          done
+          test -f "$inference/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
           codesign --verify --deep --strict macos/Abrys.app
           cd dmg
           shasum -a 256 ./*.dmg > SHA256SUMS.txt
