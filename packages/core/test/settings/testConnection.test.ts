@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { testEmbeddingConnection, testModelConnection } from '../../src/settings/testConnection';
 import { saveAzureProvider, saveCompatibleProvider } from '../../src/settings/saveProvider';
+import { compatibleModelConfig } from '../../src/settings/connectionConfig';
 import type { ProviderDeps } from '../../src/llm/types';
 import { testCtx, testDb } from '../helpers';
 
@@ -25,6 +26,46 @@ function transport(keys = new Map<string, string>()) {
 const sameEndpoint = 'https://example.invalid/v1';
 const sameModel = { modelId: 'same-model', label: 'Same name', purpose: 'chat' as const };
 
+test.each([
+  ['https://example.invalid/v1', 200],
+  ['https://example.services.ai.azure.com/openai/v1', 404],
+] as const)('checks Responses first and falls back to Chat Completions for %s', async (endpoint, responsesStatus) => {
+  const ctx = testCtx(await testDb());
+  const { deps, requests } = transport();
+  const mockFetch = deps.fetch;
+  deps.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const response = await mockFetch(url, init);
+    return String(url) === `${endpoint}/responses` ? new Response(null, { status: responsesStatus }) : response;
+  }, { preconnect: mockFetch.preconnect });
+  const draft = { source: 'draft', providerId: 'draft', endpoint, modelId: sameModel.modelId, apiKey: 'test-key' } as const;
+  const result = await testModelConnection(ctx, draft, deps);
+  expect(result).toMatchObject({ ok: true, chatApi: 'chat/completions' });
+  await saveCompatibleProvider(ctx, {
+    ...compatibleModelConfig(endpoint, sameModel.modelId), id: draft.providerId, hasSecret: true, checkedApi: 'chat/completions',
+  });
+  const [saved] = await ctx.db.select<{ caps: string }>('SELECT capabilities_json AS caps FROM provider_models WHERE provider_id=$1', [draft.providerId]);
+  expect(JSON.parse(saved!.caps)).not.toHaveProperty('responses');
+  expect(requests.map(({ url }) => url)).toEqual([`${endpoint}/responses`, `${endpoint}/chat/completions`]);
+});
+
+test.each([
+  'https://example.invalid/v1/responses',
+  'https://example.services.ai.azure.com/openai/v1/chat/completions/',
+])('uses an explicit chat URL without trying the other API: %s', async (endpoint) => {
+  const ctx = testCtx(await testDb());
+  const { deps, requests } = transport();
+  const mockFetch = deps.fetch;
+  deps.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    await mockFetch(url, init);
+    return new Response(null, { status: 404 });
+  }, { preconnect: mockFetch.preconnect });
+  const result = await testModelConnection(ctx, {
+    source: 'draft', providerId: 'draft', endpoint, modelId: sameModel.modelId, apiKey: 'test-key',
+  }, deps);
+  expect(result).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  expect(requests.map(({ url }) => url)).toEqual([endpoint]);
+});
+
 test('identical endpoints, model IDs and labels use the key of the explicitly selected provider ID', async () => {
   const ctx = testCtx(await testDb());
   for (const id of ['account-a', 'account-b']) {
@@ -36,7 +77,7 @@ test('identical endpoints, model IDs and labels use the key of the explicitly se
   }
   expect(reads).toEqual(['account-b', 'account-a']);
   expect(requests.map((request) => request.auth)).toEqual(['Bearer test-key-b', 'Bearer test-key-a']);
-  expect(requests.map((request) => request.url)).toEqual([`${sameEndpoint}/chat/completions`, `${sameEndpoint}/chat/completions`]);
+  expect(requests.map((request) => request.url)).toEqual([`${sameEndpoint}/responses`, `${sameEndpoint}/responses`]);
 });
 
 test('a draft at an existing endpoint uses only its typed key and never consults stored accounts', async () => {
@@ -48,6 +89,7 @@ test('a draft at an existing endpoint uses only its typed key and never consults
   }
   expect(reads).toEqual([]);
   expect(requests.map((request) => request.auth)).toEqual([null, 'Bearer draft-test-key']);
+  expect(requests.map((request) => request.url)).toEqual([`${sameEndpoint}/responses`, `${sameEndpoint}/responses`]);
 });
 
 test('missing provider or model IDs fail before reading credentials or sending HTTP', async () => {

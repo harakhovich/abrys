@@ -122,12 +122,15 @@ describe('Settings connection check in Tauri mode', () => {
     deleteConfiguredModelSpy.mockResolvedValue(undefined);
     pendingCleanup = [];
     retryCleanup.mockClear();
-    httpFetch.mockImplementation(async () => new Response(
-      'data: {"choices":[{"delta":{"content":"pong"}}]}\n\ndata: [DONE]\n\n',
+    httpFetch.mockImplementation(async (url) => new Response(
+      String(url).endsWith('/responses')
+        ? 'data: {"type":"response.output_text.delta","delta":"pong"}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+        : 'data: {"choices":[{"delta":{"content":"pong"}}]}\n\ndata: [DONE]\n\n',
       { headers: { 'Content-Type': 'text/event-stream' } },
     ));
   });
   afterEach(cleanup);
+  afterEach(() => vi.restoreAllMocks());
 
   async function openSettings(tab: 'profile' | 'models' | 'search' | 'appearance' = 'models', subtab?: 'local' | 'embeddings') {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -507,11 +510,11 @@ describe('Settings connection check in Tauri mode', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('add-model')));
   });
 
-  it('sends the form model and key through native HTTP before showing success', async () => {
+  it('checks and saves a pasted Azure Responses URL', async () => {
     const user = await openSettings();
     await user.click(await screen.findByTestId('add-model'));
     await user.clear(screen.getByTestId('provider-endpoint'));
-    await user.type(screen.getByTestId('provider-endpoint'), 'https://demo.openai.azure.com');
+    await user.type(screen.getByTestId('provider-endpoint'), 'https://demo.services.ai.azure.com/openai/v1/responses');
     await user.type(screen.getByTestId('provider-deployment'), 'gpt-chat');
     await user.type(screen.getByTestId('provider-key'), 'form-test-key');
     const vision = screen.getByTestId('provider-vision');
@@ -520,12 +523,20 @@ describe('Settings connection check in Tauri mode', () => {
     expect((vision as HTMLInputElement).checked).toBe(true);
     await user.click(screen.getByTestId('provider-save'));
     await waitFor(() => expect(screen.getByTestId('settings-message').textContent).toBe('Connection looks good'));
-    expect(saveProvider).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ vision: true }));
+    expect(saveProvider).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      baseUrl: 'https://demo.services.ai.azure.com/openai/v1/responses',
+      checkedApi: 'responses',
+      vision: true,
+    }));
     expect(httpFetch).toHaveBeenCalledOnce();
     const [url, init] = httpFetch.mock.calls[0]!;
-    expect(url).toBe('https://demo.openai.azure.com/openai/v1/chat/completions');
+    expect(url).toBe('https://demo.services.ai.azure.com/openai/v1/responses');
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer form-test-key');
-    expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'gpt-chat', stream: true });
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      model: 'gpt-chat',
+      input: [{ role: 'user', content: 'ping' }],
+      stream: true,
+    });
     expect(httpFetch.mock.invocationCallOrder[0]).toBeLessThan(setSecret.mock.invocationCallOrder[0]!);
     expect(httpFetch.mock.invocationCallOrder[0]).toBeLessThan(saveProvider.mock.invocationCallOrder[0]!);
     expect(getSecret).not.toHaveBeenCalled();
@@ -563,14 +574,20 @@ describe('Settings connection check in Tauri mode', () => {
     expect(document.activeElement).toBe(key);
     expect((key as HTMLInputElement).value).toBe('');
     expect(getSecret).not.toHaveBeenCalled();
-    expect(httpFetch).toHaveBeenCalledOnce();
-    expect(new Headers(httpFetch.mock.calls[0]?.[1]?.headers).has('authorization')).toBe(false);
+    expect(httpFetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of httpFetch.mock.calls) {
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    }
     expect(setSecret).not.toHaveBeenCalled();
     expect(saveProvider).not.toHaveBeenCalled();
     expect(screen.getByTestId('provider-deployment')).toBeTruthy();
   });
 
-  it('sends a real connection check for an OpenAI-compatible endpoint', async () => {
+  it('checks Responses before Chat Completions for a local base URL', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    httpFetch.mockImplementationOnce(async () => Response.json({
+      error: { message: 'Unexpected provider message with a test-only API key.' },
+    }, { status: 404 }));
     const user = await openSettings();
     await user.click(await screen.findByTestId('add-model'));
     await user.clear(screen.getByTestId('provider-endpoint'));
@@ -578,7 +595,13 @@ describe('Settings connection check in Tauri mode', () => {
     await user.type(screen.getByTestId('provider-deployment'), 'llama');
     await user.click(screen.getByTestId('provider-save'));
     await waitFor(() => expect(screen.getByTestId('settings-message').textContent).toBe('Connection looks good'));
-    expect(httpFetch.mock.calls[0]?.[0]).toBe('http://127.0.0.1:11434/v1/chat/completions');
+    expect(httpFetch.mock.calls.map(([url]) => url)).toEqual([
+      'http://127.0.0.1:11434/v1/responses',
+      'http://127.0.0.1:11434/v1/chat/completions',
+    ]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      '[Abrys connection] responses (not_found). HTTP 404. The server could not find the endpoint or deployment.',
+    );
   });
 
   it('keeps the form and does not create a model when saving the key is denied', async () => {

@@ -15,7 +15,7 @@ Per user decision on 2026-10-31, the main screen is a large list of models, one 
 
 - If no models: centered "No models added yet", below it an "Add model" button. Form doesn't take over the screen.
 - If models exist: model name, underneath provider inferred from URL (Azure, Nebius or host for other addresses), compact default-model badge. A compact "+" button sits at the trailing edge of the tab bar, as a sibling of the tabs and outside the tab list. It acts on the selected Remote or Local tab. The Embeddings tab has no "+" button.
-- "Add model" opens a three-field form in the same panel: API URL, model/deployment ID, API key. Platform/type selector and connection name were removed per user decision. New connections use OpenAI-compatible v1 with Bearer auth; for Azure a resource URL without path is expanded with `/openai/v1`, full API URL is preserved. Provider name is derived from hostname and not used for key lookup.
+- "Add model" opens a form with fields for the API URL, model or deployment ID, and API key. New connections use the OpenAI-compatible API with Bearer authentication. Abrys uses a full `/responses` or `/chat/completions` URL directly. For an Azure resource URL, Abrys adds `/openai/v1`. With a base URL, Abrys checks Responses first. If that check fails, Abrys checks Chat Completions. It saves the API that passed the check as the model's preferred API. Abrys gets the provider name from the hostname and looks up keys by provider ID.
 - Saving returns to the list and refreshes the chat selector. Cancel creates no record. Real connection check is preserved.
 - Row "⋯" menu contains test connection, set as default, and delete model. Confirmation preserves chats and messages, clears references to the deleted model in roles and overrides (params kept). If the default chat model is deleted, the remaining available chat model is selected. Connection is deleted with its last model. In the same transaction a key-cleanup job is recorded (connection ID only). Keychain is called after COMMIT: on SQL/COMMIT failure the key is untouched; on Keychain failure the model is already deleted, the job remains and a retry-cleanup button is shown. Successful key deletion is idempotent.
 - List doesn't show internal provider IDs. Key is stored in OS Keychain and cached only in process memory after first successful read; key update/deletion immediately refreshes the cache, access failure is not retried via network retry.
@@ -36,6 +36,8 @@ The MLX build bundles both commands and their resources from a prebuilt Apple Si
 If a model was installed after the worker started, the first chat request can restart the worker to refresh its inventory. If the worker cannot find a model during deletion, the one-shot command checks the store and removes the files under an exclusive lease.
 
 Connection identity is `providerId`, model identity is pair `(providerId, modelId)`, including same URLs and signatures. Checking a saved model runs from its menu and loads config/key only for that pair. Checking a new form uses its own temporary ID and only the entered key; matching URL doesn't grant access to other saved keys. Verification and subsequent save of the new form use one ID. Providers are created by core `settings/testConnection.ts`; platform passes HTTP and Keychain access.
+
+The desktop web inspector logs failed checks for OpenAI-compatible chat models. Each entry includes the API, the HTTP status when available, and a short reason.
 
 Default model is chosen via visible radio in the row or via "⋯ → Use as default". One chat default is shared by the Remote tab and the Local tab; the default indicator appears on the row of the selected model. The first saved chat model becomes default automatically; subsequent additions keep the current selection. Switching saves to `models.chat`, affects chats without explicit override. UI responds immediately, on write error restores previous choice and shows notification.
 
@@ -76,7 +78,7 @@ Per user clarification on 2026-11-10, response limit is **env-only**, without ne
 **Project override**: Project page → ⋯ → "Project models": for each role "As in global settings" or specific model + params. Chat header shows model badge; selection in [[Model Picker]] writes `chats.model_override`.
 
 ## Validation (zod schema in `core/settings/providerConfig.ts`, shared for UI and tests)
-- Endpoint: `https://`, no path after domain (if full URL with `/openai/...` pasted — suggest trimming); for Azure — domain `*.openai.azure.com` or `*.cognitiveservices.azure.com` / `*.services.ai.azure.com` (otherwise warning, not error).
+- For Azure chat models, enter the resource URL, the `/openai/v1` base URL, or the full chat API URL. Use the deployment name from Foundry.
 - Deployment name: `^[A-Za-z0-9._-]{1,64}$`.
 - Exactly one role per deployment row; role `chat` required; `embedding` — recommended (without it search is FTS-only — banner).
 - Context ≥ 2048, max response < context.

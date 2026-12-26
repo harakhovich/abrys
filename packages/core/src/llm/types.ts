@@ -69,6 +69,7 @@ export interface LLMError {
   code: LLMErrorCode;
   message: string;
   retryable: boolean;
+  httpStatus?: number;
   retryAfterMs?: number;
   details?: unknown;
 }
@@ -82,10 +83,13 @@ export type ChatChunk =
   | { type: 'done'; finishReason: FinishReason; reasoningContent?: string }
   | { type: 'error'; error: LLMError };
 
+export type ChatApi = 'responses' | 'chat/completions';
+
 export interface ConnectionTestResult {
   ok: boolean;
   latencyMs: number;
   model?: string;
+  chatApi?: ChatApi;
   error?: LLMError;
 }
 
@@ -110,6 +114,7 @@ export interface ProviderDeps {
   fetch: typeof fetch;
   getSecret(providerId: string): Promise<string | null>;
   sleep?(ms: number): Promise<void>;
+  onConnectionTestFailure?(api: ChatApi, error: LLMError): void;
 }
 
 export class LLMRequestError extends Error {

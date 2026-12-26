@@ -1,4 +1,4 @@
-import { isReasoningModelError, isResponsesFallback, normalizeThrown, toLLMError } from './errors';
+import { isReasoningModelError, isChatApiFallback, normalizeThrown, toLLMError } from './errors';
 import { withRetry } from './retry';
 import { readChatStream } from './chatStream';
 import { buildResponsesBody, readResponsesStream } from './responses';
@@ -144,7 +144,7 @@ export class AzureOpenAIProvider implements LLMProvider {
           continue;
         }
         // Responses route unavailable (400 "model not supported" / 404) → Chat Completions.
-        if (op === 'responses' && isResponsesFallback(e)) {
+        if (op === 'responses' && isChatApiFallback(e)) {
           this.responsesUnsupported.add(req.model);
           op = 'chat/completions';
           continue;

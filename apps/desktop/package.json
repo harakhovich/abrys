@@ -22,7 +22,7 @@
     "@tanstack/react-router": "^1.132.47",
     "@tauri-apps/api": "^2.8.0",
     "@tauri-apps/plugin-fs": "^2.4.2",
-    "@tauri-apps/plugin-http": "^2.5.2",
+    "@tauri-apps/plugin-http": "2.9.0",
     "@tauri-apps/plugin-opener": "^2.5.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-sql": "^2.3.0",
