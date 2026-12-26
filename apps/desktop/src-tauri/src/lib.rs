@@ -89,6 +89,17 @@ fn migrations() -> Vec<Migration> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    let app_name = context.package_info().name.clone();
+    if let Some(window) = context
+        .config_mut()
+        .app
+        .windows
+        .iter_mut()
+        .find(|window| window.label == "main")
+    {
+        window.title = app_name;
+    }
     tauri::Builder::default()
         .manage(database::DatabaseAccess::default())
         .manage(local_inference::LocalInference::new())
@@ -143,7 +154,7 @@ pub fn run() {
             local_inference::local_inference_chat,
             updates_gate::download_and_install_verified
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Abrys")
         .run(|app_handle, event| {
             if matches!(

@@ -7,7 +7,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun run --filter @abrys/desktop tauri dev",
+    "dev": "bun run --filter @abrys/desktop tauri dev --config src-tauri/tauri.dev.conf.json",
     "dev:web": "bun run --filter @abrys/desktop dev",
     "build": "bun run --filter '*' build",
     "test": "bun run --filter '*' test",

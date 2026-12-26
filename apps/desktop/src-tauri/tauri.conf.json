@@ -13,7 +13,6 @@
     "windows": [
       {
         "label": "main",
-        "title": "Abrys",
         "width": 1280,
         "height": 820,
         "minWidth": 720,

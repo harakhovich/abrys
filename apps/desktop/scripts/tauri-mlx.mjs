@@ -100,7 +100,8 @@ try {
   }
   const resources = stageProducts(products, stage, !localPath);
   const config = JSON.stringify({ bundle: { resources, macOS: { minimumSystemVersion: '14.0' } } });
-  run('bun', ['run', '--bun', 'tauri', mode, '--config', config, ...args], false, { ...process.env, APPLE_SIGNING_IDENTITY: identity });
+  const devConfig = mode === 'dev' ? ['--config', 'src-tauri/tauri.dev.conf.json'] : [];
+  run('bun', ['run', '--bun', 'tauri', mode, '--config', config, ...devConfig, ...args], false, { ...process.env, APPLE_SIGNING_IDENTITY: identity });
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }
