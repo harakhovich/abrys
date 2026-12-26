@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ctx } from '../app';
 import { CreatedProjectFocusProvider } from '../createdProjectFocus';
+import { MovedChatFocusProvider } from '../movedChatFocus';
 import { newChatLocation } from '../lib/newChat';
 import { useSession } from '../session';
 import { AppIcon } from './AppIcon';
@@ -54,6 +55,15 @@ export function Shell() {
   const consumeCreatedProjectFocus = useCallback((projectId: string) => {
     setCreatedProjectFocusId((current) => (current === projectId ? null : current));
   }, []);
+  // One-time focus handoff after a successful chat move. The dialog sets it
+  // after the chats update and before close, so the opener may be gone.
+  const [movedChatFocus, setMovedChatFocus] = useState<{ chatId: string; projectId: string | null } | null>(null);
+  const requestMovedChatFocus = useCallback((chatId: string, projectId: string | null) => {
+    setMovedChatFocus({ chatId, projectId });
+  }, []);
+  const consumeMovedChatFocus = useCallback(() => {
+    setMovedChatFocus(null);
+  }, []);
   const projectRouteId = useRouterState({ select: (state) => state.location.pathname.match(/\/projects\/([^/]+)/)?.[1] });
   const draftProjectId = useRouterState({ select: (state) => state.location.pathname.startsWith('/new/') ? (state.location.search as { projectId?: string }).projectId : undefined });
   const queryClient = useQueryClient();
@@ -76,6 +86,35 @@ export function Shell() {
       setCreatedProjectFocusId(null);
     }
   }, [createdProjectFocusId, projectRouteId]);
+
+  useEffect(() => {
+    if (!movedChatFocus) return;
+    const tryFocus = (element: HTMLButtonElement | null | undefined): boolean => {
+      if (!element || element.disabled || element.closest('[inert]') || element.getClientRects().length === 0) return false;
+      element.focus();
+      return document.activeElement === element;
+    };
+    // Prefer a visible control for the moved chat. Skip inert sidebar rows
+    // when the sidebar is collapsed or its compact overlay is closed.
+    const chatLinks = document.querySelectorAll<HTMLButtonElement>(
+      `[data-testid="chat-link"][data-chat-id="${CSS.escape(movedChatFocus.chatId)}"]`,
+    );
+    for (const link of chatLinks) {
+      if (tryFocus(link)) { consumeMovedChatFocus(); return; }
+    }
+    // When the destination project is collapsed, focus its visible row.
+    if (movedChatFocus.projectId && tryFocus(document.querySelector<HTMLButtonElement>(
+      `[data-testid="project-toggle"][data-project-id="${CSS.escape(movedChatFocus.projectId)}"]`,
+    ))) {
+      consumeMovedChatFocus();
+      return;
+    }
+    // The sidebar toggle stays visible when the sidebar is closed.
+    if (tryFocus(sidebarToggle.current)) consumeMovedChatFocus();
+    // Keep the request when no target is ready. The chats, projects, and
+    // sidebar state changes above re-run this effect. Never clear it on
+    // unmount: StrictMode re-runs effects, and a cleanup could lose it.
+  }, [movedChatFocus, chats.data, projects.data, sidebarOpen, consumeMovedChatFocus]);
 
   useEffect(() => {
     const onChange = (event: MediaQueryListEvent) => {
@@ -214,6 +253,7 @@ export function Shell() {
   const activeProjectId = projectRouteId ?? draftProjectId ?? chats.data?.find((chat) => chat.id === chatId)?.projectId;
 
   return (
+    <MovedChatFocusProvider request={requestMovedChatFocus} consume={consumeMovedChatFocus}>
     <div className="shell" data-sidebar-open={sidebarOpen}>
       <IconButton
         ref={sidebarToggle}
@@ -315,5 +355,6 @@ export function Shell() {
         </div>
       ) : null}
     </div>
+    </MovedChatFocusProvider>
   );
 }

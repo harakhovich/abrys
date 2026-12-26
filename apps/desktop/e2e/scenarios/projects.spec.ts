@@ -259,3 +259,170 @@ test('a second create from the populated list focuses the heading', async ({ pag
   await expect(heading).toHaveText('Second');
   await expect(heading).toBeFocused();
 });
+
+function sidebarChatLink(page: Page, title: string) {
+  return page.getByTestId('sidebar').getByTestId('chat-link').filter({ hasText: title });
+}
+
+function projectToggle(page: Page, title: string) {
+  return page.getByTestId('project-toggle').filter({ hasText: title });
+}
+
+test('a successful sidebar move focuses the moved chat in the destination project', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await app.chat.ask('Existing conversation');
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await createProject(page, 'Geometry');
+  const sidebarActions = page.getByTestId('sidebar').getByTestId('chat-actions');
+  await sidebarActions.focus();
+  await sidebarActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption({ label: 'Geometry' });
+  await page.getByTestId('move-chat-submit').click();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(1);
+  await expect(sidebarChatLink(page, 'Existing conversation')).toBeFocused();
+});
+
+test('a successful move from the project list focuses the moved chat outside projects', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await app.chat.ask('Existing conversation');
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await createProject(page, 'Geometry');
+  const sidebarActions = page.getByTestId('sidebar').getByTestId('chat-actions');
+  await sidebarActions.focus();
+  await sidebarActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption({ label: 'Geometry' });
+  await page.getByTestId('move-chat-submit').click();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(1);
+  const listActions = page.getByTestId('project-chat-list').getByTestId('chat-actions');
+  await listActions.focus();
+  await listActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption('');
+  await page.getByTestId('move-chat-submit').click();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(0);
+  await expect(sidebarChatLink(page, 'Existing conversation')).toBeFocused();
+});
+
+test('a successful move to a collapsed project focuses the project row', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await app.chat.ask('Existing conversation');
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await createProject(page, 'Geometry');
+  await page.getByTestId('new-chat').click();
+  await expect(app.chat.composer).toBeVisible();
+  await projectToggle(page, 'Geometry').click();
+  await expect(projectToggle(page, 'Geometry')).toHaveAttribute('aria-expanded', 'false');
+  const sidebarActions = page.getByTestId('sidebar').getByTestId('chat-actions');
+  await sidebarActions.focus();
+  await sidebarActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption({ label: 'Geometry' });
+  await page.getByTestId('move-chat-submit').click();
+  await expect(projectToggle(page, 'Geometry')).toHaveAttribute('aria-expanded', 'false');
+  await expect(sidebarChatLink(page, 'Existing conversation')).toHaveCount(0);
+  await expect(projectToggle(page, 'Geometry')).toBeFocused();
+});
+
+test('a successful move out of a project focuses the moved chat outside projects', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await createProject(page, 'Geometry');
+  await page.getByTestId('composer').fill('Project conversation');
+  await page.getByTestId('project-chat').click();
+  await expect(app.chat.assistants).toContainText('Echo: Project conversation');
+  await page.goBack();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(1);
+  await expect(projectToggle(page, 'Geometry')).toHaveAttribute('aria-expanded', 'true');
+  const sidebarActions = page.getByTestId('sidebar').getByTestId('chat-actions');
+  await sidebarActions.focus();
+  await sidebarActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption('');
+  await page.getByTestId('move-chat-submit').click();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(0);
+  await expect(sidebarChatLink(page, 'Project conversation')).toBeFocused();
+});
+
+test('a no-op move focuses the moved chat control', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await app.chat.ask('Existing conversation');
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await createProject(page, 'Geometry');
+  const sidebarActions = page.getByTestId('sidebar').getByTestId('chat-actions');
+  await sidebarActions.focus();
+  await sidebarActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption({ label: 'Geometry' });
+  await page.getByTestId('move-chat-submit').click();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(1);
+  const listActions = page.getByTestId('project-chat-list').getByTestId('chat-actions');
+  await listActions.focus();
+  await listActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption({ label: 'Geometry' });
+  await page.getByTestId('move-chat-submit').click();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(1);
+  await expect(sidebarChatLink(page, 'Existing conversation')).toBeFocused();
+});
+
+test('move dialog Escape and Cancel restore focus to the opener', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await app.chat.ask('Existing conversation');
+  await expect(app.chat.assistants).toContainText('Echo:');
+  const actions = page.getByTestId('sidebar').getByTestId('chat-actions');
+  await actions.focus();
+  await actions.selectOption('move');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeFocused();
+  await actions.focus();
+  await actions.selectOption('move');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(actions).toBeFocused();
+});
+
+test('a successful move with a collapsed sidebar focuses the sidebar toggle', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await createProject(page, 'Geometry');
+  await page.getByTestId('composer').fill('Project conversation');
+  await page.getByTestId('project-chat').click();
+  await expect(app.chat.assistants).toContainText('Echo: Project conversation');
+  await page.goBack();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(1);
+  await page.getByTestId('nav-toggle').click();
+  await expect(page.getByTestId('nav-toggle')).toHaveAttribute('aria-expanded', 'false');
+  const listActions = page.getByTestId('project-chat-list').getByTestId('chat-actions');
+  await listActions.focus();
+  await listActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption('');
+  await page.getByTestId('move-chat-submit').click();
+  await expect(page.getByTestId('project-chat-row')).toHaveCount(0);
+  await expect(page.getByTestId('nav-toggle')).toBeFocused();
+});
+
+test('a successful move at narrow width focuses the moved chat in the sidebar overlay', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByTestId('nav-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await page.getByTestId('nav-toggle').click();
+  await page.getByTestId('new-project').click();
+  await page.getByTestId('project-name').fill('Geometry');
+  await page.getByTestId('project-submit').click();
+  await expect(page.getByTestId('nav-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await page.getByTestId('nav-toggle').click();
+  await page.getByTestId('new-chat').click();
+  await expect(app.chat.composer).toBeVisible();
+  await app.chat.ask('Narrow conversation');
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await page.getByTestId('nav-toggle').click();
+  await expect(page.getByTestId('nav-toggle')).toHaveAttribute('aria-expanded', 'true');
+  const sidebarActions = page.getByTestId('sidebar').getByTestId('chat-actions');
+  await sidebarActions.focus();
+  await sidebarActions.selectOption('move');
+  await page.getByTestId('move-chat-selection').selectOption({ label: 'Geometry' });
+  await page.getByTestId('move-chat-submit').click();
+  await expect(sidebarChatLink(page, 'Narrow conversation')).toBeFocused();
+});
