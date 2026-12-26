@@ -7,7 +7,7 @@ The design lives in `docs/spec/15 Decisions/ADR-026 Auto-Update and Release Chan
 
 `(.github/workflows/build.yml)`:
 
-1. Builds an Apple Silicon (arm64) macOS DMG on push to `main`, on demand, and nightly at 01:00 UTC when commits exist in the last 24 hours.
+1. Builds an Apple Silicon (arm64) macOS DMG with MLX. The workflow runs on demand and nightly at 01:00 UTC if there are commits from the last 24 hours.
 2. Sets the version to `2026.<MMDD>.<run-number>` (for example `2026.1218.421`).
 3. When the signing secrets exist: imports the code-signing certificate, signs the bundle, produces the updater archive `Abrys.app.tar.gz` with its `.sig` file (minisign, Ed25519) and its `.mldsa.sig` file (ML-DSA-65), composes `latest.json`, and publishes everything as the latest GitHub Release.
 4. When the secrets do not exist: the build stays artifact-only (ad-hoc signed, stored in Actions Artifacts) and CI stays green.

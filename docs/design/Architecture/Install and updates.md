@@ -17,6 +17,8 @@ updated: 2026-12-18
 3. The app is not notarized. macOS shows a Gatekeeper warning at the first launch only. The user approves it once: right-click → Open, or System Settings → Privacy & Security → Open Anyway.
 4. The app stores all data locally. The database lives in `~/Library/Application Support/app.abrys.desktop/abrys.db`. Model keys live in the macOS keychain. No server holds user data.
 
+The Apple Silicon installer and update archive include MLX. Open **Settings → Models → Local** to download a local model.
+
 On the first install the user must check the SHA-256 file on the release page, or rely on the Ed25519 update signature only. Both checks are independent; the SHA-256 file is a convention, not an automated check.
 
 ## What an update does
