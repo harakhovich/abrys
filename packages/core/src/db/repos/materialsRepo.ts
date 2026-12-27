@@ -175,6 +175,11 @@ export async function getProjectMaterial(db: SqlDriver, projectId: string, id: s
   return material;
 }
 
+export async function getMaterialProjectId(db: SqlDriver, id: string): Promise<string | null> {
+  const [row] = await db.select<{ project_id: string }>('SELECT project_id FROM materials WHERE id = $1', [id]);
+  return row?.project_id ?? null;
+}
+
 export async function readMaterialText(db: SqlDriver, materialId: string): Promise<string> {
   const pages = await db.select<{ text: string }>(
     'SELECT text FROM pages WHERE material_id = $1 ORDER BY page_no',

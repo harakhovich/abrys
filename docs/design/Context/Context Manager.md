@@ -15,6 +15,7 @@ updated: 2026-10-30
 |---|---|---|---|---|
 | 1 | System prompt + profile + [[Formatting Contract]] + `known_gaps` slot (empty) | P0 | ✔ | never |
 | 2 | Tool and source instructions | P0 | ✔ | never |
+| 3 | Memory (application entries, then current project entries) | P1 | read instruction ✔ | whole entries from the end of application memory, then project memory, reason `memory_overflow`; add an incomplete notice only when an entry is omitted |
 | 4 | Summaries (chat compaction, summaries of closed threads on the path) | P1 | summary of the dropped range ✔ | neighbour-thread summaries — one each, from the end |
 | 5 | Message path (main → anchor → thread) | P1 | **task condition**, pinned definitions (`messages.pinned_context`), thread anchor, **last N=6 turns** ✔ | older turns are **replaced by a summary** ([[Compaction]]), not silently deleted |
 | 6 | Retrieved fragments (materials + knowledge notes) | P3 | — | dropped from the tail by relevance, at least 2 if they fit |
@@ -27,7 +28,7 @@ budget = inputBudget(model)                   # see Token Budgets by Model
 items  = buildLayers(req)                      # each message/chunk/item is indivisible
 used   = Σ tokens(pinned items)
 if used > budget: throw ContextTooSmallError   # UI: "Pinned content doesn't fit: …" + suggest a model with a larger window / unpin
-for layer in dropOrder = [6 retrieved (ascending score), 4 neighbor summaries, 5 old turns]:
+for layer in dropOrder = [6 retrieved (ascending score), 3 memory (application from the end, then project from the end), 4 neighbor summaries, 5 old turns]:
    while total(items) > budget and layer.hasDroppable():
       if layer == 5:
          block = oldestUnsummarizedBlock(path, excludePinned)      # ≥ 8 messages in a row
@@ -35,7 +36,7 @@ for layer in dropOrder = [6 retrieved (ascending score), 4 neighbor summaries, 5
          replace(block, summary)                # summary message "[Summary of messages 1–34] …"
       else:
          drop(layer.lowestPriorityItem())       # always WHOLE
-snapshot = { layers, dropped: [...reasons], compacted, usedTokens }
+snapshot = { layers, dropped: [...reasons], compacted, usedTokens, memory: { scopes, revisions, complete } }
 return { messages, snapshot }
 ```
 **Invariants** (covered by [[Context Budget Tests]]):
@@ -47,7 +48,7 @@ return { messages, snapshot }
 6. `context_snapshots` entry saved for every answer → "What the model saw" ([[Context Indicator]]).
 
 ## Knowledge Inside a Project
-- Old snapshots can include layer 3. New requests omit it.
+- New requests include layer 3 when active memory applies. Old snapshots may not include it.
 - Search spans materials **and** knowledge notes from all chats in the project (cross-chat), labelled "from chat '…'".
 - Summaries of closed threads in the current chat, anchored on messages along the path — layer 4.
 

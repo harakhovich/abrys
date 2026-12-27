@@ -35,7 +35,21 @@ The same content stays separate when the contexts differ.
 Invalid stored JSON rejects the read and the write. The stored value stays unchanged.
 Only the memory API may change application memory. The generic settings API rejects the reserved key `memory.application`.
 
-Chat loading and model tools use this API in later tasks. T1 exposes the direct API only.
+## T2 Loading
+
+Chat loading uses this API on every turn. Load application memory even when a chat has no project. Load project memory only for the current project. Use the current chat project for chats and branches. Use `threads.document_project_id` for an independent reader discussion.
+
+Verify an independent discussion before loading. The saved anchor and `document_project_id` must use the same project. If the saved material belongs to another project, stop. If the book is missing, keep the saved selection and applicable memory. Do not claim that the book was checked.
+
+A move changes the project for the next turn. It does not move memory entries. Recheck the project before each provider call. Stop further calls when the project changes during a turn.
+
+Send only `active` entries. Keep `context` and `content` together. Send each entry as whole JSON with scope, ID, `context`, and `content`. Escape the JSON as data. Do not send internal references.
+
+Assembly drops entries only when they do not fit. Drop unpinned passages first. Then drop whole entries from the end of application memory. Then drop whole entries from the end of project memory. Tell the model only when the set is incomplete. Omitted entries stay stored.
+
+Save diagnostics with the answer. Record scope, project ID, revision, entry IDs, token estimates, included entries, and omitted entries with reason `memory_overflow`. Do not copy entry text into diagnostics. Keep revisions and completeness for the later model-write task.
+
+T2 does not add model writes, a user interface, or the editable project field. Those tasks are T3 and later.
 
 ---
 Related: [[Projects — Model]] · [[Memory Tab]] · [[Compaction]] · [[Schema — Projects and Memory]] · ↑ [[Home]]

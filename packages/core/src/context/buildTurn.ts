@@ -1,20 +1,47 @@
 import type { CoreCtx } from '../ctx';
 import { getChat } from '../db/repos/chatsRepo';
+import { getMaterialProjectId } from '../db/repos/materialsRepo';
 import { BOOK_TOOL_CALLS, bookScope, type Passage } from '../materials/bookTools';
-import { quotation, selectionPage } from '../materials/reader';
+import { documentAnchor, quotation, selectionPage } from '../materials/reader';
 import { LLMRequestError } from '../llm/types';
 import { hybridSearch, type SearchHit } from '../search/hybrid';
 import { getMessage, lastActiveMessage } from '../db/repos/messagesRepo';
-import { getThread } from '../db/repos/threadsRepo';
+import { getDocumentProjectId, getThread } from '../db/repos/threadsRepo';
+import { loadTurnMemory, memoryDiagnostics } from '../memory/load';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { StyleOp } from '../domain/types';
 import type { ModelCapabilities } from '../llm/types';
 import { renderTutorSystemPrompt } from '../prompts/tutor';
 import { renderTurn } from '../prompts/turn';
-import { assembleContext, type ContextSnapshot, type Item } from './assembleContext';
+import { assembleContext, type ContextSnapshot, type Item, type MemoryDiagnostics } from './assembleContext';
 import { readHistory } from './history';
 import { ensureBranchContext, fitBranchContext } from './branchContext';
 import { saveCheckpoint } from '../compaction/rolling';
+
+/**
+ * Resolve the project for one thread from current records. A chat thread
+ * uses its chat. An independent reader discussion uses
+ * document_project_id. Stop when the saved anchor and that field disagree,
+ * or when the saved material belongs to another project. A missing
+ * material does not stop the turn. Memory still applies.
+ */
+export async function resolveEffectiveProject(ctx: CoreCtx, threadId: string): Promise<{ projectId: string | null }> {
+  const thread = await getThread(ctx.db, threadId);
+  if (!thread) throw new Error(`thread not found: ${threadId}`);
+  if (thread.chatId) {
+    const chat = await getChat(ctx.db, thread.chatId);
+    if (!chat) throw new Error(`chat not found: ${thread.chatId}`);
+    return { projectId: chat.projectId };
+  }
+  const documentProjectId = await getDocumentProjectId(ctx.db, threadId);
+  const anchor = await documentAnchor(ctx.db, threadId);
+  if (!anchor || !documentProjectId || anchor.projectId !== documentProjectId)
+    throw new Error('Independent discussion project mismatch');
+  const materialProjectId = await getMaterialProjectId(ctx.db, anchor.materialId);
+  if (materialProjectId !== null && materialProjectId !== documentProjectId)
+    throw new Error('Independent discussion project mismatch');
+  return { projectId: documentProjectId };
+}
 
 export async function buildTurnContext(
   ctx: CoreCtx,
@@ -36,11 +63,13 @@ export async function buildTurnContext(
   passages: Passage[];
   scope: Awaited<ReturnType<typeof bookScope>>;
   isMainBookChat: boolean;
+  projectId: string | null;
+  memory: MemoryDiagnostics;
 }> {
   const thread = await getThread(ctx.db, args.threadId);
   if (!thread) throw new Error(`thread not found: ${args.threadId}`);
   const seed = await ensureBranchContext(ctx, thread.id);
-  const chat = await getChat(ctx.db, thread.chatId);
+  const { projectId } = await resolveEffectiveProject(ctx, thread.id);
   const system = renderTutorSystemPrompt(ctx.chatSystemPrompt);
 
   const boundary = args.turnMessageId
@@ -54,7 +83,7 @@ export async function buildTurnContext(
   const image = anchor?.selection.type === 'region' ? anchor.selection.image : undefined;
   if (image && !args.caps.vision)
     throw new LLMRequestError({ code: 'bad_request', message: 'Vision required', retryable: false });
-  const projectId = book?.projectId ?? chat?.projectId;
+  const loadedMemory = await loadTurnMemory(ctx, projectId);
   const isMainBookChat = thread.kind === 'main' && Boolean(book) && !anchor;
   const result =
     !isMainBookChat && projectId && (!bound || book)
@@ -104,6 +133,7 @@ export async function buildTurnContext(
 
   const items: Item[] = [
     { id: 'system', layer: 'system', role: 'system', content: system, pinned: true, priority: 100 },
+    ...loadedMemory.items,
   ];
 
   if (bound || sources.length) {
@@ -256,9 +286,11 @@ export async function buildTurnContext(
     { retrieval: result?.retrieval ?? 'none', keepRecent: ctx.config?.recentMessages },
   );
   if (projectId) passages.push(...includedPassages(projectId, sources, assembled.snapshot));
+  const memory = memoryDiagnostics(loadedMemory, assembled.snapshot);
+  const snapshot = { ...assembled.snapshot, memory };
   const turn = assembled.messages.at(-1);
   if (turn?.role === 'user' && image) turn.image = image;
-  return { ...assembled, passages, scope, isMainBookChat };
+  return { messages: assembled.messages, snapshot, passages, scope, isMainBookChat, projectId, memory };
 }
 
 export async function pathStartForNewTurn(db: SqlDriver, threadId: string): Promise<string | null> {

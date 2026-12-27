@@ -1,12 +1,17 @@
 import type { CoreCtx } from '../ctx';
 import { ulid } from '../domain/ulid';
 import { memoryValue, replaceMemory } from '../db/repos/memoryRepo';
-import { applyOperations, decodeMemory, memoryScope, operations, type MemoryEntry, type MemoryOperation, type MemoryScope } from './rules';
+import { applyOperations, decodeMemory, memoryScope, operations, type ActiveMemoryEntry, type ArchivedMemoryEntry, type DeletedMemoryEntry, type MemoryEntry, type MemoryOperation, type MemoryScope, type MemoryState } from './rules';
 
 export class MemoryConflict extends Error {
   constructor() { super('Memory revision changed'); }
 }
 
+export function readMemory(ctx: CoreCtx, scope: MemoryScope): Promise<MemoryState>;
+export function readMemory(ctx: CoreCtx, scope: MemoryScope, status: 'active'): Promise<{ revision: number; entries: ActiveMemoryEntry[] }>;
+export function readMemory(ctx: CoreCtx, scope: MemoryScope, status: 'archived'): Promise<{ revision: number; entries: ArchivedMemoryEntry[] }>;
+export function readMemory(ctx: CoreCtx, scope: MemoryScope, status: 'deleted'): Promise<{ revision: number; entries: DeletedMemoryEntry[] }>;
+export function readMemory(ctx: CoreCtx, scope: MemoryScope, status?: MemoryEntry['status']): Promise<MemoryState>;
 export async function readMemory(ctx: CoreCtx, scope: MemoryScope, status?: MemoryEntry['status']) {
   if (status !== undefined && status !== 'active' && status !== 'archived' && status !== 'deleted') {
     throw new Error('Invalid memory status');

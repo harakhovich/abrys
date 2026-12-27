@@ -15,16 +15,16 @@ import {
 import { createProject as insertProject, getProject, listProjects, updateProject } from '../db/repos/projectsRepo';
 import { deleteUnusedBlobs } from '../db/repos/materialsRepo';
 import { getSetting } from '../db/repos/settingsRepo';
-import { getMainThread, getThread, updateThread } from '../db/repos/threadsRepo';
+import { getDocumentProjectId, getMainThread, getThread, updateThread } from '../db/repos/threadsRepo';
 import type { Chat, Message, Project, StyleOp } from '../domain/types';
 import { ulid } from '../domain/ulid';
 import { LLMRequestError, type LLMError } from '../llm/types';
-import { ModelUnavailableError } from '../llm/registry';
+import { ModelUnavailableError, type Resolved } from '../llm/registry';
 import { reviseSummariesForMessage } from '../compaction/rolling';
 import { savePassages } from '../search/citations';
 import { provisionalChatTitle } from './chatTitle';
 import { looksLikeProblem } from './anchors';
-import { buildTurnContext } from '../context/buildTurn';
+import { buildTurnContext, resolveEffectiveProject } from '../context/buildTurn';
 import { ContextTooSmallError } from '../context/assembleContext';
 import { saveSnapshot } from '../context/snapshot';
 import { chatWithSearch, WEB_SEARCH_INSTRUCTIONS, type SearchNotice, type SearchPhase } from '../web/chatWithSearch';
@@ -105,7 +105,11 @@ export async function* sendMessage(
     if (!thread) throw new Error(`thread not found: ${threadId}`);
     if (thread.chatId !== input.chatId) throw new Error('thread belongs to another chat');
 
-    const chat = await getChat(db, input.chatId);
+    const originalProjectId = input.document
+      ? input.document.projectId
+      : thread.chatId
+        ? (await getChat(db, thread.chatId))?.projectId ?? null
+        : await getDocumentProjectId(db, threadId);
     const now = iso(ctx);
     const prior = await lastActiveMessage(db, threadId);
     const parentId = prior?.id ?? (thread.kind === 'main' ? thread.forkMessageId : null);
@@ -138,15 +142,15 @@ export async function* sendMessage(
       ...(input.styleOp ? { styleOp: input.styleOp } : {}),
       now: iso(ctx),
     });
-    return {user,assistantId,parentId,chat};
+    return {user,assistantId,parentId,originalProjectId};
   });
   if (!prepared) return;
-  const {user,assistantId,parentId,chat} = prepared;
+  const {user,assistantId,parentId,originalProjectId} = prepared;
   yield { type: 'started', userMessageId: user.id, assistantMessageId: assistantId, threadId };
 
   yield* streamInto(ctx, {
     chatId: input.chatId,
-    projectId: chat?.projectId ?? null,
+    originalProjectId,
     threadId,
     assistantId,
     userText: input.text,
@@ -167,7 +171,9 @@ export async function* regenerate(
   if (!parent) throw new Error('parent missing');
   const thread = await getThread(ctx.db, original.threadId);
   if (!thread) throw new Error('thread missing');
-  const chat = await getChat(ctx.db, thread.chatId);
+  const originalProjectId = thread.chatId
+    ? (await getChat(ctx.db, thread.chatId))?.projectId ?? null
+    : await getDocumentProjectId(ctx.db, original.threadId);
   await reviseSummariesForMessage(ctx, original.id);
   await deactivateTree(ctx, original.id);
   const root = original.versionOf ?? original.id;
@@ -187,7 +193,7 @@ export async function* regenerate(
   yield { type: 'started', userMessageId: parent.id, assistantMessageId: assistantId, threadId: original.threadId };
   yield* streamInto(ctx, {
     chatId: thread.chatId,
-    projectId: chat?.projectId ?? null,
+    originalProjectId,
     threadId: original.threadId,
     assistantId,
     userText: parent.content,
@@ -229,11 +235,13 @@ export async function* editUserMessage(
     status: 'streaming',
     now: iso(ctx),
   });
-  const chat = await getChat(ctx.db, thread.chatId);
+  const originalProjectId = thread.chatId
+    ? (await getChat(ctx.db, thread.chatId))?.projectId ?? null
+    : await getDocumentProjectId(ctx.db, original.threadId);
   yield { type: 'started', userMessageId: user.id, assistantMessageId: assistantId, threadId: original.threadId };
   yield* streamInto(ctx, {
     chatId: thread.chatId,
-    projectId: chat?.projectId ?? null,
+    originalProjectId,
     threadId: original.threadId,
     assistantId,
     userText: input.text,
@@ -247,7 +255,7 @@ async function* streamInto(
   ctx: CoreCtx,
   input: {
     chatId: string;
-    projectId: string | null;
+    originalProjectId: string | null;
     threadId: string;
     assistantId: string;
     userText: string;
@@ -257,12 +265,30 @@ async function* streamInto(
     signal?: AbortSignal;
   },
 ): AsyncGenerator<SendEvent> {
+  const readCurrentProject = async () => (await resolveEffectiveProject(ctx, input.threadId)).projectId;
+  const projectId = input.originalProjectId;
+  const checkProject = async (resolved?: Resolved): Promise<SendEvent | null> => {
+    try {
+      if ((await readCurrentProject()) === projectId) return null;
+    } catch (e) {
+      const error: LLMError = { code: 'server', message: e instanceof Error ? e.message : String(e), retryable: true };
+      await updateMessage(ctx.db, input.assistantId, { status: 'error', error: error.code, content: '' });
+      return { type: 'error', error };
+    }
+    await updateMessage(ctx.db, input.assistantId, {
+      status: 'stopped',
+      content: '',
+      ...(resolved ? { providerId: resolved.provider.id, model: resolved.model } : {}),
+    });
+    return { type: 'done', messageId: input.assistantId, finishReason: 'abort' };
+  };
+  const initialError = await checkProject();
+  if (initialError) { yield initialError; return; }
   const anchor = await documentAnchor(ctx.db,input.threadId);
   const book = anchor ? null : await chatBook(ctx.db, input.chatId);
   const bound = Boolean(anchor || book);
   let isMainThread = false;
-  const projectId = anchor?.projectId ?? input.projectId;
-  let resolved;
+  let resolved: Resolved;
   try {
     isMainThread = (await getThread(ctx.db, input.threadId))?.kind === 'main';
     const role = isMainThread ? 'chat' : 'thread';
@@ -279,6 +305,10 @@ async function* streamInto(
     yield { type: 'error', error };
     return;
   }
+  // A move inside providers.resolve must not pair a provider selected for
+  // the old project with memory assembled for the new project.
+  const afterResolve = await checkProject(resolved);
+  if (afterResolve) { yield afterResolve; return; }
 
   const canUseWeb = !bound || (isMainThread && book?.projectId);
   const searchEnabled = Boolean(canUseWeb && ctx.webSearch && await getSetting<boolean>(ctx.db, 'search.enabled'));
@@ -292,6 +322,10 @@ async function* streamInto(
     try { supported = await checkSearchToolSupport(ctx, resolved.provider, resolved.model, input.signal); }
     catch { if (!input.signal?.aborted) searchNotices.push('network'); }
     if (!supported && !searchNotices.length && !input.signal?.aborted) searchNotices.push('unsupported');
+  }
+  if (!resolved.caps.tools && (bound || searchEnabled)) {
+    const afterProbe = await checkProject(resolved);
+    if (afterProbe) { yield afterProbe; return; }
   }
   if (input.signal?.aborted) {
     await updateMessage(ctx.db, input.assistantId, { status: 'stopped', content: '', providerId: resolved.provider.id, model: resolved.model });
@@ -349,6 +383,15 @@ async function* streamInto(
   };
 
   const temperature = resolved.caps.reasoning ? undefined : resolved.params.temperature;
+  // Recheck the project before each provider round. A move after
+  // buildTurnContext must stop further calls.
+  const verifyProject = async () => {
+    try {
+      return assembled.projectId === projectId && (await readCurrentProject()) === projectId;
+    } catch {
+      return false;
+    }
+  };
   for await (const chunk of chatWithSearch(resolved.provider, {
     model: resolved.model,
     messages: assembled.messages,
@@ -358,7 +401,7 @@ async function* streamInto(
     metadata: { task: 'tutor', chatId: input.chatId, threadId: input.threadId },
   }, search, assembled.scope.book && supported
     ? bookTools(ctx, assembled.scope.book, input.chatId, input.threadId, assembled.passages, assembled.isMainBookChat) : undefined,
-  assembled.scope.book && supported ? bookDefinitionsFor(assembled.isMainBookChat) : undefined)) {
+  assembled.scope.book && supported ? bookDefinitionsFor(assembled.isMainBookChat) : undefined, verifyProject)) {
     if (chunk.type === 'phase') { yield chunk; continue; }
     if (chunk.type === 'search_notice') { searchNotices.push(chunk.notice); yield chunk; continue; }
     if (chunk.type === 'sources') { sources = chunk.sources; yield chunk; continue; }
