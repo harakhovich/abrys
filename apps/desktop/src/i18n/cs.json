@@ -1,4 +1,6 @@
 {
+  "upgrade.removeMemory": "Aktualizace trvale odstraní všechny staré záznamy paměti. Chaty a materiály zůstanou zachovány. Odstranit záznamy a pokračovat?",
+  "upgrade.cancelled": "Aktualizace byla zrušena. Data se nezměnila. Pro další pokus aplikaci restartujte.",
   "reader.limit": "Překročen limit kontextu. Zkraťte výběr nebo otázku.",
   "reader.privacy": "Čtení a výběr probíhají místně. Při dotazu model obdrží příslušné pasáže a vybraný obrázek. Nastavený poskytovatel embeddingů získá text pro indexování.",
   "reader.open": "Číst",
@@ -191,10 +193,7 @@
   "nav.map": "Mapa znalostí",
   "project.instructions": "Pokyny",
   "project.materials": "Materiály",
-  "project.memory": "Paměť",
   "project.ready": "Hotovo",
-  "project.confirmMemory": "Ponechat",
-  "project.extract": "Najít, co si pamatovat",
   "project.reindex": "Přeindexovat",
   "project.deleteMaterial": "Odebrat",
   "project.undo": "Vrátit",

@@ -65,7 +65,6 @@ vi.mock('@abrys/core', async (importOriginal) => ({
   activeMessages: async () => [],
   mainThreadId: async () => 'thread-1',
   listConfiguredProviders: async () => state.providers,
-  listMemory: async () => [],
   markChatRead: async () => undefined,
   getChat: async () => ({ id: 'chat-1', projectId: 'project-1', title: '', unreadCount: 0, modelOverride: null }),
   getProject: async () => ({ id: 'project-1', modelOverridesJson: null }),

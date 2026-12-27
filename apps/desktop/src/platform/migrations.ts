@@ -1,3 +1,4 @@
+import removeMemory from '../../../../packages/core/migrations/0013_remove_memory.sql?raw';
 import materialTitleSource from '../../../../packages/core/migrations/0012_material_title_source.sql?raw';
 import bookChatTitles from '../../../../packages/core/migrations/0011_book_chat_titles.sql?raw';
 import materialNames from '../../../../packages/core/migrations/0010_material_names.sql?raw';
@@ -25,4 +26,5 @@ export const browserMigrations: MigrationStep[] = [
   { version: 10, sql: materialNames },
   { version: 11, sql: bookChatTitles },
   { version: 12, sql: materialTitleSource },
+  { version: 13, sql: removeMemory },
 ];

@@ -7,7 +7,6 @@ import { getMessage, insertMessage, listMessages } from '../../src/db/repos/mess
 import { openThread } from '../../src/chats/threads';
 import { setMessageExcluded } from '../../src/chats/messageControls';
 import { rollSummary } from '../../src/compaction/rolling';
-import { confirmMemory, extractMemory, listMemory } from '../../src/projects/memory';
 import { ulid } from '../../src/domain/ulid';
 import { testCtx, testDb } from '../helpers';
 
@@ -58,23 +57,6 @@ test('rolling summaries cover a long chat without gaps, and an edit replaces the
   const revised = ctx.provider.calls.at(-1)!;
   expect(revised.messages.some((m) => m.content.startsWith('SAVED CONVERSATION CONTEXT:'))).toBe(false);
   expect(revised.messages.some((m) => m.content === 'revised condition')).toBe(true);
-});
-
-test('remember-that lines become suggested memory and can be confirmed', async () => {
-  const db = await testDb();
-  const ctx = testCtx(db);
-  const project = await (await import('../../src/chats/chatService')).createProject(ctx, { title: 'Memory' });
-  const created = await extractMemory(ctx, {
-    projectId: project.id,
-    transcript: 'Remember that groups are closed. Then we moved on.',
-  });
-  expect(created[0]?.status).toBe('suggested');
-  const id = created[0]?.id;
-  if (!id) throw new Error('no memory');
-  await confirmMemory(ctx, id);
-  const items = await listMemory(ctx, project.id);
-  expect(items[0]?.status).toBe('active');
-  expect(items[0]?.content).toContain('groups are closed');
 });
 
 test('compacting a branch preserves inherited pinned conditions verbatim', async () => {

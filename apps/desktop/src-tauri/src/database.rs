@@ -12,6 +12,7 @@ use tauri::{
     plugin::{Builder as PluginBuilder, TauriPlugin},
     AppHandle, Manager, Runtime, State, WebviewWindow,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_sql::{DbInstances, DbPool};
 use tokio::sync::OwnedMutexGuard;
 
@@ -156,8 +157,21 @@ async fn replace_database(instances: &DbInstances) -> Result<(), String> {
         )
         .await
         .map_err(|error| error.to_string())?;
-    // Use the same version and SQL as the plugin, including its migration history.
-    let migrator = Migrator {
+    let migrated = migrator().run(&fresh).await;
+    fresh.close().await;
+    migrated.map_err(|error| error.to_string())?;
+
+    pool.close().await;
+    // Stage and migrate first, then replace the old file in a single filesystem operation.
+    // On rename failure the old database is still at the same path.
+    let replaced = std::fs::rename(staged, path);
+    *pool = pool_options().connect_lazy_with(options.create_if_missing(false));
+    replaced.map_err(|error| error.to_string())
+}
+
+// Keep the SQLx history that the SQL plugin created in earlier releases.
+fn migrator() -> Migrator {
+    Migrator {
         migrations: Cow::Owned(
             crate::migrations()
                 .into_iter()
@@ -174,17 +188,60 @@ async fn replace_database(instances: &DbInstances) -> Result<(), String> {
                 .collect(),
         ),
         ..Migrator::DEFAULT
-    };
-    let migrated = migrator.run(&fresh).await;
-    fresh.close().await;
-    migrated.map_err(|error| error.to_string())?;
+    }
+}
 
-    pool.close().await;
-    // Stage and migrate first, then replace the old file in a single filesystem operation.
-    // On rename failure the old database is still at the same path.
-    let replaced = std::fs::rename(staged, path);
-    *pool = pool_options().connect_lazy_with(options.create_if_missing(false));
-    replaced.map_err(|error| error.to_string())
+async fn upgrade(pool: &SqlitePool, confirm: impl FnOnce() -> bool) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let legacy: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_memory')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if legacy
+        && sqlx::query_scalar::<_, i64>("SELECT count(*) FROM project_memory")
+            .fetch_one(&mut *tx)
+            .await?
+            > 0
+    {
+        if !confirm() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM project_memory")
+            .execute(&mut *tx)
+            .await?;
+    }
+    migrator().run_direct(None, &mut *tx, false).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn migrate_database(
+    window: WebviewWindow,
+    access: State<'_, DatabaseAccess>,
+    message: String,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Only the main window can upgrade the database".into());
+    }
+    let _permit = access.gate.lock().await;
+    let instances = window.state::<DbInstances>();
+    let databases = instances.0.read().await;
+    let Some(DbPool::Sqlite(pool)) = databases.get(DATABASE_URL) else {
+        return Err("Local database is not open".into());
+    };
+    upgrade(pool, || {
+        window
+            .dialog()
+            .message(message)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 pub fn release_database_page(app: AppHandle, label: &str) {
@@ -293,6 +350,81 @@ mod tests {
     }
 
     #[test]
+    fn empty_legacy_table_does_not_require_approval() {
+        tauri::async_runtime::block_on(async {
+            let pool = pool_options().connect("sqlite::memory:").await.unwrap();
+            migrator().run_to(12, &pool).await.unwrap();
+            assert!(upgrade(&pool, || panic!("no entries to remove"))
+                .await
+                .unwrap());
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM sqlite_master WHERE name IN ('project_memory','idx_memory_project')"
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+                0
+            );
+        });
+    }
+
+    #[test]
+    fn upgrade_requires_consent_and_preserves_entries_on_migration_failure() {
+        tauri::async_runtime::block_on(async {
+            let pool = pool_options().connect("sqlite::memory:").await.unwrap();
+            migrator().run_to(12, &pool).await.unwrap();
+            sqlx::query("INSERT INTO settings VALUES ('ui.theme','\"dark\"')")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO project_memory (id,kind,content,origin,created_at,updated_at) VALUES('1','fact','private','user','now','now')")
+                .execute(&pool).await.unwrap();
+            assert!(!upgrade(&pool, || false).await.unwrap());
+            // Simulate a damaged migration history after the user approves removal.
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = x'00' WHERE version = 12")
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert!(upgrade(&pool, || true).await.is_err());
+            assert_eq!(
+                sqlx::query_scalar::<_, String>("SELECT content FROM project_memory")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                "private"
+            );
+            let step = migrator();
+            let original = step.iter().find(|step| step.version == 12).unwrap();
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = 12")
+                .bind(original.checksum.as_ref())
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert!(upgrade(&pool, || true).await.unwrap());
+            assert!(upgrade(&pool, || panic!("duplicate prompt")).await.unwrap());
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM sqlite_master WHERE name='project_memory'"
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+                0
+            );
+            assert_eq!(
+                sqlx::query_scalar::<_, String>(
+                    "SELECT value_json FROM settings WHERE key='ui.theme'"
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+                "\"dark\""
+            );
+        });
+    }
+
+    #[test]
     fn preloaded_schema_and_chat_transactions_use_one_persistent_connection() {
         tauri::async_runtime::block_on(async {
             let path = std::env::temp_dir().join(format!(
@@ -313,10 +445,6 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            // Like the plugin's preload: migrate before configuring the pool.
-            for migration in crate::migrations() {
-                sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
-            }
             let instances = DbInstances::default();
             instances
                 .0
@@ -330,6 +458,7 @@ mod tests {
                 pool.clone()
             };
             assert_eq!(pool.options().get_max_connections(), 1);
+            assert!(upgrade(&pool, || panic!("empty database")).await.unwrap());
             assert_eq!(pool.options().get_max_lifetime(), None);
             assert_eq!(pool.options().get_idle_timeout(), None);
             assert_eq!(
@@ -401,7 +530,10 @@ mod tests {
             ];
             for (table, query) in tables {
                 assert_eq!(
-                    sqlx::query_scalar::<_, i64>(query).fetch_one(fresh).await.unwrap(),
+                    sqlx::query_scalar::<_, i64>(query)
+                        .fetch_one(fresh)
+                        .await
+                        .unwrap(),
                     0,
                     "table {table} must be empty after the swap"
                 );

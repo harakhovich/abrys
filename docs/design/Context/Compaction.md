@@ -16,7 +16,6 @@ Three compaction outputs (`fast` role):
 |---|---|---|
 | **Rolling summary** of a chat/thread | path exceeds 85% of `softTarget`, or the context manager runs short of space | `chat_summaries(level=1)` over a block of ≥ 8 messages (leaving last N=6 and pinned); when more than 4 level-1 summaries — a level-2 summary |
 | **Closed-thread summary** | closing a thread (≥ 2 messages) | `threads.summary` ≤ 280 chars ([[Closing a Thread and Summary]]) |
-| **Knowledge note** + **memory items** | chat "cools down" / button | [[Knowledge Notes]], [[Project Memory]] (`suggested`) |
 
 Rules ([[ADR-019 Compaction Replaces Instead of Deleting]]):
 - Originals are **never deleted**; the summary only replaces them **in context**. In the message stream — a divider "⤓ Context compressed: N earlier messages replaced by a summary" with expand/collapse.

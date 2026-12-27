@@ -61,7 +61,6 @@ export {
 export { looksLikeProblem, repairFragment } from './chats/anchors';
 export { compactChat } from './compaction/compact';
 export { rollSummary, supersedeSummary, reviseSummariesForMessage } from './compaction/rolling';
-export { extractMemory, confirmMemory, listMemory, type MemoryItem } from './projects/memory';
 export { createKnowledgeNote } from './materials/knowledgeNote';
 export { ingestMaterial, reindexMaterial, deleteMaterial, FILE_LIMIT, type IngestSource, type IngestResult } from './materials/ingest';
 export { chunkPages } from './materials/chunker';

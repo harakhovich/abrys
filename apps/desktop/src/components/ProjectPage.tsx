@@ -16,14 +16,13 @@ import { Modal } from './ui/Modal';
 import { ProjectChats } from './projects/ProjectChats';
 import { ProjectDialog } from './projects/ProjectDialog';
 import { ProjectMaterials } from './projects/ProjectMaterials';
-import { ProjectMemory } from './projects/ProjectMemory';
 
 export function ProjectPage({ projectId, openMaterials }: { projectId: string; openMaterials?: boolean | undefined }) {
   const { t } = useSession();
   const navigate = useNavigate();
   const queries = useQueryClient();
   const project = useQuery({ queryKey: ['project', projectId], queryFn: () => getProject(ctx.db, projectId) });
-  const tabs = ['chats', 'materials', 'memory'] as const;
+  const tabs = ['chats', 'materials'] as const;
   const [tab, setTab] = useState<(typeof tabs)[number]>(openMaterials ? 'materials' : 'chats');
   const [question, setQuestion] = useState('');
   const [editing, setEditing] = useState(false);
@@ -199,7 +198,6 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
         <div role="tabpanel" id={`project-panel-${tab}`} aria-labelledby={`project-tab-${tab}`}>
           {tab === 'chats' ? <ProjectChats projectId={projectId} /> : null}
           {tab === 'materials' ? <ProjectMaterials projectId={projectId} /> : null}
-          {tab === 'memory' ? <ProjectMemory projectId={projectId} /> : null}
         </div>
       </div>
       {editing ? <ProjectDialog project={current} onClose={() => setEditing(false)} onSaved={() => undefined} /> : null}

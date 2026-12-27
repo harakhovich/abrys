@@ -164,23 +164,6 @@ export async function buildTurnContext(
       priority: 100,
     });
 
-  if (!bound && chat?.projectId) {
-    const memories = await ctx.db.select<{ id: string; content: string; pinned: number }>(
-      `SELECT id, content, pinned FROM project_memory WHERE project_id = $1 AND status = 'active' ORDER BY created_at`,
-      [chat.projectId],
-    );
-    for (const memory of memories) {
-      items.push({
-        id: `memory:${memory.id}`,
-        layer: 'memory',
-        role: 'system',
-        content: memory.content,
-        pinned: memory.pinned === 1,
-        priority: memory.pinned === 1 ? 80 : 20,
-      });
-    }
-  }
-
   if (seed) {
     items.push({
       id: 'branch-instructions',

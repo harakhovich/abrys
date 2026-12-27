@@ -24,20 +24,10 @@ CREATE TABLE project_instructions_history (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   instructions TEXT NOT NULL, created_at TEXT NOT NULL
 );
-CREATE TABLE project_memory (
-  id TEXT PRIMARY KEY,
-  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,   -- NULL = global personalization
-  kind TEXT NOT NULL CHECK (kind IN ('goal','preference','fact','covered')),
-  content TEXT NOT NULL CHECK (length(content) <= 300),
-  source_chat_id TEXT, source_message_id TEXT,                 -- logical references
-  origin TEXT NOT NULL CHECK (origin IN ('user','remember_action','compaction')),
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('suggested','active','archived')),
-  pinned INTEGER NOT NULL DEFAULT 0,
-  seen INTEGER NOT NULL DEFAULT 0,                             -- "new" badge
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-);
-CREATE INDEX idx_memory_project ON project_memory(project_id, status);
 ```
+
+Migration 13 drops `project_memory` and its index. The migration fails if any row remains.
+The desktop and browser clients ask before clearing the entries. The project instructions and their history stay separate.
 
 ---
 Related: [[DB Schema — Overview]] · [[Projects — Model]] · [[Project Memory]] · ↑ [[Home]]

@@ -9,7 +9,7 @@ updated: 2026-12-19
 
 | Term | Meaning |
 |---|---|
-| **Project** | name + materials + project memory + chats ([[Projects — Model]]) |
+| **Project** | A named group of materials and chats ([[Projects — Model]]). |
 | **Chat** | main dialogue; contains messages and threads |
 | **Thread** | side discussion attached to a message, fragment, or book page; opens on the right like in Slack ([[Thread Model]]) |
 | **Anchor** | message, fragment, or page region to which a thread is attached ([[Anchors]]) |
@@ -18,7 +18,7 @@ updated: 2026-12-19
 | **Reader** | the document view with search, selection, and document discussions ([[Project Reader]]) |
 | **Knowledge note** | chat digest indexed as a material ([[Knowledge Notes]]) |
 | **Conversation document** | Markdown or PDF generated from a chat and its side chats ([[Two-stage conversation documents]]) |
-| **Project memory** | short facts visible to all chats in the project ([[Project Memory]]) |
+| **Project memory** | See [[Project Memory]] for the removal of legacy entries. |
 | **Compaction** | replacing old messages with a summary in context, without deletion ([[Compaction]]) |
 | **Context manager** | layered request assembly within budget ([[Context Manager]]) |
 | **Context budget** | how many input tokens are available to the model ([[Token Budgets by Model]]) |

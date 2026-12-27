@@ -32,6 +32,7 @@ import { parseResponseTokenLimit } from './platform/responseLimit';
 import { localInferenceAvailable, localInferenceProvider } from './platform/localInference';
 import { useStreaming } from './stores/streaming';
 import { APP_ID } from './brand';
+import { systemLocale, translate } from './i18n';
 import { CHAT_SYSTEM_PROMPT } from 'virtual:abrys/vertical';
 
 export let ctx: CoreCtx;
@@ -192,9 +193,13 @@ async function openApp(): Promise<CoreCtx> {
     clearLocalFiles = clearTauriFiles;
     const { openTauriSql } = await import('./platform/tauriSql');
     const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
+    if (!window.location.pathname.startsWith('/artifacts/')) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const locale = systemLocale();
+      const ready = await invoke<boolean>('migrate_database', { message: translate(locale, 'upgrade.removeMemory') });
+      if (!ready) throw new Error(translate(locale, 'upgrade.cancelled'));
+    }
     const db = await openTauriSql();
-    // tauri-plugin-sql already applied packages/core/migrations. Calling core migrate() again
-    // would re-run CREATE TABLE statements because the plugin tracks versions in its own table.
     const providers = await createRegistry(
       db,
       { fetch: tauriFetch, getSecret: tauriGetSecret },

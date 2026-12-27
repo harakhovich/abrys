@@ -10,6 +10,8 @@ updated: 2026-10-30
 **Local** application database (SQLite). Server DB (accounts only) — Server Schema (Postgres).
 - IDs are ULID (TEXT), except `chunks.id` (INTEGER rowid — FTS5 key and `chunk_vectors`). Time — ISO-8601 UTC. `PRAGMA foreign_keys=ON; journal_mode=WAL`. File `<appDataDir>/abrys.db`; blobs — `<appDataDir>/blobs/` ([[File Storage]]).
 - Migrations — `packages/core/migrations/*.sql` (single source of truth; Rust — `include_str!` in `tauri_plugin_sql::Migration`, tests and CLI — from disk via core `migrate()`).
+- The desktop SQL plugin opens the connection at startup. The main window starts the SQLx migrations after it loads the localized confirmation text.
+- The browser upgrades a copy under the database lock. It saves the copy only after all migrations succeed.
 
 **`0001_init.sql`** = DDL blocks from notes in order:
 1. [[Schema — Profile and Settings]] · 2. [[Schema — FTS and Vectors]] (embedding_spaces) · 3. [[Schema — Projects and Memory]] · 4. [[Schema — Materials and Chunks]] · 5. [[Schema — Knowledge Map]] · 6. [[Schema — Chats, Threads, Messages]] · 7. [[Schema — Compaction and Knowledge Notes]] · 8. [[Schema — Providers and Models]]
@@ -20,7 +22,6 @@ updated: 2026-10-30
 erDiagram
   projects ||--o{ chats : contains
   projects ||--o{ materials : has
-  projects ||--o{ project_memory : has
   materials ||--o{ pages : has
   materials ||--o{ chunks : has
   blobs ||--o{ materials : "sha256"

@@ -1,12 +1,63 @@
 import { expect, test } from 'bun:test';
 import { migrate } from '../../src/db/migrate';
-import { loadMigrations, testDb } from '../helpers';
+import { loadMigrations, testCtx, testDb } from '../helpers';
 import { bunSqliteDriver } from '../../bun-sqlite/bunSqliteDriver';
-import { testCtx } from '../helpers';
 import { buildTurnContext } from '../../src/context/buildTurn';
 import { MOCK_CAPS } from '../../src/llm/mock';
-import { getMessage, listMessages } from '../../src/db/repos/messagesRepo';
+import { getMessage, insertMessage, listMessages } from '../../src/db/repos/messagesRepo';
+import { openThread } from '../../src/chats/threads';
+import { ingestMaterial } from '../../src/materials/ingest';
+import { readerFor } from '../../src/materials/reader';
 import { deleteMessage, setMessageExcluded } from '../../src/chats/messageControls';
+import { activeMessages, createChat, createProject, editUserMessage, regenerate, sendMessage } from '../../src/chats/chatService';
+
+test('a client without consent cannot drop legacy entries, and the upgrade never imports them', async () => {
+  const db = bunSqliteDriver();
+  const steps = await loadMigrations();
+  await migrate(db, steps.filter(s => s.version <= 12));
+  const ctx = testCtx(db, { tools: true });
+  const project = await createProject(ctx, { title: 'Algebra', instructions: 'PRIVATE_FIELD' });
+  const chat = await createChat(ctx, { projectId: project.id });
+  const previous = await createChat(ctx, { projectId: project.id });
+  await insertMessage(db, { id: 'prior', threadId: previous.mainThreadId!, parentId: null,
+    role: 'assistant', content: 'A neutral element.', now: ctx.now().toISOString() });
+  const side = await openThread(ctx, { chatId: previous.id,
+    anchor: { type: 'fragment', messageId: 'prior', start: 2, end: 9, text: 'neutral' } });
+  const book = await ingestMaterial(ctx, { projectId: project.id, source: {
+    kind: 'file', name: 'groups.txt', bytes: new TextEncoder().encode('A group has an identity element.'),
+  } });
+  const reader = readerFor(ctx, project.id, book.id);
+  const original = await reader.open();
+  for (const status of ['suggested', 'active', 'archived']) {
+    await db.execute(`INSERT INTO project_memory (id,project_id,kind,content,origin,status,created_at,updated_at)
+      VALUES ($1,$2,'fact','PRIVATE_MEMORY','user',$1,'now','now')`, [status, project.id]);
+  }
+  await expect(migrate(db, steps)).rejects.toThrow(/CHECK/i);
+  expect(await db.select('SELECT count(*) AS n FROM project_memory')).toEqual([{ n: 3 }]);
+  await db.execute('DELETE FROM project_memory');
+  await migrate(db, steps);
+  expect(await db.select("SELECT name FROM sqlite_master WHERE name IN ('project_memory','idx_memory_project')")).toEqual([]);
+  expect(await db.select('SELECT instructions FROM project_instructions_history')).toEqual([{ instructions: 'PRIVATE_FIELD' }]);
+
+  async function run(turn: ReturnType<typeof sendMessage>) {
+    const start = ctx.provider.calls.length;
+    for await (const event of turn) if (event.type === 'error') throw new Error(event.error.message);
+    const calls = ctx.provider.calls.slice(start);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(JSON.stringify(call.messages)).not.toMatch(/PRIVATE_MEMORY|PRIVATE_FIELD/);
+      expect(JSON.stringify(call.tools ?? [])).not.toContain('propose_memory');
+    }
+    return activeMessages(ctx, chat.mainThreadId!);
+  }
+  const messages = await run(sendMessage(ctx, { chatId: chat.id, text: 'Define a group.' }));
+  const edited = await run(editUserMessage(ctx, { messageId: messages[0]!.id, text: 'Define a ring.' }));
+  await run(regenerate(ctx, { messageId: edited.at(-1)!.id }));
+  expect(ctx.provider.calls.at(-1)?.messages.at(-1)?.content).toContain('Define a ring.');
+  await run(sendMessage(ctx, { chatId: previous.id, threadId: side.id, text: 'Explain the selection.' }));
+  expect(ctx.provider.calls.at(-1)?.messages.map(m => m.content).join('\n')).toContain('SELECTED TEXT:\nneutral');
+  expect(await reader.open()).toEqual(original);
+});
 
 test('migrations apply to an empty database and are idempotent', async () => {
   const db = bunSqliteDriver(':memory:');
@@ -14,7 +65,7 @@ test('migrations apply to an empty database and are idempotent', async () => {
   await migrate(db, steps);
   await migrate(db, steps);
   const versions = await db.select<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
-  expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  expect(versions.map((v) => v.version)).toEqual(steps.map((s) => s.version));
   const profileCols = await db.select<{ name: string }>('PRAGMA table_info(learner_profile)');
   expect(profileCols.some((c) => c.name === 'remote_account_id')).toBe(true);
   await db.execute(
