@@ -5,6 +5,9 @@ import { ulid } from '../../domain/ulid';
 import type { SqlDriver } from '../sqlDriver';
 import { mapProject, type ProjectRow } from './rows';
 
+const columns = `id, title, icon, color, instructions, default_provider_id, default_model,
+  pinned, archived, model_overrides_json, created_at, updated_at`;
+
 export async function createProject(
   db: SqlDriver,
   input: { title: string; instructions?: string; icon?: string; now: string },
@@ -28,13 +31,13 @@ export async function createProject(
 }
 
 export async function getProject(db: SqlDriver, id: string): Promise<Project | null> {
-  const rows = await db.select<ProjectRow>('SELECT * FROM projects WHERE id = $1', [id]);
+  const rows = await db.select<ProjectRow>(`SELECT ${columns} FROM projects WHERE id = $1`, [id]);
   return rows[0] ? mapProject(rows[0]) : null;
 }
 
 export async function listProjects(db: SqlDriver): Promise<Project[]> {
   const rows = await db.select<ProjectRow>(
-    'SELECT * FROM projects WHERE archived = 0 ORDER BY pinned DESC, updated_at DESC',
+    `SELECT ${columns} FROM projects WHERE archived = 0 ORDER BY pinned DESC, updated_at DESC`,
   );
   return rows.map(mapProject);
 }

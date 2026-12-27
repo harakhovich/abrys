@@ -67,6 +67,7 @@ That loop is the product. Everything else supports it.
 
 - The context includes system instructions, summaries, retrieved sources, and recent turns.
 - **Upgrade from the old Memory tab:** If you have saved entries, Abrys asks before it removes them. Cancel to keep the database unchanged. Copy any entries you need in the previous version before you approve removal. Chats and materials stay available after the upgrade.
+- **Memory API:** Use `readMemory` and `changeMemory` in `@abrys/core` for the application or one project. An exact match of context and content returns the existing ID. A stale revision cancels the whole batch. Deletion requires confirmation and removes the entry text. See [Project Memory](docs/design/Projects/Project%20Memory.md).
 - Items are never cut in half. Pinned items are never evicted.
 - Old turns are replaced by a summary, not deleted. The originals remain in the database.
 - Above the composer, an estimate shows the active conversation's token count.

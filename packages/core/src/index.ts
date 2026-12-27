@@ -4,6 +4,8 @@ export type { SqlDriver, SqlValue } from './db/sqlDriver';
 export { migrate, type MigrationStep } from './db/migrate';
 export { tx } from './db/tx';
 export type { CoreCtx } from './ctx';
+export { readMemory, changeMemory, MemoryConflict } from './memory/service';
+export type { MemoryScope, MemoryState, MemoryEntry, MemoryOperation } from './memory/rules';
 export type { FileStore } from './files/memoryFiles';
 export { memoryFileStore } from './files/memoryFiles';
 
