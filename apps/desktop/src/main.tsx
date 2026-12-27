@@ -25,11 +25,11 @@ function Boot() {
       .then(async (core) => {
         const profile = await readProfile(core);
         setState({ ready: true, profile });
+        void useUpdates.getState().initialize();
       })
       .catch((error: unknown) => {
         setState({ ready: true, profile: null, error: error instanceof Error ? error.message : String(error) });
       });
-    void useUpdates.getState().initialize();
   }, []);
   if (state.error) return <div className="boot">{state.error}</div>;
   return (

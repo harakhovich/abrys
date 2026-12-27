@@ -191,7 +191,10 @@ fn migrator() -> Migrator {
     }
 }
 
-async fn upgrade(pool: &SqlitePool, confirm: impl FnOnce() -> bool) -> Result<bool, sqlx::Error> {
+async fn upgrade(
+    pool: &SqlitePool,
+    confirm: impl FnOnce(Option<String>) -> bool,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let legacy: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_memory')",
@@ -199,12 +202,26 @@ async fn upgrade(pool: &SqlitePool, confirm: impl FnOnce() -> bool) -> Result<bo
     .fetch_one(&mut *tx)
     .await?;
     if legacy
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=13)",
+        )
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(sqlx::Error::Protocol(
+            "Inconsistent migration history".into(),
+        ));
+    }
+    if legacy
         && sqlx::query_scalar::<_, i64>("SELECT count(*) FROM project_memory")
             .fetch_one(&mut *tx)
             .await?
             > 0
     {
-        if !confirm() {
+        let locale = sqlx::query_scalar("SELECT ui_locale FROM learner_profile LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
+        if !confirm(locale) {
             tx.rollback().await?;
             return Ok(false);
         }
@@ -221,27 +238,52 @@ async fn upgrade(pool: &SqlitePool, confirm: impl FnOnce() -> bool) -> Result<bo
 pub async fn migrate_database(
     window: WebviewWindow,
     access: State<'_, DatabaseAccess>,
-    message: String,
-) -> Result<bool, String> {
-    if window.label() != "main" {
-        return Err("Only the main window can upgrade the database".into());
-    }
+    locale: String,
+) -> Result<(), String> {
     let _permit = access.gate.lock().await;
     let instances = window.state::<DbInstances>();
     let databases = instances.0.read().await;
     let Some(DbPool::Sqlite(pool)) = databases.get(DATABASE_URL) else {
         return Err("Local database is not open".into());
     };
-    upgrade(pool, || {
+    if window.label() != "main" {
+        let version =
+            sqlx::query_scalar::<_, i64>("SELECT max(version) FROM _sqlx_migrations WHERE success")
+                .fetch_one(pool)
+                .await
+                .map_err(|error| error.to_string())?;
+        return if crate::migrations()
+            .last()
+            .is_some_and(|step| step.version == version)
+        {
+            Ok(())
+        } else {
+            Err("Open the main window to upgrade the database".into())
+        };
+    }
+    let mut cancelled = String::new();
+    let ready = upgrade(pool, |saved| {
+        let catalog = match saved.as_deref().unwrap_or(&locale) {
+            "ru" => include_str!("../../src/i18n/ru.json"),
+            "cs" => include_str!("../../src/i18n/cs.json"),
+            _ => include_str!("../../src/i18n/en.json"),
+        };
+        let strings: serde_json::Value = serde_json::from_str(catalog).expect("Invalid UI catalog");
+        cancelled = strings["upgrade.cancelled"].as_str().unwrap().to_owned();
         window
             .dialog()
-            .message(message)
+            .message(strings["upgrade.removeMemory"].as_str().unwrap())
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show()
     })
     .await
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    if ready {
+        Ok(())
+    } else {
+        Err(cancelled)
+    }
 }
 
 pub fn release_database_page(app: AppHandle, label: &str) {
@@ -354,7 +396,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let pool = pool_options().connect("sqlite::memory:").await.unwrap();
             migrator().run_to(12, &pool).await.unwrap();
-            assert!(upgrade(&pool, || panic!("no entries to remove"))
+            assert!(upgrade(&pool, |_| panic!("no entries to remove"))
                 .await
                 .unwrap());
             assert_eq!(
@@ -380,13 +422,20 @@ mod tests {
                 .unwrap();
             sqlx::query("INSERT INTO project_memory (id,kind,content,origin,created_at,updated_at) VALUES('1','fact','private','user','now','now')")
                 .execute(&pool).await.unwrap();
-            assert!(!upgrade(&pool, || false).await.unwrap());
+            sqlx::query("INSERT INTO learner_profile(id,display_name,ui_locale,created_at,updated_at) VALUES('default','Ada','cs','now','now')")
+                .execute(&pool).await.unwrap();
+            assert!(!upgrade(&pool, |locale| {
+                assert_eq!(locale.as_deref(), Some("cs"));
+                false
+            })
+            .await
+            .unwrap());
             // Simulate a damaged migration history after the user approves removal.
             sqlx::query("UPDATE _sqlx_migrations SET checksum = x'00' WHERE version = 12")
                 .execute(&pool)
                 .await
                 .unwrap();
-            assert!(upgrade(&pool, || true).await.is_err());
+            assert!(upgrade(&pool, |_| true).await.is_err());
             assert_eq!(
                 sqlx::query_scalar::<_, String>("SELECT content FROM project_memory")
                     .fetch_one(&pool)
@@ -401,8 +450,10 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
-            assert!(upgrade(&pool, || true).await.unwrap());
-            assert!(upgrade(&pool, || panic!("duplicate prompt")).await.unwrap());
+            assert!(upgrade(&pool, |_| true).await.unwrap());
+            assert!(upgrade(&pool, |_| panic!("duplicate prompt"))
+                .await
+                .unwrap());
             assert_eq!(
                 sqlx::query_scalar::<_, i64>(
                     "SELECT count(*) FROM sqlite_master WHERE name='project_memory'"
@@ -458,7 +509,7 @@ mod tests {
                 pool.clone()
             };
             assert_eq!(pool.options().get_max_connections(), 1);
-            assert!(upgrade(&pool, || panic!("empty database")).await.unwrap());
+            assert!(upgrade(&pool, |_| panic!("empty database")).await.unwrap());
             assert_eq!(pool.options().get_max_lifetime(), None);
             assert_eq!(pool.options().get_idle_timeout(), None);
             assert_eq!(

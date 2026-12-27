@@ -32,7 +32,7 @@ import { parseResponseTokenLimit } from './platform/responseLimit';
 import { localInferenceAvailable, localInferenceProvider } from './platform/localInference';
 import { useStreaming } from './stores/streaming';
 import { APP_ID } from './brand';
-import { systemLocale, translate } from './i18n';
+import { systemLocale } from './i18n';
 import { CHAT_SYSTEM_PROMPT } from 'virtual:abrys/vertical';
 
 export let ctx: CoreCtx;
@@ -193,12 +193,8 @@ async function openApp(): Promise<CoreCtx> {
     clearLocalFiles = clearTauriFiles;
     const { openTauriSql } = await import('./platform/tauriSql');
     const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
-    if (!window.location.pathname.startsWith('/artifacts/')) {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const locale = systemLocale();
-      const ready = await invoke<boolean>('migrate_database', { message: translate(locale, 'upgrade.removeMemory') });
-      if (!ready) throw new Error(translate(locale, 'upgrade.cancelled'));
-    }
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('migrate_database', { locale: systemLocale() });
     const db = await openTauriSql();
     const providers = await createRegistry(
       db,

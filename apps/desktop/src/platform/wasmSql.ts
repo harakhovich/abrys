@@ -73,8 +73,12 @@ const databaseLock = `${APP_ID}-browser-sqlite`;
 async function migrateWasm(db: Database) {
   const driver = connection(db);
   const legacy = await driver.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_memory'");
+  if (legacy.length && (await driver.select('SELECT 1 FROM schema_migrations WHERE version=13')).length) {
+    throw new Error('Inconsistent migration history');
+  }
   if (legacy.length && (await driver.select('SELECT 1 FROM project_memory LIMIT 1')).length) {
-    const locale = systemLocale();
+    const [profile] = await driver.select<{ ui_locale: string }>('SELECT ui_locale FROM learner_profile LIMIT 1');
+    const locale = systemLocale(profile?.ui_locale);
     if (!window.confirm(translate(locale, 'upgrade.removeMemory'))) throw new Error(translate(locale, 'upgrade.cancelled'));
     // Only persist the upgraded copy if every migration succeeds.
     await driver.execute('DELETE FROM project_memory');

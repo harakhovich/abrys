@@ -3,6 +3,8 @@ import { AbrysApp } from '../pages/abrys';
 
 test('cancel keeps the old entries and approval preserves the conversation across restarts', async ({ page }) => {
   const app = new AbrysApp(page);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
   await app.startPractice();
   await app.chat.ask('Why is zero an identity?');
   await expect(app.chat.assistants).toContainText('Echo:');
@@ -12,13 +14,15 @@ test('cancel keeps the old entries and approval preserves the conversation acros
     const { ctx } = await import(path) as typeof import('../../src/app');
     await ctx.db.transaction(async db => {
       await db.execute('DELETE FROM schema_migrations WHERE version = 13');
+      await db.execute("UPDATE learner_profile SET ui_locale='cs'");
       await db.execute('CREATE TABLE project_memory(content TEXT)');
       await db.execute("INSERT INTO project_memory VALUES ('private')");
     });
   });
   page.once('dialog', dialog => dialog.dismiss());
   await page.reload();
-  await expect(page.getByText(/Update canceled/)).toBeVisible();
+  await expect(page.getByText(/Aktualizace byla zrušena/)).toBeVisible();
+  expect(errors).toEqual([]);
 
   // The second prompt is only possible if the first attempt left the saved data intact.
   const prompt = page.waitForEvent('dialog');
@@ -26,7 +30,7 @@ test('cancel keeps the old entries and approval preserves the conversation acros
   const dialog = await prompt;
   await dialog.accept();
   await reload;
-  expect(dialog.message()).toContain('permanently deletes');
+  expect(dialog.message()).toContain('trvale odstraní');
   await expect(app.chat.assistants).toContainText('Echo:');
   await page.reload();
   await expect(page.getByTestId('user-message')).toContainText('Why is zero an identity?');
