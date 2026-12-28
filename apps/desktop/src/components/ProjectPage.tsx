@@ -1,4 +1,4 @@
-import { createChat, deleteProject, getProject, type ModelRef } from '@abrys/core';
+import { createChat, getProject, type ModelRef } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -15,6 +15,7 @@ import { ChatComposer } from './chat/ChatComposer';
 import { Modal } from './ui/Modal';
 import { ProjectChats } from './projects/ProjectChats';
 import { ProjectContextDialog } from './projects/ProjectContextDialog';
+import { ProjectDeleteDialog } from './projects/ProjectDeleteDialog';
 import { ProjectDialog } from './projects/ProjectDialog';
 import { ProjectMaterials } from './projects/ProjectMaterials';
 import { MemoryView } from './memory/MemoryView';
@@ -75,17 +76,6 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
       creating.current = false;
     },
   });
-  const removal = useMutation({
-    mutationFn: () => deleteProject(ctx, projectId),
-    onSuccess: async () => {
-      await Promise.all([
-        queries.invalidateQueries({ queryKey: ['projects'] }),
-        queries.invalidateQueries({ queryKey: ['chats'] }),
-      ]);
-      await navigate({ to: '/' });
-    },
-  });
-
   if (project.isPending)
     return (
       <main className="project-page">
@@ -229,23 +219,8 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
       ) : null}
       {editing ? <ProjectDialog project={current} onClose={() => setEditing(false)} onSaved={() => undefined} /> : null}
       {deleting ? (
-        <Modal title={t('project.delete')} onClose={() => setDeleting(false)} busy={removal.isPending}>
-          <p>{t('project.deleteWarning')}</p>
-          {removal.isError ? <p role="alert">{t('error.generic')}</p> : null}
-          <div className="dialog-actions">
-            <Button variant="secondary" disabled={removal.isPending} onClick={() => setDeleting(false)}>
-              {t('project.cancel')}
-            </Button>
-            <Button
-              variant="danger"
-              data-testid="confirm-delete-project"
-              disabled={removal.isPending}
-              onClick={() => removal.mutate()}
-            >
-              {t('project.delete')}
-            </Button>
-          </div>
-        </Modal>
+        <ProjectDeleteDialog projectId={projectId} onClose={() => setDeleting(false)}
+          onDeleted={() => void navigate({ to: '/' })} />
       ) : null}
     </main>
   );

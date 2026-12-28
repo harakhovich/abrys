@@ -15,6 +15,7 @@ import { RailProfileMenu } from './RailProfileMenu';
 import { Onboarding } from './Onboarding';
 import { SidebarProjectRows } from './projects/SidebarProjectRows';
 import { SidebarList } from './Sidebar';
+import { ProjectDeleteDialog } from './projects/ProjectDeleteDialog';
 import { ProjectDialog } from './projects/ProjectDialog';
 import { MoveChatDialog } from './projects/MoveChatDialog';
 import { listenForDocumentSource } from '../platform/documentWindow';
@@ -47,6 +48,8 @@ export function Shell() {
   const sidebarToggle = useRef<HTMLButtonElement>(null);
 
   const [creatingProject, setCreatingProject] = useState(false);
+  const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null);
+  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
   const [movingChat, setMovingChat] = useState<string | null>(null);
   // One-time heading focus handoff for a project created from the sidebar.
   // Set only after the create navigation commits, and cleared once the
@@ -77,6 +80,14 @@ export function Shell() {
     enabled: Boolean(profile),
     queryFn: () => listProjects(ctx.db),
   });
+  // Latest active project for the delete dialog. The dialog owns its
+  // mutation, so its completion callback must read current router state
+  // instead of a render captured when the dialog opened.
+  const activeProjectIdRef = useRef<string | undefined>(undefined);
+  const currentActiveProjectId = projectRouteId ?? draftProjectId ?? chats.data?.find((chat) => chat.id === chatId)?.projectId ?? undefined;
+  useEffect(() => {
+    activeProjectIdRef.current = currentActiveProjectId;
+  }, [currentActiveProjectId]);
 
   useEffect(() => {
     // Drop a pending handoff when the user leaves the created project
@@ -250,7 +261,8 @@ export function Shell() {
   if (!profile) return <Onboarding />;
   if (artifactWindow) return <Outlet />;
 
-  const activeProjectId = projectRouteId ?? draftProjectId ?? chats.data?.find((chat) => chat.id === chatId)?.projectId;
+  const activeProjectId = currentActiveProjectId;
+  const renamingProject = renamingProjectId ? projects.data?.find((project) => project.id === renamingProjectId) : undefined;
 
   return (
     <MovedChatFocusProvider request={requestMovedChatFocus} consume={consumeMovedChatFocus}>
@@ -280,6 +292,9 @@ export function Shell() {
         </header>
         <nav className="sidebar-nav" aria-label={t('nav.navigation')}>
           <button type="button" className="sidebar-nav-item" data-testid="new-chat" onClick={() => void newChat()}><AppIcon name="compose" />{t('nav.newChat')}</button>
+          {projects.isSuccess && projects.data.length === 0 ? (
+            <button type="button" className="sidebar-nav-item" data-testid="new-project" onClick={() => setCreatingProject(true)}><AppIcon name="folder" />{t('project.create')}</button>
+          ) : null}
           <button type="button" className="sidebar-nav-item" data-testid="open-map" onClick={() => { closeOverlay(); void navigate({ to: '/map' }); }}><AppIcon name="map" />{t('nav.map')}</button>
         </nav>
         <SidebarList
@@ -287,6 +302,8 @@ export function Shell() {
           {...(chatId ? { activeId: chatId } : {})}
           {...(activeProjectId ? { activeProjectId } : {})}
           onCreateProject={() => setCreatingProject(true)}
+          onRenameProject={setRenamingProjectId}
+          onDeleteProject={setDeletingProjectId}
           onMove={setMovingChat}
           label={t}
           onOpen={(id) => {
@@ -340,6 +357,13 @@ export function Shell() {
           () => undefined,
         );
       }} /> : null}
+      {renamingProject ? <ProjectDialog key={renamingProject.id} project={renamingProject} onClose={() => setRenamingProjectId(null)} onSaved={() => undefined} /> : null}
+      {deletingProjectId ? (
+        <ProjectDeleteDialog projectId={deletingProjectId} onClose={() => setDeletingProjectId(null)}
+          onDeleted={(projectId) => {
+            if (activeProjectIdRef.current === projectId) void navigate({ to: '/' });
+          }} />
+      ) : null}
       {movingChat ? <MoveChatDialog chatId={movingChat} onClose={() => setMovingChat(null)} /> : null}
       {help ? (
         <div className="palette" data-testid="shortcuts" role="dialog" aria-label={t('shortcuts.title')}>
