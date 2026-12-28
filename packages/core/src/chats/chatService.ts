@@ -324,16 +324,16 @@ async function* streamInto(
   const searchEnabled = Boolean(canUseWeb && ctx.webSearch && await getSetting<boolean>(ctx.db, 'search.enabled'));
   const searchNotices: SearchNotice[] = [];
   let supported = resolved.caps.tools;
-  if (bound && !searchEnabled && !supported && !input.signal?.aborted) {
-    try { supported = await checkSearchToolSupport(ctx,resolved.provider,resolved.model,input.signal); }
-    catch { supported = false; }
-  }
-  if (searchEnabled && !supported) {
-    try { supported = await checkSearchToolSupport(ctx, resolved.provider, resolved.model, input.signal); }
-    catch { if (!input.signal?.aborted) searchNotices.push('network'); }
-    if (!supported && !searchNotices.length && !input.signal?.aborted) searchNotices.push('unsupported');
-  }
-  if (!resolved.caps.tools && (bound || searchEnabled)) {
+  const memoryEnabled = input.allowMemoryWrites && Boolean(
+    ctx.applicationMemoryWritePrompt?.trim() || (projectId && ctx.projectMemoryWritePrompt?.trim()),
+  );
+  if (!supported && (bound || searchEnabled || memoryEnabled) && !input.signal?.aborted) {
+    try {
+      supported = await checkSearchToolSupport(ctx, resolved.provider, resolved.model, input.signal);
+      if (searchEnabled && !supported) searchNotices.push('unsupported');
+    } catch {
+      if (searchEnabled) searchNotices.push('network');
+    }
     const afterProbe = await checkProject(resolved);
     if (afterProbe) { yield afterProbe; return; }
   }

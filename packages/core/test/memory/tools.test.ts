@@ -506,6 +506,39 @@ test('a duplicate add reports unchanged without a revision change', async () => 
   expect(JSON.parse(toolMessages(requests[1]!)[0]!.content)).toEqual({ status: 'unchanged', ids: [existing.ids[0]], revision: 1 });
 });
 
+test('only a writable project turn checks unknown tool support when search is off', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.projectMemoryWritePrompt = PROJECT_MEMORY_WRITE_PROMPT;
+  let probes = 0;
+  ctx.providers.get(ctx.provider.id).testToolSupport = async () => { probes++; return true; };
+  const chat = await createChat(ctx, {});
+  await run(sendMessage(ctx, { chatId: chat.id, text: 'Hello.' }));
+  expect(probes).toBe(0);
+
+  const project = await createProject(ctx, { title: 'Entrance exams' });
+  await moveChat(ctx, chat.id, project.id);
+  const turn = await run(sendMessage(ctx, { chatId: chat.id, text: 'My exam is in September.' }));
+  expect(probes).toBe(1);
+  expect(ctx.provider.calls.at(-1)?.tools?.map(tool => tool.name)).toEqual(['change_project_memory']);
+  await run(regenerate(ctx, { messageId: turn.assistantId }));
+  expect(probes).toBe(1);
+  expect(ctx.provider.calls.at(-1)?.tools).toBeUndefined();
+});
+
+test('moving a chat during the memory tool check stops the turn before sending project data', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.projectMemoryWritePrompt = PROJECT_MEMORY_WRITE_PROMPT;
+  const project = await createProject(ctx, { title: 'Research' });
+  const chat = await createChat(ctx, { projectId: project.id });
+  ctx.providers.get(ctx.provider.id).testToolSupport = async () => {
+    await moveChat(ctx, chat.id, null);
+    return true;
+  };
+  const turn = await run(sendMessage(ctx, { chatId: chat.id, text: 'Use the revised protocol.' }));
+  expect(turn.events.at(-1)).toMatchObject({ type: 'done', finishReason: 'abort' });
+  expect(ctx.provider.calls).toHaveLength(0);
+});
+
 test('a model without tool support loads memory and offers no tool', async () => {
   const ctx = testCtx(await testDb());
   ctx.projectMemoryWritePrompt = PROJECT_MEMORY_WRITE_PROMPT;

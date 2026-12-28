@@ -18,6 +18,48 @@ async function openProjectMemory(page: Page) {
   await expect(page.getByTestId('project-memory-panel')).toBeVisible();
 }
 
+async function installProjectMemoryCapture(page: Page, write: { decision: string; context: string; content: string }) {
+  return page.evaluateHandle(async (input) => {
+    const { ctx } = await import('/src/app.ts') as typeof import('../../src/app');
+    const provider = ctx.providers.get('mock');
+    const originalChat = provider.chat.bind(provider);
+    const requests = new Map<string, { tools: string[]; system: string }>();
+    provider.chat = async function* (request) {
+      const last = request.messages.at(-1);
+      if (request.metadata?.task !== 'tutor' || last?.role !== 'user') return yield* originalChat(request);
+      requests.set(last.content, {
+        tools: request.tools?.map(tool => tool.name) ?? [],
+        system: request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n'),
+      });
+      if (last.content === input.decision) {
+        yield {
+          type: 'tool_call' as const,
+          call: {
+            id: 'e2e-project-memory-write',
+            name: 'change_project_memory',
+            arguments: JSON.stringify({ operations: [{ operation: 'add', context: input.context, content: input.content, evidence: input.decision }] }),
+          },
+        };
+        yield { type: 'done' as const, finishReason: 'tool_calls' as const };
+        return;
+      }
+      yield* originalChat(request);
+    };
+    return requests;
+  }, write);
+}
+
+async function openProjectPage(page: Page) {
+  await page.getByTestId('project-link').click();
+  await expect(page.getByTestId('project-page')).toBeVisible();
+  await expect(page.getByTestId('project-chat')).toBeVisible();
+}
+
+async function closeProjectMemory(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('project-memory-panel')).toHaveCount(0);
+}
+
 test('settings memory shows identical content by context, archived status, and restore', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();
@@ -220,4 +262,46 @@ test('an answer shows saved omission diagnostics by entry ID without entry text'
   await expect(app.chat.assistants.last().getByTestId('memory-omissions')).toContainText('Some memory entries did not fit in the context.');
   await expect(page.getByTestId(`memory-omission-application-${added.ids.at(-1)}`)).toBeVisible();
   await expect(page.getByTestId('memory-omissions')).not.toContainText('OMISSION-SECRET-');
+});
+
+test('a project chat tool call saves project memory, loads it in a fresh chat, and undo removes it', async ({ page }) => {
+  const decision = 'Our minimum follow-up is now twelve months.';
+  const context = 'Minimum follow-up for the cohort review.';
+  const content = 'At least twelve months.';
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  const requests = await installProjectMemoryCapture(page, { decision, context, content });
+  async function askInNewChat(text: string) {
+    await page.getByTestId('project-chat').click();
+    await app.chat.ask(text);
+    await expect(app.chat.assistants.last()).toBeVisible();
+    await expect(app.chat.stop).toHaveCount(0);
+    return requests.evaluate((calls, question) => calls.get(question)!, text);
+  }
+  await app.createProject('Cohort review');
+  expect((await askInNewChat(decision)).tools).toEqual(['change_project_memory']);
+
+  await openProjectPage(page);
+  await openProjectMemory(page);
+  await expect(page.getByTestId('memory-view')).toContainText(context);
+  await expect(page.getByTestId('memory-view')).toContainText(content);
+  await expect(page.getByTestId('memory-revision')).toContainText('Revision 1');
+  await closeProjectMemory(page);
+
+  const fresh = await askInNewChat('What follow-up should we require for this cohort?');
+  expect(fresh.system).toContain('PROJECT MEMORY:');
+  expect(fresh.system).toContain(context);
+  expect(fresh.system).toContain(content);
+
+  await openProjectPage(page);
+  await openProjectMemory(page);
+  await page.getByTestId('memory-undo').click();
+  await expect(page.getByTestId('memory-view')).not.toContainText(content);
+  await expect(page.getByTestId('memory-revision')).toContainText('Revision 2');
+  await expect(page.getByTestId('memory-undo')).toHaveCount(0);
+  await closeProjectMemory(page);
+
+  const afterUndo = await askInNewChat('What follow-up should we require now?');
+  expect(afterUndo.system).not.toContain('PROJECT MEMORY:');
+  expect(afterUndo.system).not.toContain(content);
 });
