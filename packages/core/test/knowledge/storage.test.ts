@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { bunSqliteDriver } from '../../bun-sqlite/bunSqliteDriver';
 import type { SqlDriver } from '../../src/db/sqlDriver';
 import {
+  commitKnowledgeBatch,
   getKnowledgeCard,
   getKnowledgeConnection,
   getKnowledgeGraphState,
@@ -16,6 +17,7 @@ import {
   writeKnowledgeGraphState,
   writeKnowledgeNote,
   writeKnowledgeStreamCheckpoint,
+  type KnowledgeBatchCommitInput,
 } from '../../src/knowledge/storage';
 import type {
   KnowledgeCard,
@@ -407,4 +409,204 @@ test('corrupt state and note payloads throw corrupt-data', async () => {
     JSON.stringify({ schemaVersion: 1, title: 'T', description: '', aliases: [], discussions: [] }),
   ]);
   await expectCorrupt(getKnowledgeNote(db, 'p1', { kind: 'card', cardId: 'dangerous' }), '__proto__');
+});
+
+function batchInput(overrides: Partial<KnowledgeBatchCommitInput> = {}): KnowledgeBatchCommitInput {
+  return {
+    projectId: 'p1',
+    streamKey: 'chat-1',
+    expectedGraphRevision: 0,
+    expectedStreamRevision: 0,
+    nextSourceVersions: { 'message-1': 'v1' },
+    changedCards: [],
+    changedConnections: [],
+    ...overrides,
+  };
+}
+
+const currentSources = async () => ({ status: 'current' as const });
+
+test('commitKnowledgeBatch saves cards, connections, graph, and stream in one batch', async () => {
+  const db = await setup();
+  await inTx(db, async (tx) => {
+    await writeKnowledgeStreamCheckpoint(tx, 'p1', 'chat-2', { revision: 5, sourceVersions: { other: 'v9' } });
+  });
+  let checks = 0;
+  const result = await commitKnowledgeBatch(
+    db,
+    batchInput({
+      changedCards: [card(), card({ id: 'finite-group', parentId: 'group', title: 'Finite group' })],
+      changedConnections: [connection({ toId: 'finite-group' })],
+    }),
+    async (tx) => {
+      checks += 1;
+      expect(await getKnowledgeGraphState(tx, 'p1')).toEqual({ revision: 0 });
+      return { status: 'current' as const };
+    },
+  );
+  expect(checks).toBe(1);
+  expect(result).toEqual({ status: 'committed', graphRevision: 1, streamRevision: 1 });
+  expect((await getKnowledgeCard(db, 'p1', 'finite-group'))?.parentId).toBe('group');
+  expect(await getKnowledgeConnection(db, 'p1', 'link')).toEqual(connection({ toId: 'finite-group' }));
+  expect(await getKnowledgeGraphState(db, 'p1')).toEqual({ revision: 1 });
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({
+    revision: 1,
+    sourceVersions: { 'message-1': 'v1' },
+  });
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-2')).toEqual({
+    revision: 5,
+    sourceVersions: { other: 'v9' },
+  });
+});
+
+test('commitKnowledgeBatch advances only the stream revision for a valid empty patch', async () => {
+  const db = await setup();
+  let checks = 0;
+  const result = await commitKnowledgeBatch(db, batchInput({ nextSourceVersions: {} }), async () => {
+    checks += 1;
+    return { status: 'current' as const };
+  });
+  expect(checks).toBe(1);
+  expect(result).toEqual({ status: 'committed', graphRevision: 0, streamRevision: 1 });
+  expect(await getKnowledgeGraphState(db, 'p1')).toEqual({ revision: 0 });
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({ revision: 1, sourceVersions: {} });
+});
+
+test('commitKnowledgeBatch returns a graph conflict without writes', async () => {
+  const db = await setup();
+  await inTx(db, async (tx) => {
+    await writeKnowledgeGraphState(tx, 'p1', { revision: 2 });
+  });
+  const result = await commitKnowledgeBatch(db, batchInput({ changedCards: [card()] }), currentSources);
+  expect(result).toEqual({ status: 'conflict', reason: 'graph-revision', graphRevision: 2, streamRevision: 0 });
+  expect(await getKnowledgeCard(db, 'p1', 'group')).toBeNull();
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({ revision: 0, sourceVersions: {} });
+});
+
+test('commitKnowledgeBatch returns a stream conflict without writes', async () => {
+  const db = await setup();
+  await inTx(db, async (tx) => {
+    await writeKnowledgeStreamCheckpoint(tx, 'p1', 'chat-1', { revision: 3, sourceVersions: {} });
+  });
+  const result = await commitKnowledgeBatch(db, batchInput({ changedCards: [card()] }), currentSources);
+  expect(result).toEqual({ status: 'conflict', reason: 'stream-revision', graphRevision: 0, streamRevision: 3 });
+  expect(await getKnowledgeCard(db, 'p1', 'group')).toBeNull();
+  expect(await getKnowledgeGraphState(db, 'p1')).toEqual({ revision: 0 });
+});
+
+test('commitKnowledgeBatch returns a conflict when the source recheck changes', async () => {
+  const db = await setup();
+  const result = await commitKnowledgeBatch(db, batchInput({ changedCards: [card()] }), async () => ({
+    status: 'changed' as const,
+  }));
+  expect(result).toEqual({ status: 'conflict', reason: 'sources-changed', graphRevision: 0, streamRevision: 0 });
+  expect(await getKnowledgeCard(db, 'p1', 'group')).toBeNull();
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({ revision: 0, sourceVersions: {} });
+});
+
+test('commitKnowledgeBatch preserves a stored summary when map fields change', async () => {
+  const db = await setup();
+  const summary = {
+    markdown: 'Groups have an identity element.',
+    openQuestions: ['What is the identity?'],
+    generatedFromRevision: 1,
+    sources: [messageRef],
+  };
+  await inTx(db, async (tx) => {
+    await writeKnowledgeCard(tx, 'p1', card({ summary }));
+  });
+  const result = await commitKnowledgeBatch(
+    db,
+    batchInput({
+      changedCards: [
+        card({
+          title: 'Group updated',
+          revision: 2,
+          summary: { ...summary, markdown: 'Stale batch summary.' },
+        }),
+      ],
+    }),
+    currentSources,
+  );
+  expect(result).toEqual({ status: 'committed', graphRevision: 1, streamRevision: 1 });
+  const read = await getKnowledgeCard(db, 'p1', 'group');
+  expect(read?.title).toBe('Group updated');
+  expect(read?.revision).toBe(2);
+  expect(read?.summary).toEqual(summary);
+});
+
+test('commitKnowledgeBatch returns source-unavailable for a missing project', async () => {
+  const db = await setup();
+  const result = await commitKnowledgeBatch(db, batchInput({ projectId: 'missing' }), currentSources);
+  expect(result).toEqual({ status: 'source-unavailable', reason: 'project-missing', graphRevision: 0, streamRevision: 0 });
+});
+
+test('commitKnowledgeBatch rejects child-first cards before any write', async () => {
+  const db = await setup();
+  await expect(
+    commitKnowledgeBatch(
+      db,
+      batchInput({
+        changedCards: [
+          card({ id: 'finite-group', parentId: 'group', title: 'Finite group' }),
+          card(),
+        ],
+      }),
+      currentSources,
+    ),
+  ).rejects.toThrow('parent-first');
+  expect(await listKnowledgeCards(db, 'p1')).toEqual([]);
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({ revision: 0, sourceVersions: {} });
+});
+
+test('a duplicate retry with old revisions returns a conflict', async () => {
+  const db = await setup();
+  const input = batchInput({ changedCards: [card()] });
+  expect(await commitKnowledgeBatch(db, input, currentSources)).toEqual({
+    status: 'committed',
+    graphRevision: 1,
+    streamRevision: 1,
+  });
+  expect(await commitKnowledgeBatch(db, input, currentSources)).toEqual({
+    status: 'conflict',
+    reason: 'graph-revision',
+    graphRevision: 1,
+    streamRevision: 1,
+  });
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({
+    revision: 1,
+    sourceVersions: { 'message-1': 'v1' },
+  });
+});
+
+test('a competing commit with stale revisions returns a conflict', async () => {
+  const db = await setup();
+  expect(
+    await commitKnowledgeBatch(db, batchInput({ changedCards: [card()] }), currentSources),
+  ).toEqual({ status: 'committed', graphRevision: 1, streamRevision: 1 });
+  const competing = await commitKnowledgeBatch(
+    db,
+    batchInput({ changedCards: [card({ title: 'Competing', revision: 2 })] }),
+    currentSources,
+  );
+  expect(competing).toEqual({ status: 'conflict', reason: 'graph-revision', graphRevision: 1, streamRevision: 1 });
+  expect((await getKnowledgeCard(db, 'p1', 'group'))?.title).toBe('Group');
+});
+
+test('a failing SQLite statement after a card write rolls back the whole batch', async () => {
+  const db = await setup();
+  await expect(
+    commitKnowledgeBatch(
+      db,
+      batchInput({
+        changedCards: [card()],
+        changedConnections: [connection({ toId: 'missing' })],
+      }),
+      currentSources,
+    ),
+  ).rejects.toThrow();
+  expect(await getKnowledgeCard(db, 'p1', 'group')).toBeNull();
+  expect(await getKnowledgeConnection(db, 'p1', 'link')).toBeNull();
+  expect(await getKnowledgeGraphState(db, 'p1')).toEqual({ revision: 0 });
+  expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({ revision: 0, sourceVersions: {} });
 });

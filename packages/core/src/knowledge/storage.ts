@@ -500,3 +500,174 @@ export async function writeKnowledgeStreamCheckpoint(
     [projectId, key, revision, JSON.stringify({ schemaVersion: 1, ...content }), projectId, key],
   );
 }
+
+/**
+ * Input for one atomic knowledge batch commit.
+ *
+ * The domain layer validates cards and connections before the
+ * commit. Cards must be in parent-first order: a card appears
+ * before every changed card that names it as parent. Duplicate
+ * card or connection IDs are not allowed. A missing graph or
+ * stream row counts as revision 0.
+ */
+export type KnowledgeBatchCommitInput = Readonly<{
+  projectId: string;
+  streamKey: string;
+  expectedGraphRevision: number;
+  expectedStreamRevision: number;
+  nextSourceVersions: Readonly<Record<string, string>>;
+  changedCards: readonly KnowledgeCard[];
+  changedConnections: readonly KnowledgeConnection[];
+}>;
+
+/** Result of a source recheck. Use only local SQLite scope and versions. */
+export type KnowledgeSourceCheck = Readonly<{ status: 'current' }> | Readonly<{ status: 'changed' }>;
+
+/**
+ * Recheck sources on the transaction driver. The function must
+ * use only local SQLite scope and versions. It must not perform
+ * network or model I/O.
+ */
+export type KnowledgeSourceChecker = (tx: SqlDriver) => Promise<KnowledgeSourceCheck> | KnowledgeSourceCheck;
+
+export type KnowledgeBatchCommitResult =
+  | Readonly<{ status: 'committed'; graphRevision: number; streamRevision: number }>
+  | Readonly<{
+      status: 'conflict';
+      reason: 'graph-revision' | 'stream-revision' | 'sources-changed';
+      graphRevision: number;
+      streamRevision: number;
+    }>
+  | Readonly<{
+      status: 'source-unavailable';
+      reason: 'project-missing';
+      graphRevision: number;
+      streamRevision: number;
+    }>;
+
+function requireBatchRevision(value: unknown, message: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error(message);
+  return value;
+}
+
+function validateBatchOrder(input: KnowledgeBatchCommitInput): void {
+  const cardIndex = new Map<string, number>();
+  input.changedCards.forEach((changedCard, index) => {
+    if (cardIndex.has(changedCard.id)) throw new Error('Knowledge batch has a duplicate card ID.');
+    cardIndex.set(changedCard.id, index);
+  });
+  input.changedCards.forEach((changedCard, index) => {
+    const parentIndex = changedCard.parentId === null ? undefined : cardIndex.get(changedCard.parentId);
+    if (parentIndex !== undefined && parentIndex >= index) {
+      throw new Error('Knowledge batch cards must be in parent-first order.');
+    }
+  });
+  const connectionIds = new Set<string>();
+  for (const changedConnection of input.changedConnections) {
+    if (connectionIds.has(changedConnection.id)) throw new Error('Knowledge batch has a duplicate connection ID.');
+    connectionIds.add(changedConnection.id);
+  }
+}
+
+function withoutSummary(changedCard: KnowledgeCard): Omit<KnowledgeCard, 'summary'> {
+  const { summary: _summary, ...rest } = changedCard;
+  return rest;
+}
+
+/**
+ * Compare one validated batch with stored revisions and save it
+ * in one transaction. The transaction covers the project and
+ * revision checks, the source recheck, all writes, and the
+ * stream checkpoint. A write failure throws and rolls back.
+ *
+ * Cards are written before connections. For each changed card
+ * the stored summary is re-read in the transaction and carried
+ * forward. A summary supplied by the batch is not written. The
+ * graph revision advances only when a card or connection
+ * changes. The stream revision always advances on success.
+ */
+export async function commitKnowledgeBatch(
+  db: SqlDriver,
+  input: KnowledgeBatchCommitInput,
+  checkSources: KnowledgeSourceChecker,
+): Promise<KnowledgeBatchCommitResult> {
+  if (typeof input.projectId !== 'string' || input.projectId.length === 0) {
+    throw new Error('Project ID must not be empty.');
+  }
+  if (typeof input.streamKey !== 'string' || input.streamKey.length === 0) {
+    throw new Error('Stream key must not be empty.');
+  }
+  const expectedGraphRevision = requireBatchRevision(input.expectedGraphRevision, 'Invalid expected graph revision.');
+  const expectedStreamRevision = requireBatchRevision(input.expectedStreamRevision, 'Invalid expected stream revision.');
+  validateBatchOrder(input);
+
+  return db.transaction(async (tx) => {
+    const projects = await tx.select<{ id: string }>('SELECT id FROM projects WHERE id = $1', [input.projectId]);
+    if (!projects[0]) {
+      return {
+        status: 'source-unavailable' as const,
+        reason: 'project-missing' as const,
+        graphRevision: 0,
+        streamRevision: 0,
+      };
+    }
+
+    const graph = await getKnowledgeGraphState(tx, input.projectId);
+    const stream = await getKnowledgeStreamCheckpoint(tx, input.projectId, input.streamKey);
+    if (graph.revision !== expectedGraphRevision) {
+      return {
+        status: 'conflict' as const,
+        reason: 'graph-revision' as const,
+        graphRevision: graph.revision,
+        streamRevision: stream.revision,
+      };
+    }
+    if (stream.revision !== expectedStreamRevision) {
+      return {
+        status: 'conflict' as const,
+        reason: 'stream-revision' as const,
+        graphRevision: graph.revision,
+        streamRevision: stream.revision,
+      };
+    }
+
+    const sourceCheck = await checkSources(tx);
+    if (sourceCheck.status !== 'current' && sourceCheck.status !== 'changed') {
+      throw new Error('Invalid source check result.');
+    }
+    if (sourceCheck.status === 'changed') {
+      return {
+        status: 'conflict' as const,
+        reason: 'sources-changed' as const,
+        graphRevision: graph.revision,
+        streamRevision: stream.revision,
+      };
+    }
+
+    for (const changedCard of input.changedCards) {
+      const stored = await getKnowledgeCard(tx, input.projectId, changedCard.id);
+      if (stored?.summary) {
+        await writeKnowledgeCard(tx, input.projectId, { ...withoutSummary(changedCard), summary: stored.summary });
+      } else {
+        await writeKnowledgeCard(tx, input.projectId, withoutSummary(changedCard));
+      }
+    }
+    for (const changedConnection of input.changedConnections) {
+      await writeKnowledgeConnection(tx, input.projectId, changedConnection);
+    }
+
+    const hasChanges = input.changedCards.length > 0 || input.changedConnections.length > 0;
+    const graphRevision = hasChanges ? graph.revision + 1 : graph.revision;
+    if (hasChanges) {
+      await writeKnowledgeGraphState(tx, input.projectId, { revision: graphRevision });
+    }
+
+    const streamRevision = stream.revision + 1;
+    await writeKnowledgeStreamCheckpoint(tx, input.projectId, input.streamKey, {
+      revision: streamRevision,
+      sourceVersions: input.nextSourceVersions,
+    });
+
+    return { status: 'committed' as const, graphRevision, streamRevision };
+  });
+}
