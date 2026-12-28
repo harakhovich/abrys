@@ -16,6 +16,12 @@ import {
   readContextConfig,
   readProjectContext,
   saveProjectContext as saveProjectContextCore,
+  readMemory,
+  changeMemory,
+  undoMemory,
+  undoAvailability,
+  readSnapshot,
+  type MemoryScope,
   MockProvider,
   saveEmbeddingModel,
   testEmbeddingConnection,
@@ -81,6 +87,31 @@ export function loadProjectContext(projectId: string) {
 
 export function saveProjectContext(projectId: string, instructions: string, enabled: boolean) {
   return saveProjectContextCore(ctx, { projectId, instructions, enabled });
+}
+
+export function loadMemory(scope: MemoryScope) {
+  return readMemory(ctx, scope);
+}
+
+export function loadMemoryUndo(scope: MemoryScope) {
+  return undoAvailability(ctx, scope);
+}
+
+export function undoMemoryBatch(scope: MemoryScope, expectedRevision: number) {
+  return undoMemory(ctx, scope, expectedRevision);
+}
+
+export function restoreMemoryEntry(scope: MemoryScope, id: string, expectedRevision: number) {
+  return changeMemory(ctx, scope, [{ operation: 'restore', targets: [id] }], expectedRevision);
+}
+
+export function deleteMemoryEntry(scope: MemoryScope, id: string, expectedRevision: number) {
+  return changeMemory(ctx, scope, [{ operation: 'delete', targets: [id], confirmed: true }], expectedRevision);
+}
+
+export async function loadMemoryOmissions(messageId: string) {
+  const snapshot = await readSnapshot(ctx.db, messageId);
+  return snapshot?.memory ?? null;
 }
 
 export function sourceForChat(chatId: string) {

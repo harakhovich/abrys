@@ -301,3 +301,4 @@ html[data-theme="dark"] .shiki, html[data-theme="dark"] .shiki span { color: var
 .message-source-unavailable p { margin: 4px 0 0; color: var(--fg-muted); }
 @media (prefers-reduced-motion: reduce) { .message-sources-chevron { transition: none; } }
 .search-notice { font-size: 13px; margin-block: 8px; }
+.memory-omissions ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }

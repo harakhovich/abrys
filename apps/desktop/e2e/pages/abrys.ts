@@ -199,7 +199,7 @@ export class SettingsPage {
     this.theme = page.getByTestId('theme-picker');
   }
 
-  async open(tab: 'profile' | 'models' | 'search' | 'appearance' = 'models') {
+  async open(tab: 'profile' | 'memory' | 'models' | 'search' | 'appearance' | 'updates' = 'models') {
     if (new URL(this.page.url()).pathname !== '/settings') {
       await this.page.getByTestId('profile-menu-trigger').click();
       await this.page.getByTestId('open-settings').click();

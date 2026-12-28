@@ -144,5 +144,32 @@ A batch that deletes an entry creates no undo record. It also discards
 the previous undo record for the scope. Undo never retains the text of a
 permanently deleted entry. Removing a project discards its undo record.
 
+## T6 User Controls
+
+One shared `MemoryView` inspects one scope. Settings opens it for
+application memory. The project header opens it for that project. It is
+separate from the blank Project Context editor. It shows the scope,
+revision, `context`, `content`, status, category, and source message ID
+when present. It never loads source message text. Deleted entries are
+not shown. A native status filter separates active and archived entries.
+
+The view offers undo only when `undoAvailability` returns the displayed
+revision. Restore and permanent deletion also use the displayed revision.
+A stale revision rejects the action, refreshes the list, and shows an
+error. Undo and restore return focus to a stable entry or heading after
+refresh. Deletion opens a native dialog that shows the scope, context,
+content, and status before confirmation. Cancel preserves the entry.
+Confirmation calls the core API with `confirmed: true`. On error the
+dialog closes, the list refreshes, and the user can try again.
+
+The view does not edit entries. It does not activate model writes. It
+does not add a legacy Memory tab.
+
+Abrys sets `memoryOmitted` in the answer metadata when entries do not fit.
+Only these answers show **Memory omissions**. The view calls `readSnapshot`
+when the user opens the disclosure. The
+disclosure shows scope, revision, entry ID, token estimate, and reason.
+It never copies entry text. It makes no query for closed messages.
+
 ---
 Related: [[Projects — Model]] · [[Memory Tab]] · [[Compaction]] · [[Schema — Projects and Memory]] · ↑ [[Home]]
