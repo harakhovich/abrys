@@ -210,6 +210,7 @@ The default app is `apps/desktop/src-tauri/target/release/bundle/macos/Abrys.app
 
 - [Design specification](docs/design/Home.md) — product behavior and architecture rules
 - [Component inventory](docs/design/UX/Component%20Inventory.md) — shared UI components and styles
+- [Learning principles](docs/design/Learning%20Principles.md) — research, tutor behavior, and evaluation
 - [Local inference roadmap](docs/roadmap/Local%20Inference.md) — planned MLX support
 - [Implementation deviations](docs/DEVIATIONS.md)
 - [Architecture](ARCHITECTURE.md) · [UI contracts](DESIGN.md) · [Contributing](CONTRIBUTING.md)

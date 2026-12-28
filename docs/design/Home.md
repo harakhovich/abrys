@@ -13,7 +13,7 @@ updated: 2026-12-19
 This directory is the **current product and design specification**. It documents what the app does and why. For user-facing instructions, start with the repository [README](../../README.md). For contribution rules, see [CONTRIBUTING.md](../../CONTRIBUTING.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 ## Vision
-[[Mission and Principles]] · [[MVP Non-Goals]]
+[[Mission and Principles]] · [[Learning Principles]] · [[MVP Non-Goals]]
 
 ## Users
 [[Personas]] · [[US-1 Project Materials]] · [[US-2 Tutor Dialogue]] · [[US-3 Message Threads]] · [[US-5 Model Selection]] · [[US-7 Interface Languages]] · [[US-8 Offline]] · [[US-9 Projects]] · [[US-11 Learning Without Documents]] · [[US-12 Rich Rendering]] · [[US-13 Local Profile]]
@@ -50,6 +50,8 @@ This directory is the **current product and design specification**. It documents
 
 ## Roadmap and Risks
 [[Roadmap]] · [[Risks]] · [Local inference (future)](../roadmap/Local%20Inference.md)
+
+[Design system study and proposal](../roadmap/Design%20System%20Study%20and%20Plan.md) · [Project memory planning record](../roadmap/Shared%20Context%20and%20Memory.md)
 
 ## Reference
 [[Glossary]]

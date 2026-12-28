@@ -14,7 +14,7 @@ Working title — **Abrys**. Default cloud model in MVP — **Azure OpenAI** ([[
 
 ## Principles
 1. **Think, don't just get answers.** Socratic guidance with questions, hints, and partial steps is optional. Give the full solution directly when the learner asks for it. → [[Tutor System Prompt]]
-2. **Thinking styles differ.** Explanations should adapt to intuition versus rigor, examples versus formulas, and top-down versus bottom-up. Explicit delivery controls are a future direction.
+2. **Start from prior knowledge.** Adjust help to the task, the learner's knowledge of the concept, and their request. See [[Learning Principles]].
 3. **Familiar interface, powerful threads.** Chat and projects follow familiar ChatGPT patterns; clarifications live in threads like in Slack. → [[Main Chat]], [[Thread Panel (Slack-style)]]
 4. **Learn even without documents.** Compaction preserves earlier discussion in a summary. See [[Compaction]] and [[US-11 Learning Without Documents]].
 5. **Explain accounting for gaps (post-MVP).** Books often assume the reader already knows everything. In the future the system will invisibly detect gaps (e.g., weak number-theory background or unfamiliar notation) and explain those spots in a bit more detail with links to the relevant topic — without grades or "recommendations" in the UI. In MVP — only an empty "known gaps" slot in the context. → [[ADR-020 Learner Model — Invisible Layer After MVP]]
