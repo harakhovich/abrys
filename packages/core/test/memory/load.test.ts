@@ -394,6 +394,32 @@ test('priorities stay disjoint with more than twelve project entries', async () 
   expect(system).not.toContain(`"id":"${appId}"`);
 });
 
+test('dropped write guidance with empty memory is not an incomplete omission', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.projectMemoryWritePrompt = 'TEST PROJECT WRITE PROMPT: ' + 'Decide what to save. '.repeat(60);
+  const project = await createProject(ctx, { title: 'Empty guidance' });
+  const chat = await createChat(ctx, { projectId: project.id });
+  const built = await buildTurnContext(ctx, {
+    threadId: chat.mainThreadId!,
+    userText: 'Empty guidance question?',
+    caps: { ...MOCK_CAPS, tools: true, contextWindow: 600, maxOutputTokens: 0 },
+    maxOutputTokens: 0,
+    pathStartId: null,
+    allowMemoryWrites: true,
+  });
+  expect(built.memory.complete).toBe(true);
+  const projectScopeDiagnostics = built.memory.scopes.find((scope) => scope.scope === 'project');
+  expect(projectScopeDiagnostics?.complete).toBe(true);
+  expect(projectScopeDiagnostics?.writeGuidanceIncluded).toBe(false);
+  expect(projectScopeDiagnostics?.included).toEqual([]);
+  expect(projectScopeDiagnostics?.omitted).toEqual([]);
+  expect(built.snapshot.dropped).toContainEqual(expect.objectContaining({
+    id: 'memory-write-instructions:project', reason: 'write_guidance',
+  }));
+  expect(built.messages.find((message) => message.role === 'system')!.content).not.toContain('MEMORY INCOMPLETE');
+  expect(built.messages.find((message) => message.role === 'system')!.content).not.toContain('TEST PROJECT WRITE PROMPT');
+});
+
 test('memory entries are escaped as JSON data', async () => {
   const ctx = testCtx(await testDb());
   await add(ctx, application, 'Use "metric" units.\nThen stop.', 'Keep \\ backslash and <tag>.');

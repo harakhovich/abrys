@@ -65,5 +65,46 @@ On each turn, load the field for the current project. Use the chat project for c
 
 The Context button in the project header opens the editor. The editor shows only the saved text. An empty field stays empty until the user enters text. Cancel discards the draft.
 
+## T4 Model Tools
+
+The primary model can call `change_project_memory` in a project. It can call
+`change_application_memory` when a trusted host supplies
+`applicationMemoryWritePrompt`. The tool arguments contain only `operations`.
+Abrys supplies the scope, project, source message, thread, and revision.
+
+The project tool accepts `add`, `update`, `merge`, and `archive`. Each operation
+needs `evidence`. The evidence must match the current user message exactly.
+The tools and `changeMemory` use the same write operation. One call writes one atomic batch.
+One changed batch increases the revision once. `add` and `update` store the
+source message ID. The model cannot send a scope, project ID, revision, source
+ID, or confirmation. The model cannot use `restore` or `delete`.
+
+Abrys runs all commit checks and the write in one transaction on the
+transaction handle. It checks the active user message and the streaming
+assistant message with its parent, the thread, the current project, the
+loaded revision, and the included entry IDs. It checks cancellation before
+and after the write, so cancellation rolls the write back. A stale revision
+or a changed project returns `conflict`. Bad arguments or evidence return
+`invalid_call`. A failed save returns `not_saved`. A successful save returns
+`applied` with the affected IDs. A duplicate returns `unchanged`.
+The direct `changeMemory` API shares the internal write and takes no source
+message ID. Only the tool commit supplies the trusted source message ID.
+
+Abrys accepts at most one memory call per turn. If a response contains multiple
+memory calls, Abrys rejects all of them. It rejects later calls in the same turn.
+Regeneration offers no memory tool. For edits, Abrys rejects evidence that
+also appears in the previous version.
+Assembly drops write guidance before any entry and records it as
+`write_guidance`, not as a memory omission. A dropped scope is not incomplete
+and gets no `MEMORY INCOMPLETE` notice. Abrys offers a tool only when that
+scope's guidance survived assembly and the scope is complete. Assembly
+reserves space for the tool schema only while it keeps the guidance. Abrys offers no tool when the model does
+not support tools.
+
+Production hosts do not set a write prompt yet. The desktop app and the CLI
+leave `projectMemoryWritePrompt` and `applicationMemoryWritePrompt` absent.
+Tests set a prompt to enable a tool. Set a trusted prompt only after T6 and
+T7 pass. Memory loading does not depend on a write prompt.
+
 ---
 Related: [[Projects — Model]] · [[Memory Tab]] · [[Compaction]] · [[Schema — Projects and Memory]] · ↑ [[Home]]

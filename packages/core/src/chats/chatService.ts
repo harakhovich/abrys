@@ -30,6 +30,7 @@ import { saveSnapshot } from '../context/snapshot';
 import { chatWithSearch, WEB_SEARCH_INSTRUCTIONS, type SearchNotice, type SearchPhase } from '../web/chatWithSearch';
 import type { WebSource } from '../web/search';
 import { checkSearchToolSupport } from '../web/toolCapability';
+import { createMemoryTools } from '../memory/tools';
 
 export type SendEvent =
   | { type: 'started'; userMessageId: string; assistantMessageId: string; threadId: string }
@@ -156,6 +157,7 @@ export async function* sendMessage(
     userText: input.text,
     pathStartId: parentId,
     turnMessageId: user.id,
+    allowMemoryWrites: true,
     ...(input.styleOp ? { styleOp: input.styleOp } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
   });
@@ -199,6 +201,7 @@ export async function* regenerate(
     userText: parent.content,
     pathStartId: parent.parentId,
     turnMessageId: parent.id,
+    allowMemoryWrites: false,
     ...(input.styleOp ? { styleOp: input.styleOp } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
   });
@@ -247,6 +250,8 @@ export async function* editUserMessage(
     userText: input.text,
     pathStartId: original.parentId,
     turnMessageId: user.id,
+    allowMemoryWrites: true,
+    previousContent: original.content,
     ...(input.signal ? { signal: input.signal } : {}),
   });
 }
@@ -261,11 +266,14 @@ async function* streamInto(
     userText: string;
     pathStartId: string | null;
     turnMessageId: string;
+    allowMemoryWrites: boolean;
+    /** Previous version content for an edit. Absent for new turns. */
+    previousContent?: string;
     styleOp?: StyleOp | null;
     signal?: AbortSignal;
   },
 ): AsyncGenerator<SendEvent> {
-  const readCurrentProject = async () => (await resolveEffectiveProject(ctx, input.threadId)).projectId;
+  const readCurrentProject = async () => (await resolveEffectiveProject(ctx.db, input.threadId)).projectId;
   const projectId = input.originalProjectId;
   const checkProject = async (resolved?: Resolved): Promise<SendEvent | null> => {
     try {
@@ -352,6 +360,7 @@ async function* streamInto(
         : Math.min(resolved.params.maxOutputTokens, resolved.caps.maxOutputTokens),
       pathStartId: input.pathStartId,
       turnMessageId: input.turnMessageId,
+      allowMemoryWrites: input.allowMemoryWrites,
       ...(input.styleOp ? { styleOp: input.styleOp } : {}),
     });
   } catch (e) {
@@ -383,6 +392,13 @@ async function* streamInto(
   };
 
   const temperature = resolved.caps.reasoning ? undefined : resolved.params.temperature;
+  const memoryTools = input.allowMemoryWrites && supported ? createMemoryTools(ctx, assembled.memory, {
+    expectedProjectId: projectId,
+    threadId: input.threadId,
+    turnMessageId: input.turnMessageId,
+    assistantId: input.assistantId,
+    ...(input.previousContent !== undefined ? { previousContent: input.previousContent } : {}),
+  }) : undefined;
   // Recheck the project before each provider round. A move after
   // buildTurnContext must stop further calls.
   const verifyProject = async () => {
@@ -401,7 +417,7 @@ async function* streamInto(
     metadata: { task: 'tutor', chatId: input.chatId, threadId: input.threadId },
   }, search, assembled.scope.book && supported
     ? bookTools(ctx, assembled.scope.book, input.chatId, input.threadId, assembled.passages, assembled.isMainBookChat) : undefined,
-  assembled.scope.book && supported ? bookDefinitionsFor(assembled.isMainBookChat) : undefined, verifyProject)) {
+  assembled.scope.book && supported ? bookDefinitionsFor(assembled.isMainBookChat) : undefined, verifyProject, memoryTools)) {
     if (chunk.type === 'phase') { yield chunk; continue; }
     if (chunk.type === 'search_notice') { searchNotices.push(chunk.notice); yield chunk; continue; }
     if (chunk.type === 'sources') { sources = chunk.sources; yield chunk; continue; }
