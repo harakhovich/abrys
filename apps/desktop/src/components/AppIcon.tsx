@@ -15,7 +15,6 @@ const paths: Record<IconName, string> = {
   plus: 'M12 5v14M5 12h14',
   compose: 'M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M15 3l6 6M9 15l1-5L18 2a2.8 2.8 0 0 1 4 4l-8 8z',
   search: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
-  map: 'M9 3 3 5v16l6-2 6 2 6-2V3l-6 2zM9 3v16M15 5v16',
   settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z',
   theme: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9',
   chevron: 'm8 14 4-4 4 4',

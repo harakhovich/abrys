@@ -16,7 +16,7 @@ export interface ChatMessage { role: Role; content: string }
 
 export type TaskKind =
   | 'tutor' | 'thread' | 'summary' | 'compact' | 'knowledge_note'
-  | 'memory_extract' | 'map_extract' | 'where_else' | 'title';
+  | 'memory_extract' | 'where_else' | 'title';
 
 export type ProviderKind = 'azure_openai' | 'openai_compatible' | 'mock';   // later: 'mlx', 'anthropic', 'openai', ...
 

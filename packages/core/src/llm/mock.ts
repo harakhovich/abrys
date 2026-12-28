@@ -76,10 +76,6 @@ export class MockProvider implements LLMProvider {
       const { question } = JSON.parse(last) as { question: string };
       return question.replace(/\s+/g, ' ').trim().slice(0, 48);
     }
-    if (task === 'map_extract') {
-      if (last.includes('[[bad-json]]')) return '{';
-      return JSON.stringify({ concepts: [{ slug: 'homomorphism', label: 'Homomorphism', edges: [] }] });
-    }
     if (this.opts.script === 'tutor') return `A useful next step: ${last.slice(0, 180)}`;
     return `Echo: ${last}`;
   }

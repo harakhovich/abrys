@@ -8,7 +8,7 @@ Abrys supports self-directed study. The learner studies by follow-up questions, 
 
 | Tier | Count | Role |
 |---|---|---|
-| [S — Foundational / Must-Use](#tier-s--foundational--must-use) | 27 | Core evidence for tutor behavior, reading, threads, and the knowledge map |
+| [S — Foundational / Must-Use](#tier-s--foundational--must-use) | 27 | Core evidence for tutor behavior, reading, and threads |
 | [A — High Value](#tier-a--high-value) | 23 | Strong support for specific design choices |
 | [B — Supporting & Contextual](#tier-b--supporting--contextual) | 26 | Background; some items sit outside the main product loop |
 | [C — Red Flags & Retracted Sources](#tier-c--red-flags--retracted-sources-do-not-use-as-positive-evidence) | 5 | Do not use as positive evidence |
@@ -23,7 +23,7 @@ Abrys supports self-directed study. The learner studies by follow-up questions, 
 
 ## Tier S — Foundational / Must-Use
 
-These 27 sources are the core evidence for Abrys. Use them first when you design tutor behavior, reading, threads, and the knowledge map.
+These 27 sources are the core evidence for Abrys. Use them first when you design tutor behavior, reading, and threads.
 
 ### [Improving Students' Learning With Effective Learning Techniques: Promising Directions From Cognitive and Educational Psychology](https://doi.org/10.1177/1529100612453266)
 
@@ -119,7 +119,7 @@ John C. Nesbit, Olusola O. Adesope. 2006. *Review of Educational Research*. DOI:
 
 **Why it matters:** Building a concept map oneself has a large effect (d ≈ 0.82). Viewing a ready-made map has about half that effect (d ≈ 0.37). The result is directly relevant to spatial organization of knowledge.
 
-**Useful for Abrys:** The knowledge map must be co-constructed with the learner. It must not be only auto-generated.
+**Useful for Abrys:** When the tutor shows connections between ideas, let the learner build or check them. Do not present them as only auto-generated.
 
 ### [Cognitive Offloading](https://doi.org/10.1016/j.tics.2016.07.002)
 
@@ -157,9 +157,9 @@ Michelene T. H. Chi, Miriam Bassok, Matthew W. Lewis, Peter Reimann, Robert Glas
 
 James M. Clark, Allan Paivio. 1991. *Educational Psychology Review*. DOI: `10.1007/bf01320076`.
 
-**Why it matters:** Joint verbal and visuospatial coding reliably improves memory and understanding of abstract concepts. Dual coding uses a verbal code and a spatial code. The result matters for spatial thinking and for the knowledge map.
+**Why it matters:** Joint verbal and visuospatial coding reliably improves memory and understanding of abstract concepts. Dual coding uses a verbal code and a spatial code. The result matters for spatial thinking.
 
-**Useful for Abrys:** Offer a diagram or a map node for an abstract concept.
+**Useful for Abrys:** Offer a diagram for an abstract concept.
 
 ### [States of Curiosity Modulate Hippocampus-Dependent Learning via the Dopaminergic Circuit](https://doi.org/10.1016/j.neuron.2014.08.060)
 
@@ -231,7 +231,7 @@ Ulrike Cress, Joachim Kimmerle (Leibniz-Institut für Wissensmedien — IWM Tüb
 
 **Why it matters:** Productive work with AI is possible as co-construction through cognitive conflict and external artifacts such as notes and maps, if the learner keeps epistemic agency. Cress at IWM describes knowledge co-construction with AI, epistemic agency, and external artifacts.
 
-**Useful for Abrys:** Use this theory for the combination of chat, threads, and the knowledge map.
+**Useful for Abrys:** Use this theory for the combination of chat and threads.
 
 ### [¿Cómo aprendemos? Una aproximación científica al aprendizaje y la enseñanza](https://science-teaching.org/es/libros/libro-como-aprendemos) `ES`
 

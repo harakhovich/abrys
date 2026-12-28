@@ -106,7 +106,6 @@ That loop is the product. Everything else supports it.
 - Mermaid diagrams, Vega-Lite charts, and function plots rendered locally with strict security settings.
 - Streaming answers with a readable display queue and safe rendering of unfinished blocks.
 - Message versions for edits and regenerations.
-- A knowledge map that extracts concepts from a lesson and lets you confirm or reject them.
 - Interface languages: English, Russian, and Czech; light, dark, and system themes.
 
 ## Status

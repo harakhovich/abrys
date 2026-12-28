@@ -22,7 +22,7 @@ updated: 2026-11-11
 ```
 - **Actions** appear on hover/focus (for the last answer they are always visible) — [[Message Actions]].
 - **⋯ menu** contains message deletion; in the main chat also "Discuss separately". No pin, X, or separate trash bin in the panel.
-- **Source chips**: materials (`p. N · title`), knowledge notes ("from chat …"), map. Click — open source with highlight ([[Citations and Sources]]).
+- **Source chips**: materials (`p. N · title`), knowledge notes ("from chat …"). Click — open source with highlight ([[Citations and Sources]]).
 - **Thread button** on the right — [[Thread Button on Message]].
 - **Anchor highlighting**: fragments with threads — subtle underline `--anchor-highlight` on message hover; open thread — filled highlight.
 - **Badges**: "Stopped", "Error — Retry", "No network — Retry", model badge on hover over timestamp.

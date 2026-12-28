@@ -19,9 +19,9 @@ Working title — **Abrys**. Default cloud model in MVP — **Azure OpenAI** ([[
 4. **Learn even without documents.** Compaction preserves earlier discussion in a summary. See [[Compaction]] and [[US-11 Learning Without Documents]].
 5. **Explain accounting for gaps (post-MVP).** Books often assume the reader already knows everything. In the future the system will invisibly detect gaps (e.g., weak number-theory background or unfamiliar notation) and explain those spots in a bit more detail with links to the relevant topic — without grades or "recommendations" in the UI. In MVP — only an empty "known gaps" slot in the context. → [[ADR-020 Learner Model — Invisible Layer After MVP]]
 6. **Don't overload the model.** Context is assembled in layers with a token budget. → [[Context Manager]]
-7. **Connections across domains.** Knowledge map: ℤ/nℤ ≈ modular arithmetic, Fermat's little theorem ⊂ Lagrange's theorem. → [[Map Edge Types]]
+7. **Connections across domains.** Show connections between ideas, for example ℤ/nℤ ≈ modular arithmetic and Fermat's little theorem ⊂ Lagrange's theorem.
 8. **Local-first.** All learning logic and data stays on-device (SQLite). A remote backend is future work; its scope and privacy model are not decided. → [[ADR-013 Local Profile in MVP, Accounts in 2.0]]
-9. **Honesty about unverified content.** AI-generated concepts, links, and mastery estimates are marked and editable. → [[ADR-010 Unverified AI Concepts]]
+9. **Honesty about unverified content.** Distinguish model suggestions from verified information.
 
 ---
 Related: [[MVP Non-Goals]] · [[Personas]] · [[Thread Panel (Slack-style)]] · [[Context Manager]] · [[ADR-011 BYOK and Local Data]] · ↑ [[Home]]

@@ -102,6 +102,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../../../../packages/core/migrations/0015_project_context_enabled.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 16,
+            description: "remove knowledge map",
+            sql: include_str!("../../../../packages/core/migrations/0016_remove_knowledge_map.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

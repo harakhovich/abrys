@@ -9,7 +9,7 @@ updated: 2026-12-19
 
 **Current product**
 
-- Local-first desktop app: local profile, projects, materials and reader, chats, threads, context and compaction, documents from chat, rich rendering, knowledge map.
+- Local-first desktop app: local profile, projects, materials and reader, chats, threads, context and compaction, documents from chat, and rich rendering.
 - Models: Azure OpenAI by default, any OpenAI-compatible endpoint, optional Tavily web search.
 - Platforms: macOS installer is built in CI. Windows and Linux build from source.
 

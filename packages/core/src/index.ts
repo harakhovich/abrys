@@ -73,15 +73,6 @@ export { hybridSearch, indexChunkVector, type SearchHit } from './search/hybrid'
 export { parseCitations, saveCitations } from './search/citations';
 export { encodeVec, decodeVec, cosine, knn } from './search/vectors';
 export {
-  parseMapExtract,
-  applyMapExtract,
-  setConceptVerification,
-  listConcepts,
-  listMaps,
-  ensureSeedMap,
-} from './map/extract';
-
-export {
   assembleContext,
   inputBudget,
   ContextTooSmallError,

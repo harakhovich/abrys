@@ -73,7 +73,6 @@ export interface ChatRow {
   provider_override: string | null;
   model_override: string | null;
   forked_from_message_id: string | null;
-  concept_id: string | null;
   unread_count?: number;
   last_read_at: string | null;
   last_activity_at: string;
@@ -93,7 +92,6 @@ export function mapChat(r: ChatRow): Chat {
     providerOverride: r.provider_override,
     modelOverride: r.model_override,
     forkedFromMessageId: r.forked_from_message_id,
-    conceptId: r.concept_id,
     unreadCount: r.unread_count ?? 0,
     lastReadAt: r.last_read_at,
     lastActivityAt: r.last_activity_at,

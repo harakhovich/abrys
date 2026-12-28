@@ -66,6 +66,9 @@ test('migrations apply to an empty database and are idempotent', async () => {
   await migrate(db, steps);
   const versions = await db.select<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
   expect(versions.map((v) => v.version)).toEqual(steps.map((s) => s.version));
+  expect(versions.at(-1)?.version).toBe(16);
+  expect(await db.select("SELECT name FROM sqlite_master WHERE name IN ('concept_maps','concepts','concept_edges','concept_sources','thread_concepts')")).toEqual([]);
+  expect((await db.select<{ name: string }>('PRAGMA table_info(chats)')).some((c) => c.name === 'concept_id')).toBe(false);
   const profileCols = await db.select<{ name: string }>('PRAGMA table_info(learner_profile)');
   expect(profileCols.some((c) => c.name === 'remote_account_id')).toBe(true);
   await db.execute(
@@ -186,4 +189,77 @@ test('book title migration refreshes recognizable defaults and retains custom ti
   expect(await db.select('SELECT title,title_source FROM chats ORDER BY id')).toEqual([
     { title: 'A book', title_source: 'auto' }, { title: 'My question', title_source: 'user' },
   ]);
+});
+
+test('knowledge map removal blocks on user-created linked data, then preserves chats, threads, and messages', async () => {
+  const db = bunSqliteDriver(':memory:');
+  const steps = await loadMigrations();
+  await migrate(db, steps.filter((step) => step.version <= 15));
+  const now = '2026-01-01T00:00:00.000Z';
+  await db.execute("INSERT INTO projects(id,title,created_at,updated_at) VALUES('p','project',$1,$1)", [now]);
+  await db.execute("INSERT INTO materials(id,project_id,kind,title,status,created_at,updated_at) VALUES('book','p','text','notes','ready',$1,$1)", [now]);
+  await db.execute("INSERT INTO chunks(id,material_id,project_id,ord,page_start,page_end,char_start,char_end,text,token_count) VALUES(1,'book','p',0,1,1,0,5,'group',1)");
+  await db.execute("INSERT INTO concept_maps(id,title,domain,source,created_at) VALUES('seed-map','Algebra','algebra','seed',$1),('extracted-map','Extracted','general','extracted',$1)", [now]);
+  await db.execute(`INSERT INTO concepts(id,map_id,slug,label_json,verification,created_at) VALUES
+    ('seed-group','seed-map','group','{"en":"Group"}','seed',$1),
+    ('seed-ring','seed-map','ring','{"en":"Ring"}','seed',$1),
+    ('homo','extracted-map','homomorphism','{"en":"Homomorphism"}','unverified',$1),
+    ('verified-con','extracted-map','verified-con','{"en":"Verified"}','verified',$1)`, [now]);
+  await db.execute(`INSERT INTO concept_edges(id,map_id,src_id,dst_id,type,verification,created_at) VALUES
+    ('seed-edge','seed-map','seed-group','seed-ring','prerequisite_of','seed',$1),
+    ('user-edge','extracted-map','homo','seed-ring','used_in','unverified',$1)`, [now]);
+  await db.execute("INSERT INTO chats(id,project_id,title,concept_id,last_activity_at,created_at,updated_at) VALUES('c','p','Chat','homo',$1,$1,$1)", [now]);
+  await db.execute("INSERT INTO threads(id,chat_id,kind,created_at,updated_at) VALUES('t','c','main',$1,$1)", [now]);
+  await db.execute("INSERT INTO messages(id,thread_id,role,content,created_at) VALUES('m1','t','user','Define a group.',$1),('m2','t','assistant','A group has an identity.',$1)", [now]);
+  await db.execute("INSERT INTO concept_sources(concept_id,chunk_id) VALUES('homo',1)");
+  await db.execute("INSERT INTO thread_concepts(thread_id,concept_id) VALUES('t','homo')");
+
+  await expect(migrate(db, steps)).rejects.toThrow(/CHECK/i);
+  expect(await db.select<{ n: number }>('SELECT count(*) AS n FROM concepts')).toEqual([{ n: 4 }]);
+  expect(await db.select<{ concept_id: string | null }>('SELECT concept_id FROM chats')).toEqual([{ concept_id: 'homo' }]);
+  expect(await db.select<{ content: string }>('SELECT content FROM messages ORDER BY id')).toEqual([
+    { content: 'Define a group.' }, { content: 'A group has an identity.' },
+  ]);
+
+  // Simulate a client that obtained consent and cleared only non-seed and linked rows.
+  await db.execute('DELETE FROM thread_concepts');
+  await db.execute('DELETE FROM concept_sources');
+  await db.execute("DELETE FROM concept_edges WHERE verification <> 'seed'");
+  await db.execute("DELETE FROM concepts WHERE verification <> 'seed'");
+  await db.execute("DELETE FROM concept_maps WHERE source <> 'seed'");
+  await db.execute('UPDATE chats SET concept_id = NULL');
+  await migrate(db, steps);
+  await migrate(db, steps);
+
+  expect(await db.select("SELECT name FROM sqlite_master WHERE name IN ('concept_maps','concepts','concept_edges','concept_sources','thread_concepts')")).toEqual([]);
+  expect((await db.select<{ name: string }>('PRAGMA table_info(chats)')).some((c) => c.name === 'concept_id')).toBe(false);
+  expect(await db.select('PRAGMA foreign_key_check')).toEqual([]);
+  expect(await db.select<{ id: string; title: string }>('SELECT id, title FROM chats')).toEqual([{ id: 'c', title: 'Chat' }]);
+  expect(await db.select<{ id: string; chat_id: string }>('SELECT id, chat_id FROM threads')).toEqual([{ id: 't', chat_id: 'c' }]);
+  expect(await db.select<{ content: string }>('SELECT content FROM messages ORDER BY id')).toEqual([
+    { content: 'Define a group.' }, { content: 'A group has an identity.' },
+  ]);
+  expect(await db.select<{ id: number }>('SELECT id FROM chunks')).toEqual([{ id: 1 }]);
+  expect(await db.select<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').then((rows) => rows.at(-1))).toEqual({ version: 16 });
+});
+
+test('knowledge map removal upgrades untouched seed data without clearing it first', async () => {
+  const db = bunSqliteDriver(':memory:');
+  const steps = await loadMigrations();
+  await migrate(db, steps.filter((step) => step.version <= 15));
+  const now = '2026-01-01T00:00:00.000Z';
+  await db.execute("INSERT INTO concept_maps(id,title,domain,source,created_at) VALUES('seed-map','Algebra','algebra','seed',$1)", [now]);
+  await db.execute(`INSERT INTO concepts(id,map_id,slug,label_json,verification,created_at) VALUES
+    ('seed-group','seed-map','group','{"en":"Group"}','seed',$1),
+    ('seed-ring','seed-map','ring','{"en":"Ring"}','seed',$1)`, [now]);
+  await db.execute("INSERT INTO concept_edges(id,map_id,src_id,dst_id,type,verification,created_at) VALUES('seed-edge','seed-map','seed-group','seed-ring','prerequisite_of','seed',$1)", [now]);
+  await db.execute("INSERT INTO chats(id,title,last_activity_at,created_at,updated_at) VALUES('c','Chat',$1,$1,$1)", [now]);
+  await db.execute("INSERT INTO threads(id,chat_id,kind,created_at,updated_at) VALUES('t','c','main',$1,$1)", [now]);
+  await db.execute("INSERT INTO messages(id,thread_id,role,content,created_at) VALUES('m1','t','user','Hello',$1)", [now]);
+
+  await migrate(db, steps);
+
+  expect(await db.select("SELECT name FROM sqlite_master WHERE name IN ('concept_maps','concepts','concept_edges','concept_sources','thread_concepts')")).toEqual([]);
+  expect(await db.select('PRAGMA foreign_key_check')).toEqual([]);
+  expect(await db.select<{ content: string }>('SELECT content FROM messages')).toEqual([{ content: 'Hello' }]);
 });

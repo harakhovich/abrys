@@ -37,7 +37,7 @@ Initial retrieval can supply up to six passages. A search_document call can retu
 
 ## Storage and boundaries
 
-Migration 0009 rebuilds the thread constraint while preserving messages, citations, summaries, context snapshots and concept references. It separates reader state and durable source links from replaceable search chunks. Back up the database and application files before deploying. Roll back by restoring that pre-upgrade copy. Migration itself does no model work.
+Migration 0009 rebuilds the thread constraint while preserving messages, citations, summaries, and context snapshots. It separates reader state and durable source links from replaceable search chunks. Back up the database and application files before deploying. Roll back by restoring that pre-upgrade copy. Migration itself does no model work.
 
 The reader and material operations live in packages/core/src/materials. They take the existing core context and run in headless tests. The desktop app binds the storage and provider implementations. The reader components use those operations, shared ThreadFrame, ChatConversation, ChatComposer, MarkdownRenderer, controls and localized labels. The platform PDF adapter owns PDF.js and the worker. There is no API server or mobile UI in this change.
 

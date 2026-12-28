@@ -2,7 +2,7 @@
 title: "DB Schema — Overview"
 tags: [abrys, data-model]
 status: accepted
-related: ["[[Schema — Profile and Settings]]", "[[Schema — FTS and Vectors]]", "[[Schema — Projects and Memory]]", "[[Schema — Materials and Chunks]]", "[[Schema — Knowledge Map]]", "[[Schema — Chats, Threads, Messages]]", "[[Schema — Compaction and Knowledge Notes]]", "[[Schema — Providers and Models]]", "[[ADR-003 SQLite, FTS5 and Vectors in TS]]"]
+related: ["[[Schema — Profile and Settings]]", "[[Schema — FTS and Vectors]]", "[[Schema — Projects and Memory]]", "[[Schema — Materials and Chunks]]", "[[Schema — Chats, Threads, Messages]]", "[[Schema — Compaction and Knowledge Notes]]", "[[Schema — Providers and Models]]", "[[ADR-003 SQLite, FTS5 and Vectors in TS]]"]
 updated: 2026-10-30
 ---
 # DB Schema — Overview
@@ -13,8 +13,8 @@ updated: 2026-10-30
 - The desktop SQL plugin opens the connection at startup. The main window starts the SQLx migrations after it loads the localized confirmation text.
 - The browser upgrades a copy under the database lock. It saves the copy only after all migrations succeed.
 
-**`0001_init.sql`** = DDL blocks from notes in order:
-1. [[Schema — Profile and Settings]] · 2. [[Schema — FTS and Vectors]] (embedding_spaces) · 3. [[Schema — Projects and Memory]] · 4. [[Schema — Materials and Chunks]] · 5. [[Schema — Knowledge Map]] · 6. [[Schema — Chats, Threads, Messages]] · 7. [[Schema — Compaction and Knowledge Notes]] · 8. [[Schema — Providers and Models]]
+**Schema topics** (current schema, not `0001_init.sql` block order):
+1. [[Schema — Profile and Settings]] · 2. [[Schema — FTS and Vectors]] (embedding_spaces) · 3. [[Schema — Projects and Memory]] · 4. [[Schema — Materials and Chunks]] · 5. [[Schema — Chats, Threads, Messages]] · 6. [[Schema — Compaction and Knowledge Notes]] · 7. [[Schema — Providers and Models]]
 
 **`0002_fts.sql`** — FTS5 blocks from [[Schema — FTS and Vectors]].
 
@@ -32,8 +32,7 @@ erDiagram
   chats ||--o{ chat_summaries : compaction
   chats ||--o{ materials : "knowledge notes"
   messages ||--o{ context_snapshots : "what model saw"
-  concepts ||--o{ concept_edges : ""
 ```
 
 ---
-Related: [[Schema — Profile and Settings]] · [[Schema — FTS and Vectors]] · [[Schema — Projects and Memory]] · [[Schema — Materials and Chunks]] · [[Schema — Knowledge Map]] · [[Schema — Chats, Threads, Messages]] · [[Schema — Compaction and Knowledge Notes]] · [[Schema — Providers and Models]] · [[ADR-003 SQLite, FTS5 and Vectors in TS]] · ↑ [[Home]]
+Related: [[Schema — Profile and Settings]] · [[Schema — FTS and Vectors]] · [[Schema — Projects and Memory]] · [[Schema — Materials and Chunks]] · [[Schema — Chats, Threads, Messages]] · [[Schema — Compaction and Knowledge Notes]] · [[Schema — Providers and Models]] · [[ADR-003 SQLite, FTS5 and Vectors in TS]] · ↑ [[Home]]

@@ -15,7 +15,6 @@ updated: 2026-12-19
 | Project without chats | “No chats yet. Start a new chat or add an existing one.” |
 | Project without materials | “Add documents to use them in project chats.” |
 | Reader without a discussion | The document and a thread composer for the selection or page. |
-| Knowledge map without concepts | The map page with **Extract concepts**. |
 | No models | Banner above the composer: “No model is connected yet. Add one in Settings.” |
 
 ## Loading

@@ -193,7 +193,7 @@ fn migrator() -> Migrator {
 
 async fn upgrade(
     pool: &SqlitePool,
-    confirm: impl FnOnce(Option<String>) -> bool,
+    mut confirm: impl FnMut(&str, Option<String>) -> bool,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let legacy: bool = sqlx::query_scalar(
@@ -221,11 +221,46 @@ async fn upgrade(
         let locale = sqlx::query_scalar("SELECT ui_locale FROM learner_profile LIMIT 1")
             .fetch_optional(&mut *tx)
             .await?;
-        if !confirm(locale) {
+        if !confirm("upgrade.removeMemory", locale) {
             tx.rollback().await?;
             return Ok(false);
         }
         sqlx::query("DELETE FROM project_memory")
+            .execute(&mut *tx)
+            .await?;
+    }
+    let knowledge_map: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='concept_maps')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if knowledge_map
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=16)",
+        )
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(sqlx::Error::Protocol(
+            "Inconsistent migration history".into(),
+        ));
+    }
+    if knowledge_map
+        && sqlx::query_scalar::<_, bool>(include_str!(
+            "../../src/platform/knowledgeMapUserData.sql"
+        ))
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        let locale = sqlx::query_scalar("SELECT ui_locale FROM learner_profile LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
+        if !confirm("upgrade.removeKnowledgeMap", locale) {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        // Foreign keys are on: child rows cascade and chats.concept_id is set to NULL.
+        sqlx::query("DELETE FROM concept_maps")
             .execute(&mut *tx)
             .await?;
     }
@@ -262,7 +297,7 @@ pub async fn migrate_database(
         };
     }
     let mut cancelled = String::new();
-    let ready = upgrade(pool, |saved| {
+    let ready = upgrade(pool, |key, saved| {
         let catalog = match saved.as_deref().unwrap_or(&locale) {
             "ru" => include_str!("../../src/i18n/ru.json"),
             "cs" => include_str!("../../src/i18n/cs.json"),
@@ -272,7 +307,7 @@ pub async fn migrate_database(
         cancelled = strings["upgrade.cancelled"].as_str().unwrap().to_owned();
         window
             .dialog()
-            .message(strings["upgrade.removeMemory"].as_str().unwrap())
+            .message(strings[key].as_str().unwrap())
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancel)
             .blocking_show()
@@ -396,7 +431,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let pool = pool_options().connect("sqlite::memory:").await.unwrap();
             migrator().run_to(12, &pool).await.unwrap();
-            assert!(upgrade(&pool, |_| panic!("no entries to remove"))
+            assert!(upgrade(&pool, |_, _| panic!("no entries to remove"))
                 .await
                 .unwrap());
             assert_eq!(
@@ -424,7 +459,8 @@ mod tests {
                 .execute(&pool).await.unwrap();
             sqlx::query("INSERT INTO learner_profile(id,display_name,ui_locale,created_at,updated_at) VALUES('default','Ada','cs','now','now')")
                 .execute(&pool).await.unwrap();
-            assert!(!upgrade(&pool, |locale| {
+            assert!(!upgrade(&pool, |key, locale| {
+                assert_eq!(key, "upgrade.removeMemory");
                 assert_eq!(locale.as_deref(), Some("cs"));
                 false
             })
@@ -435,7 +471,7 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
-            assert!(upgrade(&pool, |_| true).await.is_err());
+            assert!(upgrade(&pool, |_, _| true).await.is_err());
             assert_eq!(
                 sqlx::query_scalar::<_, String>("SELECT content FROM project_memory")
                     .fetch_one(&pool)
@@ -450,8 +486,8 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
-            assert!(upgrade(&pool, |_| true).await.unwrap());
-            assert!(upgrade(&pool, |_| panic!("duplicate prompt"))
+            assert!(upgrade(&pool, |_, _| true).await.unwrap());
+            assert!(upgrade(&pool, |_, _| panic!("duplicate prompt"))
                 .await
                 .unwrap());
             assert_eq!(
@@ -471,6 +507,107 @@ mod tests {
                 .await
                 .unwrap(),
                 "\"dark\""
+            );
+        });
+    }
+
+    #[test]
+    fn seed_only_knowledge_map_does_not_require_approval() {
+        tauri::async_runtime::block_on(async {
+            let pool = pool_options().connect("sqlite::memory:").await.unwrap();
+            migrator().run_to(15, &pool).await.unwrap();
+            sqlx::query("INSERT INTO concept_maps VALUES ('seed-map','Algebra','algebra','seed',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concepts VALUES ('seed-group','seed-map','group','{\"en\":\"Group\"}','{}','[]',NULL,'seed',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concepts VALUES ('seed-ring','seed-map','ring','{\"en\":\"Ring\"}','{}','[]',NULL,'seed',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concept_edges VALUES ('seed-edge','seed-map','seed-group','seed-ring','prerequisite_of','{}','seed',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO chats (id,title,last_activity_at,created_at,updated_at) VALUES ('c','Chat','now','now','now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO threads (id,chat_id,kind,created_at,updated_at) VALUES ('t','c','main','now','now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO messages (id,thread_id,role,content,created_at) VALUES ('m1','t','user','Hello','now')")
+                .execute(&pool).await.unwrap();
+            assert!(upgrade(&pool, |_, _| panic!("seed data must not prompt")).await.unwrap());
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sqlite_master WHERE name IN ('concept_maps','concepts','concept_edges','concept_sources','thread_concepts')")
+                    .fetch_one(&pool).await.unwrap(),
+                0
+            );
+            assert_eq!(
+                sqlx::query_scalar::<_, String>("SELECT content FROM messages").fetch_one(&pool).await.unwrap(),
+                "Hello"
+            );
+        });
+    }
+
+    #[test]
+    fn knowledge_map_removal_requires_consent_and_preserves_data_on_decline() {
+        tauri::async_runtime::block_on(async {
+            let pool = pool_options().connect("sqlite::memory:").await.unwrap();
+            migrator().run_to(15, &pool).await.unwrap();
+            sqlx::query("INSERT INTO projects (id,title,created_at,updated_at) VALUES ('p','project','now','now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO materials (id,project_id,kind,title,status,created_at,updated_at) VALUES ('book','p','text','notes','ready','now','now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO chunks VALUES (1,'book','p',0,1,1,0,5,NULL,'group',1)")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concept_maps VALUES ('seed-map','Algebra','algebra','seed',NULL,'now'),('extracted-map','Extracted','general','extracted',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concepts VALUES ('seed-group','seed-map','group','{\"en\":\"Group\"}','{}','[]',NULL,'seed',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concepts VALUES ('homo','extracted-map','homomorphism','{\"en\":\"Homomorphism\"}','{}','[]',NULL,'unverified',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concept_edges VALUES ('user-edge','extracted-map','homo','seed-group','used_in','{}','unverified',NULL,'now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO chats (id,project_id,title,concept_id,last_activity_at,created_at,updated_at) VALUES ('c','p','Chat','homo','now','now','now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO threads (id,chat_id,kind,created_at,updated_at) VALUES ('t','c','main','now','now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO messages (id,thread_id,role,content,created_at) VALUES ('m1','t','user','Define a group.','now'),('m2','t','assistant','A group has an identity.','now')")
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO concept_sources VALUES ('homo',1)").execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO thread_concepts VALUES ('t','homo')").execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO learner_profile(id,display_name,ui_locale,created_at,updated_at) VALUES('default','Ada','ru','now','now')")
+                .execute(&pool).await.unwrap();
+            assert!(!upgrade(&pool, |key, locale| {
+                assert_eq!(key, "upgrade.removeKnowledgeMap");
+                assert_eq!(locale.as_deref(), Some("ru"));
+                false
+            }).await.unwrap());
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM concepts").fetch_one(&pool).await.unwrap(),
+                2
+            );
+            assert_eq!(
+                sqlx::query_scalar::<_, Option<String>>("SELECT concept_id FROM chats").fetch_one(&pool).await.unwrap(),
+                Some("homo".to_string())
+            );
+            assert!(upgrade(&pool, |key, _| {
+                assert_eq!(key, "upgrade.removeKnowledgeMap");
+                true
+            }).await.unwrap());
+            assert!(upgrade(&pool, |_, _| panic!("duplicate prompt")).await.unwrap());
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sqlite_master WHERE name IN ('concept_maps','concepts','concept_edges','concept_sources','thread_concepts')")
+                    .fetch_one(&pool).await.unwrap(),
+                0
+            );
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pragma_table_info('chats') WHERE name = 'concept_id'")
+                    .fetch_one(&pool).await.unwrap(),
+                0
+            );
+            assert!(sqlx::query("PRAGMA foreign_key_check").fetch_all(&pool).await.unwrap().is_empty());
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages").fetch_one(&pool).await.unwrap(),
+                2
+            );
+            assert_eq!(
+                sqlx::query_scalar::<_, String>("SELECT title FROM chats").fetch_one(&pool).await.unwrap(),
+                "Chat"
             );
         });
     }
@@ -509,7 +646,7 @@ mod tests {
                 pool.clone()
             };
             assert_eq!(pool.options().get_max_connections(), 1);
-            assert!(upgrade(&pool, |_| panic!("empty database")).await.unwrap());
+            assert!(upgrade(&pool, |_, _| panic!("empty database")).await.unwrap());
             assert_eq!(pool.options().get_max_lifetime(), None);
             assert_eq!(pool.options().get_idle_timeout(), None);
             assert_eq!(

@@ -2,7 +2,7 @@
 title: "Thread Type Instructions"
 tags: [abrys, prompts, threads]
 status: accepted
-related: ["[[Final Turn Template]]", "[[Where Else Is It Found]]", "[[US-3 Message Threads]]"]
+related: ["[[Final Turn Template]]", "[[US-3 Message Threads]]"]
 updated: 2026-10-31
 ---
 # Thread Type Instructions
@@ -16,8 +16,6 @@ Per user decision on 2026-10-31 instructions must not impose follow-up questions
 - `example`: "Give a worked example of the FOCUS."
 - `rigor`: "State the FOCUS precisely, including assumptions, and give a proof."
 
-Automatic new-topic instruction `newTopic` is removed. Map edges JSON is not requested in a regular thread answer.
-
 Style applies only on explicit operation:
 - `stricter`: "More rigorous: precise definitions, state assumptions, proof sketch."
 - `intuitive`: "More intuitive: analogies and mental pictures, minimal notation."
@@ -26,4 +24,4 @@ Style applies only on explicit operation:
 - `solution`: "Give the full solution step by step."
 
 ---
-Related: [[Final Turn Template]] · [[Where Else Is It Found]] · [[US-3 Message Threads]] · ↑ [[Home]]
+Related: [[Final Turn Template]] · [[US-3 Message Threads]] · ↑ [[Home]]
