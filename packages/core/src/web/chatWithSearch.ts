@@ -32,7 +32,7 @@ function bookPhaseFor(call: ToolCall): SearchPhase | null {
   return null;
 }
 
-export async function* chatWithSearch(provider: LLMProvider, request: ChatRequest, search?: WebSearch, read?: ReturnType<typeof bookTools>, bookToolDefinitions: ToolDefinition[] = bookDefinitions): AsyncGenerator<SearchChunk> {
+export async function* chatWithSearch(provider: LLMProvider, request: ChatRequest, search?: WebSearch, read?: ReturnType<typeof bookTools>, bookToolDefinitions: ToolDefinition[] = bookDefinitions, beforeProviderCall?: () => Promise<boolean>): AsyncGenerator<SearchChunk> {
   const limit = read ? BOOK_TOOL_CALLS : SEARCH_LIMITS.callsPerTurn;
   const tools = read
     ? [...bookToolDefinitions, ...(search ? [WEB_SEARCH_TOOL] : [])]
@@ -46,6 +46,10 @@ export async function* chatWithSearch(provider: LLMProvider, request: ChatReques
   try {
     for (let round = 0; round <= limit; round++) {
       request.signal?.throwIfAborted();
+      if (beforeProviderCall && !(await beforeProviderCall())) {
+        yield { type: 'done', finishReason: 'abort' };
+        return;
+      }
       const pending: ToolCall[] = [];
       let text = '';
       let done: Extract<ChatChunk, { type: 'done' }> | undefined;

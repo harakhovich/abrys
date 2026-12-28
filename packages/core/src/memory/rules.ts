@@ -19,6 +19,9 @@ const storedEntry = z.union([
 ]);
 export type MemoryEntry = z.infer<typeof storedEntry>;
 export type MemoryState = { revision: number; entries: MemoryEntry[] };
+export type ActiveMemoryEntry = MemoryEntry & { status: 'active'; context: string; content: string };
+export type ArchivedMemoryEntry = MemoryEntry & { status: 'archived'; context: string; content: string };
+export type DeletedMemoryEntry = { id: string; status: 'deleted' };
 const stored = z.object({
   revision: z.number().int().safe().nonnegative(),
   entries: z.array(storedEntry),

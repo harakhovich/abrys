@@ -5,7 +5,8 @@ export { migrate, type MigrationStep } from './db/migrate';
 export { tx } from './db/tx';
 export type { CoreCtx } from './ctx';
 export { readMemory, changeMemory, MemoryConflict } from './memory/service';
-export type { MemoryScope, MemoryState, MemoryEntry, MemoryOperation } from './memory/rules';
+export type { MemoryScope, MemoryState, MemoryEntry, MemoryOperation, ActiveMemoryEntry, ArchivedMemoryEntry, DeletedMemoryEntry } from './memory/rules';
+export type { LoadedMemoryScope, TurnMemory } from './memory/load';
 export type { FileStore } from './files/memoryFiles';
 export { memoryFileStore } from './files/memoryFiles';
 
@@ -86,6 +87,8 @@ export {
   type Item,
   type ContextSnapshot,
   type LayerId,
+  type MemoryDiagnostics,
+  type MemoryScopeDiagnostics,
   type Summarize,
   type RetrievalMode,
 } from './context/assembleContext';

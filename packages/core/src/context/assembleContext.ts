@@ -2,7 +2,7 @@ import type { MessageKind } from '../domain/types';
 import type { ChatMessage, ModelCapabilities } from '../llm/types';
 import { estimateTokens } from './tokens';
 
-export type LayerId = 'system' | 'instructions' | 'summaries' | 'branch' | 'context' | 'path' | 'retrieved' | 'turn';
+export type LayerId = 'system' | 'instructions' | 'memory' | 'summaries' | 'branch' | 'context' | 'path' | 'retrieved' | 'turn';
 export type RetrievalMode = 'hybrid' | 'fts-only' | 'none';
 
 export interface Item {
@@ -29,7 +29,22 @@ export interface DroppedItem {
   id: string;
   layer: LayerId;
   tokens: number;
-  reason: 'low_relevance' | 'summary_overflow' | 'inherited_overflow' | 'compacted' | 'fts_only';
+  reason: 'low_relevance' | 'summary_overflow' | 'inherited_overflow' | 'compacted' | 'fts_only' | 'memory_overflow';
+}
+
+export interface MemoryScopeDiagnostics {
+  scope: 'application' | 'project';
+  projectId?: string;
+  revision: number;
+  complete: boolean;
+  included: Array<{ id: string; tokens: number }>;
+  omitted: Array<{ id: string; tokens: number; reason: 'memory_overflow' }>;
+}
+
+export interface MemoryDiagnostics {
+  projectId: string | null;
+  scopes: MemoryScopeDiagnostics[];
+  complete: boolean;
 }
 
 export interface ContextSnapshot {
@@ -40,7 +55,11 @@ export interface ContextSnapshot {
   retrieval: RetrievalMode;
   layers: Array<{ layer: LayerId; items: Array<{ id: string; tokens: number; pinned: boolean }> }>;
   dropped: DroppedItem[];
+  memory?: MemoryDiagnostics;
 }
+
+export const MEMORY_INCOMPLETE_NOTICE =
+  'MEMORY INCOMPLETE: Some active memory entries were omitted because they did not fit in the context budget. Do not claim that no other memory rule exists.';
 
 export class ContextTooSmallError extends Error {
   constructor(
@@ -54,7 +73,7 @@ export class ContextTooSmallError extends Error {
 
 export type Summarize = (block: Item[]) => Promise<Item>;
 
-const ORDER: LayerId[] = ['system', 'instructions', 'summaries', 'branch', 'context', 'path', 'retrieved', 'turn'];
+const ORDER: LayerId[] = ['system', 'instructions', 'memory', 'summaries', 'branch', 'context', 'path', 'retrieved', 'turn'];
 const KEEP_RECENT = 6;
 
 export function inputBudget(b: BudgetInput): number {
@@ -105,12 +124,28 @@ export async function assembleContext(
     return true;
   };
 
+  // Drop passages first, then whole memory entries, then summaries.
+  // Priorities assigned by the loader drop the last application entry
+  // first, then earlier application entries, then the last project entry
+  // first. Add the pinned incomplete notice once, with the first memory
+  // drop, so later drops account for its tokens. dropLowest skips pinned
+  // items, so the notice stays.
   for (const [layer, reason] of [
     ['retrieved', 'low_relevance'],
+    ['memory', 'memory_overflow'],
     ['summaries', 'summary_overflow'],
   ] as const) {
     while (total(items) > limit && dropLowest(layer, reason)) {
-      /* keep dropping whole items */
+      if (layer === 'memory' && !items.some((i) => i.id === 'memory-incomplete')) {
+        items.push({
+          id: 'memory-incomplete',
+          layer: 'memory',
+          role: 'system',
+          content: MEMORY_INCOMPLETE_NOTICE,
+          pinned: true,
+          priority: 999,
+        });
+      }
     }
   }
 
@@ -187,7 +222,7 @@ export async function assembleContext(
 
 /** The stable prefix contains the system instructions and message path. */
 function mergeForPrefix(items: Item[]): ChatMessage[] {
-  const sys = items.filter((i) => i.layer === 'system' || i.layer === 'instructions');
+  const sys = items.filter((i) => i.layer === 'system' || i.layer === 'instructions' || i.layer === 'memory');
   const path = items.filter((i) => i.layer === 'path');
   const summaries = items.filter((i) => i.layer === 'summaries');
   const retrieved = items.filter((i) => i.layer === 'retrieved');

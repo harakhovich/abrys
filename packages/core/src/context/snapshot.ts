@@ -12,6 +12,7 @@ export async function saveSnapshot(
     retrieval: snapshot.retrieval,
     layers: snapshot.layers,
     dropped: snapshot.dropped,
+    ...(snapshot.memory ? { memory: snapshot.memory } : {}),
   });
   await db.execute(
     `INSERT INTO context_snapshots (message_id, model, budget_input, reserve_output, used_tokens, layers_json, dropped_json, compacted, created_at)
@@ -46,7 +47,7 @@ export async function readSnapshot(db: SqlDriver, messageId: string): Promise<Co
   ]);
   const row = rows[0];
   if (!row) return null;
-  const parsed = JSON.parse(row.layers_json) as Pick<ContextSnapshot, 'retrieval' | 'layers' | 'dropped'>;
+  const parsed = JSON.parse(row.layers_json) as Pick<ContextSnapshot, 'retrieval' | 'layers' | 'dropped'> & { memory?: ContextSnapshot['memory'] };
   return {
     budgetInput: row.budget_input,
     reserveOutput: row.reserve_output,
@@ -55,5 +56,6 @@ export async function readSnapshot(db: SqlDriver, messageId: string): Promise<Co
     retrieval: parsed.retrieval,
     layers: parsed.layers,
     dropped: parsed.dropped,
+    ...(parsed.memory ? { memory: parsed.memory } : {}),
   };
 }

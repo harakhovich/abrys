@@ -11,6 +11,13 @@ export async function getThread(db: SqlDriver, id: string): Promise<Thread | nul
   return rows[0] ? mapThread(rows[0]) : null;
 }
 
+export async function getDocumentProjectId(db: SqlDriver, id: string): Promise<string | null> {
+  const [row] = await db.select<{ document_project_id: string | null }>(
+    'SELECT document_project_id FROM threads WHERE id = $1', [id],
+  );
+  return row?.document_project_id ?? null;
+}
+
 export async function getMainThread(db: SqlDriver, chatId: string): Promise<Thread | null> {
   const rows = await db.select<ThreadRow>(`SELECT ${COLS} FROM threads WHERE chat_id = $1 AND kind = 'main'`, [chatId]);
   return rows[0] ? mapThread(rows[0]) : null;
