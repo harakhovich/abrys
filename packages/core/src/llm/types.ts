@@ -15,7 +15,6 @@ export type TaskKind =
   | 'document_plan'
   | 'document_write'
   | 'memory_extract'
-  | 'map_extract'
   | 'where_else'
   | 'title';
 

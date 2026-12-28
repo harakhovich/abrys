@@ -47,7 +47,6 @@ export interface Chat {
   providerOverride: string | null;
   modelOverride: string | null;
   forkedFromMessageId: string | null;
-  conceptId: string | null;
   unreadCount: number;
   lastReadAt: string | null;
   lastActivityAt: string;

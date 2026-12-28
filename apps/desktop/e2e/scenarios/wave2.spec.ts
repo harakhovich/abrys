@@ -127,19 +127,3 @@ test('Given a removed file, when the learner undoes, then the material comes bac
   await page.getByTestId('undo-delete').click();
   await expect(page.getByTestId('material-status')).toHaveText('Ready');
 });
-
-test('Given the knowledge map, when concepts are extracted, then an unverified concept can be confirmed', async ({
-  page,
-}) => {
-  const app = new AbrysApp(page);
-  await app.startPractice();
-  await page.getByTestId('open-map').click();
-  await expect(page.getByTestId('concept-node').filter({ hasText: 'Group' })).toBeVisible();
-  await page.getByTestId('extract-concepts').click();
-  const node = page.getByTestId('concept-node').filter({ hasText: 'Homomorphism' });
-  await expect(node).toHaveAttribute('data-verification', 'unverified');
-  await node.getByTestId('confirm-concept').click();
-  await expect(node).toHaveAttribute('data-verification', 'verified');
-  await page.getByTestId('extract-bad').click();
-  await expect(page.getByTestId('map-skipped')).toBeVisible();
-});

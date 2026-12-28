@@ -20,7 +20,7 @@ MVP requirements so new providers (Anthropic, OpenAI, MLX) can be added **withou
 |---|---|---|
 | `chat` | `tutor` (main chat) | Azure · chat-deployment |
 | `thread` | `thread` | = `chat` |
-| `fast` (compaction and background) | `summary`, `compact`, `knowledge_note`, `memory_extract`, `title`, `map_extract`, `where_else` | Azure · fast-deployment (cheap model); if not set — `chat` |
+| `fast` (compaction and background) | `summary`, `compact`, `knowledge_note`, `memory_extract`, `title`, `where_else` | Azure · fast-deployment (cheap model); if not set — `chat` |
 | `embedding` | indexing and search | Azure · embedding-deployment |
 
 ```ts

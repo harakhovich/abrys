@@ -12,7 +12,6 @@
   "plus": { "mac": "plus", "windows": "e710" },
   "compose": { "mac": "square.and.pencil", "windows": "e70f" },
   "search": { "mac": "magnifyingglass", "windows": "e721" },
-  "map": { "mac": "map", "windows": "e81e" },
   "settings": { "mac": "gearshape", "windows": "e713" },
   "theme": { "mac": "circle.lefthalf.filled", "windows": "e706" },
   "chevron": { "mac": "chevron.up", "windows": "e70e" },

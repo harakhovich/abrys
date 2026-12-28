@@ -36,9 +36,8 @@ function assembleContext(threadId, userText, opts) -> { messages, cacheKey, sour
             'message'  -> null       # message is already in path; instruction refers to "last reply"
   q       = userText + (focus ? "\n" + focus : "")
   sources = rag.retrieve(q, docFilter = session.document_id, k = 6, anchor = thread)
-  mapCtx  = (thread.kind == 'where_else' or opts.newTopic) ? map.contextFor(thread, q) : null
   final   = renderTurn({ kind: thread.kind, anchorType: thread.anchor_type, focus,
-                         styleOp: opts.styleOp, sources, mapCtx, summaries, userText })
+                         styleOp: opts.styleOp, sources, summaries, userText })
 
   msgs = [ {system: sys} ] ++ path.map(toChatMessage) ++ [ {user: final} ]
 
@@ -58,7 +57,7 @@ function assembleContext(threadId, userText, opts) -> { messages, cacheKey, sour
 > [!important] Invariants (covered by tests in `packages/core/test/context/` and `packages/core/test/threads/`)
 > 1. Thread context does not contain messages from other threads (including other threads of the same message) and messages of the parent after `fork_message_id`.
 > 2. For any two threads of the same anchor message `messages[0 .. len(path)]` are byte-identical ([[KV Prefix Cache]]).
-> 3. Fragment, sources, map, summaries and style operation are present only in the last message ([[ADR-008 Volatile Context at the End]]).
+> 3. Fragment, sources, summaries and style operation are present only in the last message ([[ADR-008 Volatile Context at the End]]).
 > 4. Sub-thread includes the path through the parent thread to its anchor (main → thread anchor → … → sub-thread anchor).
 > 5. `countTokens` — estimate `ceil(chars/3.5)`; exact tokenizer — LATER.
 

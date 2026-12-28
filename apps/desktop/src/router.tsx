@@ -5,7 +5,6 @@ import { ctx, sourceForChat } from './app';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from './session';
 import { ChatPage } from './components/ChatPage';
-import { MapPage } from './components/MapPage';
 import { Onboarding } from './components/Onboarding';
 import { ProjectPage } from './components/ProjectPage';
 import { SettingsPage, type SettingsTab } from './components/SettingsPage';
@@ -88,12 +87,6 @@ const projectRoute = createRoute({
   },
 });
 
-const mapRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/map',
-  component: MapPage,
-});
-
 function HomeRedirect() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -128,7 +121,7 @@ const readerRoute = createRoute({
     return <DocumentWorkspace key={params.projectId + params.materialId} {...params} search={search} />;
   },
 });
-const routeTree = rootRoute.addChildren([readerRoute,indexRoute, chatRoute, draftRoute, settingsRoute, onboardingRoute, projectRoute, mapRoute, artifactRoute]);
+const routeTree = rootRoute.addChildren([readerRoute,indexRoute, chatRoute, draftRoute, settingsRoute, onboardingRoute, projectRoute, artifactRoute]);
 
 export const router = createRouter({ routeTree });
 

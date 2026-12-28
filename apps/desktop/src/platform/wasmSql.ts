@@ -5,6 +5,7 @@ import initSqlJs, { type Database } from 'sql.js';
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import { browserMigrations } from './migrations';
 import { withDatabaseLock } from './databaseLock';
+import knowledgeMapUserData from './knowledgeMapUserData.sql?raw';
 
 /** sql.js ships without FTS5. Browser mock mode keeps the app usable; bun and Tauri use real FTS5. */
 const FTS_SHIM = `
@@ -70,6 +71,11 @@ async function loadSaved(): Promise<Uint8Array | undefined> {
 
 const databaseLock = `${APP_ID}-browser-sqlite`;
 
+async function upgradeLocale(driver: SqlDriver): Promise<ReturnType<typeof systemLocale>> {
+  const [profile] = await driver.select<{ ui_locale: string }>('SELECT ui_locale FROM learner_profile LIMIT 1');
+  return systemLocale(profile?.ui_locale);
+}
+
 async function migrateWasm(db: Database) {
   const driver = connection(db);
   const legacy = await driver.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_memory'");
@@ -77,11 +83,23 @@ async function migrateWasm(db: Database) {
     throw new Error('Inconsistent migration history');
   }
   if (legacy.length && (await driver.select('SELECT 1 FROM project_memory LIMIT 1')).length) {
-    const [profile] = await driver.select<{ ui_locale: string }>('SELECT ui_locale FROM learner_profile LIMIT 1');
-    const locale = systemLocale(profile?.ui_locale);
+    const locale = await upgradeLocale(driver);
     if (!window.confirm(translate(locale, 'upgrade.removeMemory'))) throw new Error(translate(locale, 'upgrade.cancelled'));
     // Only persist the upgraded copy if every migration succeeds.
     await driver.execute('DELETE FROM project_memory');
+  }
+  const knowledgeMap = await driver.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='concept_maps'");
+  if (knowledgeMap.length && (await driver.select('SELECT 1 FROM schema_migrations WHERE version=16')).length) {
+    throw new Error('Inconsistent migration history');
+  }
+  if (knowledgeMap.length) {
+    const [userData] = await driver.select<{ has_user_data: number }>(knowledgeMapUserData);
+    if (userData?.has_user_data) {
+      const locale = await upgradeLocale(driver);
+      if (!window.confirm(translate(locale, 'upgrade.removeKnowledgeMap'))) throw new Error(translate(locale, 'upgrade.cancelled'));
+      // Foreign keys are on: child rows cascade and chats.concept_id is set to NULL.
+      await driver.execute('DELETE FROM concept_maps');
+    }
   }
   const steps = fts5Enabled(db)
     ? browserMigrations

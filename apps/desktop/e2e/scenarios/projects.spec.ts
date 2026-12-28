@@ -119,10 +119,10 @@ test('empty state uses a nav item and sidebar row actions rename and delete a pr
   const app = new AbrysApp(page);
   await app.startPractice();
   const navIds = async () => page.locator('.sidebar-nav > button').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
-  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'new-project', 'open-map']);
+  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'new-project']);
   await expect(page.getByText('Projects', { exact: true })).toHaveCount(0);
   await createProject(page, 'Old project');
-  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'open-map']);
+  await expect.poll(async () => await navIds()).toEqual(['new-chat']);
   await expect(page.getByText('Projects', { exact: true })).toHaveCount(1);
   const actions = page.getByTestId('project-row-actions');
   const opacity = () => actions.evaluate((el) => getComputedStyle(el).opacity);
@@ -143,7 +143,7 @@ test('empty state uses a nav item and sidebar row actions rename and delete a pr
   await actions.selectOption('delete');
   await page.getByTestId('confirm-delete-project').click();
   await expect(page.getByTestId('project-toggle')).toHaveCount(0);
-  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'new-project', 'open-map']);
+  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'new-project']);
   await expect(page).not.toHaveURL(/\/projects\//);
 });
 

@@ -295,7 +295,6 @@ export function Shell() {
           {projects.isSuccess && projects.data.length === 0 ? (
             <button type="button" className="sidebar-nav-item" data-testid="new-project" onClick={() => setCreatingProject(true)}><AppIcon name="folder" />{t('project.create')}</button>
           ) : null}
-          <button type="button" className="sidebar-nav-item" data-testid="open-map" onClick={() => { closeOverlay(); void navigate({ to: '/map' }); }}><AppIcon name="map" />{t('nav.map')}</button>
         </nav>
         <SidebarList
           chats={chats.data ?? []}

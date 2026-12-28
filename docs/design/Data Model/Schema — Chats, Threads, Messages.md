@@ -17,7 +17,6 @@ CREATE TABLE chats (
   pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
   provider_override TEXT, model_override TEXT,
   forked_from_message_id TEXT,                -- "Fork to new chat"
-  concept_id TEXT REFERENCES concepts(id) ON DELETE SET NULL,
   last_activity_at TEXT NOT NULL,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -79,11 +78,6 @@ CREATE TABLE citations (
   chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
   marker INTEGER NOT NULL, score REAL,
   PRIMARY KEY (message_id, chunk_id)
-);
-CREATE TABLE thread_concepts (
-  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-  concept_id TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
-  PRIMARY KEY (thread_id, concept_id)
 );
 ```
 `pinned_context` is set: automatically on the first user message in a chat/thread if it looks like a task statement (heuristic: contains formulas/"prove/find/solve/dokažte"), and manually via "📌 Pin to context" action.

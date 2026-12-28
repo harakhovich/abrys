@@ -1,3 +1,4 @@
+import removeKnowledgeMap from '../../../../packages/core/migrations/0016_remove_knowledge_map.sql?raw';
 import projectContextEnabled from '../../../../packages/core/migrations/0015_project_context_enabled.sql?raw';
 import memoryJson from '../../../../packages/core/migrations/0014_memory_json.sql?raw';
 import removeMemory from '../../../../packages/core/migrations/0013_remove_memory.sql?raw';
@@ -31,4 +32,5 @@ export const browserMigrations: MigrationStep[] = [
   { version: 13, sql: removeMemory },
   { version: 14, sql: memoryJson },
   { version: 15, sql: projectContextEnabled },
+  { version: 16, sql: removeKnowledgeMap },
 ];

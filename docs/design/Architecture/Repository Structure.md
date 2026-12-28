@@ -28,7 +28,6 @@ abrys/
 │   │   ├── domain/                  entity types, ULID, errors
 │   │   ├── files/                   in-memory file storage for tests
 │   │   ├── llm/                     providers, registry, SSE, retry, mock
-│   │   ├── map/                     concept extraction and maps
 │   │   ├── materials/               ingest, readers, chunking, book tools
 │   │   ├── profile/                 local profile
 │   │   ├── prompts/                 tutor, turn, formatting, summaries

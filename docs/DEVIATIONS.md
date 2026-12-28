@@ -88,12 +88,6 @@ See `docs/design/Materials and RAG/Materials — Import and Indexing.md`.
 
 Shiki provides syntax highlighting with local grammars and no WASM `eval`. Mermaid renders lazily with `securityLevel: strict`, disabled config directives, and SVG cleanup through DOMPurify. Vega-Lite uses `vega-embed` with `ast: true` and `vega-interpreter`; only inline data is allowed and external resources are blocked. `function-plot` receives callbacks and `sampler: builtIn`; expressions are parsed with mathjs and limited to numeric arithmetic. Plots are static; there is no JS or Python execution.
 
-## Knowledge map as a list
-
-Concepts and relations are stored in map tables. The screen is a list with confirmation, without `@xyflow/react`.
-
-See `docs/design/UX/Knowledge Map Screen.md`.
-
 ## CSP connect-src for Vite
 
 In development, the CSP allows `http://127.0.0.1:1420` and `ws://127.0.0.1:1420`; otherwise `tauri dev` cannot load the frontend. `unsafe-eval` is absent.

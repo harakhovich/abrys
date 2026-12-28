@@ -20,11 +20,10 @@ The shared foundation is in `apps/desktop/src/components/` and `styles/`.
 | Reader | `DocumentWorkspace`, `ReadingPane`, document actions, discussion rail |
 | Documents | `StudyNotes`, `DocumentViewer` |
 | Settings | `SettingsPage`, profile, models, web search, appearance, and updates |
-| Map | `MapPage` concept list |
 
 Styles are split into `tokens.css`, `globals.css`, `ui.css`, `chat.css`, and `reader.css`. Components use design tokens; platform menus and icons are isolated in `platform/`.
 
-Not present: Radix UI, cmdk, react-virtual, a storybook, a sign-in screen, or a graph canvas.
+Not present: Radix UI, cmdk, react-virtual, a storybook, or a sign-in screen.
 
 ---
 Related: [[Design Tokens]] · [[UI Principles]] · ↑ [[Home]]
