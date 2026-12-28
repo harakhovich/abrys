@@ -3,7 +3,7 @@ title: "Schema — Projects and Memory"
 tags: [abrys, data-model, projects]
 status: accepted
 related: ["[[DB Schema — Overview]]", "[[Projects — Model]]", "[[Project Memory]]"]
-updated: 2026-10-30
+updated: 2026-12-27
 ---
 # Schema — Projects and Memory
 
@@ -28,6 +28,47 @@ CREATE TABLE project_instructions_history (
 
 Migration 13 drops `project_memory` and its index. The migration fails if any row remains.
 The desktop and browser clients ask before clearing the entries. The project instructions and their history stay separate.
+
+## Memory storage (T1)
+
+Migration 14 adds one column to `projects`:
+
+```sql
+-- 0014_memory_json.sql
+ALTER TABLE projects ADD COLUMN memory_json TEXT NOT NULL DEFAULT '{"revision":0,"entries":[]}';
+```
+
+Each scope uses one JSON value with the same shape:
+
+```json
+{
+  "revision": 3,
+  "entries": [
+    {
+      "id": "01J00000000000000000000000",
+      "context": "Minimum follow-up for inclusion in the adult cohort review.",
+      "content": "At least twelve months.",
+      "status": "active",
+      "category": "decisions"
+    },
+    { "id": "01J00000000000000000000001", "status": "deleted" }
+  ]
+}
+```
+
+| Location | Value |
+|---|---|
+| `projects.memory_json` | One JSON value per project. Deleting the project removes its memory. |
+| `settings.value_json` at key `memory.application` | One JSON value for the application. A missing key means empty memory. |
+
+`status` is `active`, `archived`, or `deleted`. An `active` or `archived` entry stores `context` and `content`.
+`category` and `sourceMessageId` are optional. A `deleted` entry stores only `id` and `status`.
+`revision` counts changed batches. One batch increases the revision once.
+
+Only the memory API may change these values. The generic settings API rejects the key `memory.application`.
+Project listings select explicit columns and do not return `memory_json`.
+A missing project is an error. The API never substitutes application storage.
+Invalid stored JSON rejects the read and the write without overwriting the stored value.
 
 ---
 Related: [[DB Schema — Overview]] · [[Projects — Model]] · [[Project Memory]] · ↑ [[Home]]

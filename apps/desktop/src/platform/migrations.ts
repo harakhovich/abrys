@@ -1,3 +1,4 @@
+import memoryJson from '../../../../packages/core/migrations/0014_memory_json.sql?raw';
 import removeMemory from '../../../../packages/core/migrations/0013_remove_memory.sql?raw';
 import materialTitleSource from '../../../../packages/core/migrations/0012_material_title_source.sql?raw';
 import bookChatTitles from '../../../../packages/core/migrations/0011_book_chat_titles.sql?raw';
@@ -27,4 +28,5 @@ export const browserMigrations: MigrationStep[] = [
   { version: 11, sql: bookChatTitles },
   { version: 12, sql: materialTitleSource },
   { version: 13, sql: removeMemory },
+  { version: 14, sql: memoryJson },
 ];

@@ -90,6 +90,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../../../../packages/core/migrations/0013_remove_memory.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 14,
+            description: "project memory JSON",
+            sql: include_str!("../../../../packages/core/migrations/0014_memory_json.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
