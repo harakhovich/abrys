@@ -1,10 +1,7 @@
-import type { CoreCtx } from '../ctx';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { Message, MessageRole } from '../domain/types';
 import { sha256Hex } from '../domain/ulid';
-import { getChat } from '../db/repos/chatsRepo';
-import { getMessage, listMessages } from '../db/repos/messagesRepo';
-import { getThread } from '../db/repos/threadsRepo';
+import { mapMessage, type MessageRow } from '../db/repos/rows';
 import type { KnowledgeSourceRef, KnowledgeSpan } from './types';
 
 /**
@@ -41,11 +38,7 @@ export type KnowledgeQuoteMatch = Readonly<{
   text: string;
 }>;
 
-type SourceInput = CoreCtx | SqlDriver;
-
-function sourceDb(input: SourceInput): SqlDriver {
-  return 'db' in input ? input.db : input;
-}
+type MessageChatRow = MessageRow & { chatId: string };
 
 function isEligibleDialogue(message: Message): boolean {
   return message.kind === 'dialogue'
@@ -56,36 +49,23 @@ function isEligibleDialogue(message: Message): boolean {
     && message.content.trim().length > 0;
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'null';
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
-  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;
-}
-
 /**
  * Compute the opaque version for one current message row.
  * The fingerprint covers the exact text, role, status, and
  * parent identity. It also covers the message, thread, and
- * version lineage IDs. Key order does not change the result.
+ * version lineage IDs.
  */
 async function messageVersion(message: Message): Promise<string> {
-  return sha256Hex(new TextEncoder().encode(canonicalJson({
-    editOf: message.editOf,
-    messageId: message.id,
-    parentId: message.parentId,
-    role: message.role,
-    status: message.status,
-    text: message.content,
-    threadId: message.threadId,
-    versionOf: message.versionOf,
-  })));
+  return sha256Hex(new TextEncoder().encode(JSON.stringify([
+    message.id,
+    message.threadId,
+    message.content,
+    message.role,
+    message.status,
+    message.parentId,
+    message.versionOf,
+    message.editOf,
+  ])));
 }
 
 function toKnowledgeSource(
@@ -120,28 +100,28 @@ function toKnowledgeSource(
  * signal throws before and during the enumeration.
  */
 export async function listChatKnowledgeSources(
-  input: SourceInput,
+  db: SqlDriver,
   projectId: string,
   options?: KnowledgeSourceOptions,
 ): Promise<readonly KnowledgeSource[]> {
-  const db = sourceDb(input);
   options?.signal?.throwIfAborted();
-  const threads = await db.select<{ id: string; chatId: string }>(
-    `SELECT t.id AS id, t.chat_id AS chatId
-     FROM threads t
+  const rows = await db.select<MessageChatRow>(
+    `SELECT m.*, t.chat_id AS chatId
+     FROM messages m
+     JOIN threads t ON t.id = m.thread_id
      JOIN chats c ON c.id = t.chat_id
      WHERE c.project_id = $1 AND c.source_material_id IS NULL
-     ORDER BY t.created_at, t.id`,
+     ORDER BY t.created_at, t.id, m.history_seq`,
     [projectId],
   );
+  options?.signal?.throwIfAborted();
   const sources: KnowledgeSource[] = [];
-  for (const thread of threads) {
+  for (const row of rows) {
+    const message = mapMessage(row);
+    if (!isEligibleDialogue(message)) continue;
+    const version = await messageVersion(message);
     options?.signal?.throwIfAborted();
-    for (const message of await listMessages(db, thread.id)) {
-      options?.signal?.throwIfAborted();
-      if (!isEligibleDialogue(message)) continue;
-      sources.push(toKnowledgeSource(thread.chatId, message, await messageVersion(message), message.content));
-    }
+    sources.push(toKnowledgeSource(row.chatId, message, version, message.content));
   }
   return sources;
 }
@@ -171,7 +151,7 @@ function isValidSpan(span: unknown, textLength: number): span is KnowledgeSpan {
  * The end offset is exclusive. An invalid span returns null.
  */
 export async function resolveKnowledgeMessage(
-  input: SourceInput,
+  db: SqlDriver,
   projectId: string,
   ref: KnowledgeSourceRef,
   options?: KnowledgeSourceOptions,
@@ -183,20 +163,23 @@ export async function resolveKnowledgeMessage(
   if (typeof ref.messageId !== 'string' || ref.messageId.length === 0) return null;
   if (typeof ref.version !== 'string' || ref.version.length === 0) return null;
 
-  const db = sourceDb(input);
-  const message = await getMessage(db, ref.messageId);
+  const rows = await db.select<MessageChatRow>(
+    `SELECT m.*, t.chat_id AS chatId
+     FROM messages m
+     JOIN threads t ON t.id = m.thread_id
+     JOIN chats c ON c.id = t.chat_id
+     WHERE c.project_id = $1 AND c.id = $2 AND t.id = $3 AND m.id = $4
+       AND c.source_material_id IS NULL`,
+    [projectId, ref.chatId, ref.threadId, ref.messageId],
+  );
   options?.signal?.throwIfAborted();
-  if (!message || message.threadId !== ref.threadId || !isEligibleDialogue(message)) return null;
-
-  const thread = await getThread(db, ref.threadId);
-  options?.signal?.throwIfAborted();
-  if (!thread || thread.chatId !== ref.chatId) return null;
-
-  const chat = await getChat(db, ref.chatId);
-  options?.signal?.throwIfAborted();
-  if (!chat || chat.projectId !== projectId || chat.sourceMaterialId !== null) return null;
+  const row = rows[0];
+  if (!row) return null;
+  const message = mapMessage(row);
+  if (!isEligibleDialogue(message)) return null;
 
   const version = await messageVersion(message);
+  options?.signal?.throwIfAborted();
   if (ref.version !== version) return null;
 
   let text = message.content;
@@ -226,6 +209,7 @@ export function selectKnowledgeQuote(
   let base = 0;
   if (excerptSpan !== undefined) {
     if (!isWellFormedSpan(excerptSpan)) return null;
+    if (excerptSpan.end - excerptSpan.start !== excerpt.length) return null;
     base = excerptSpan.start;
   }
   const first = excerpt.indexOf(quote);

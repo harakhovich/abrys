@@ -95,12 +95,12 @@ test('enumerates eligible dialogue from two chats in one project in stable order
   expect(sources[2]?.sequence).toBe(1);
   expect(sources[3]?.role).toBe('assistant');
 
-  const foreignSources = await listChatKnowledgeSources(ctx, other.id);
+  const foreignSources = await listChatKnowledgeSources(db, other.id);
   expect(foreignSources.map((source) => source.sourceKey)).toEqual(['foreign-q']);
 
   const foreignRef = foreignSources[0]!.ref;
-  expect(await resolveKnowledgeMessage(ctx, project.id, foreignRef)).toBeNull();
-  expect((await resolveKnowledgeMessage(ctx, other.id, foreignRef))?.text).toBe('Foreign question.');
+  expect(await resolveKnowledgeMessage(db, project.id, foreignRef)).toBeNull();
+  expect((await resolveKnowledgeMessage(db, other.id, foreignRef))?.text).toBe('Foreign question.');
 });
 
 test('a branch reads only its own dialogue rows without an inherited prefix', async () => {
@@ -131,7 +131,7 @@ test('a branch reads only its own dialogue rows without an inherited prefix', as
   await addMessage(db, { id: 'branch-q', threadId: 'branch-thread', role: 'user', content: 'Branch question.' });
   await addMessage(db, { id: 'branch-a', threadId: 'branch-thread', parentId: 'branch-q', role: 'assistant', content: 'Branch answer.', status: 'stopped' });
 
-  const sources = await listChatKnowledgeSources(ctx, project.id);
+  const sources = await listChatKnowledgeSources(db, project.id);
   expect(sources.map((source) => source.sourceKey)).toEqual(['main-q', 'main-a', 'branch-q', 'branch-a']);
   expect(sources.map((source) => source.sourceKey)).toHaveLength(new Set(sources.map((source) => source.sourceKey)).size);
   expect(sources.slice(2).every((source) => source.streamKey === 'branch-thread')).toBe(true);
@@ -157,7 +157,7 @@ test('eligibility keeps only active complete or stopped nonempty dialogue', asyn
   await updateMessage(db, 'excluded', { excludedFromContext: true });
   await updateMessage(db, 'deleted', { deletedAt: NOW });
 
-  const sources = await listChatKnowledgeSources(ctx, project.id);
+  const sources = await listChatKnowledgeSources(db, project.id);
   expect(sources.map((source) => source.sourceKey)).toEqual(['complete', 'stopped']);
 });
 
@@ -168,27 +168,27 @@ test('an edited version replaces the old source and a refreshed row changes the 
   const chat = await addChat(db, project.id, NOW);
   const threadId = chat.mainThreadId!;
   await addMessage(db, { id: 'old', threadId, role: 'user', content: 'The tenure was twelve months.' });
-  const oldRef = (await listChatKnowledgeSources(ctx, project.id))[0]!.ref;
+  const oldRef = (await listChatKnowledgeSources(db, project.id))[0]!.ref;
 
   await updateMessage(db, 'old', { isActiveVersion: false });
   await addMessage(db, {
     id: 'new', threadId, role: 'user', content: 'The tenure was about nine months.', versionOf: 'old', editOf: 'old',
   });
-  const edited = await listChatKnowledgeSources(ctx, project.id);
+  const edited = await listChatKnowledgeSources(db, project.id);
   expect(edited.map((source) => source.sourceKey)).toEqual(['new']);
   expect(edited[0]?.text).toBe('The tenure was about nine months.');
-  expect(await resolveKnowledgeMessage(ctx, project.id, oldRef)).toBeNull();
-  expect((await resolveKnowledgeMessage(ctx, project.id, edited[0]!.ref))?.text).toBe('The tenure was about nine months.');
+  expect(await resolveKnowledgeMessage(db, project.id, oldRef)).toBeNull();
+  expect((await resolveKnowledgeMessage(db, project.id, edited[0]!.ref))?.text).toBe('The tenure was about nine months.');
 
   await addMessage(db, { id: 'refreshed', threadId, role: 'assistant', content: 'Hello world.' });
-  const refreshedRef = (await listChatKnowledgeSources(ctx, project.id)).at(-1)!.ref;
+  const refreshedRef = (await listChatKnowledgeSources(db, project.id)).at(-1)!.ref;
   await updateMessage(db, 'refreshed', { content: 'Hello brave world.' });
-  expect(await resolveKnowledgeMessage(ctx, project.id, refreshedRef)).toBeNull();
-  const refreshedAfter = (await listChatKnowledgeSources(ctx, project.id)).at(-1)!;
+  expect(await resolveKnowledgeMessage(db, project.id, refreshedRef)).toBeNull();
+  const refreshedAfter = (await listChatKnowledgeSources(db, project.id)).at(-1)!;
   expect(refreshedAfter.ref.version).not.toBe(refreshedRef.version);
-  expect((await resolveKnowledgeMessage(ctx, project.id, refreshedAfter.ref))?.text).toBe('Hello brave world.');
+  expect((await resolveKnowledgeMessage(db, project.id, refreshedAfter.ref))?.text).toBe('Hello brave world.');
   await updateMessage(db, 'refreshed', { status: 'stopped' });
-  expect(await resolveKnowledgeMessage(ctx, project.id, refreshedAfter.ref)).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refreshedAfter.ref)).toBeNull();
 });
 
 test('resolve rejects wrong thread, wrong chat, missing message, bad version, and passage refs', async () => {
@@ -200,22 +200,22 @@ test('resolve rejects wrong thread, wrong chat, missing message, bad version, an
   const otherChat = await addChat(db, project.id, LATER);
   await addMessage(db, { id: 'q', threadId: chat.mainThreadId!, role: 'user', content: 'Question.' });
   await addMessage(db, { id: 'other-q', threadId: otherChat.mainThreadId!, role: 'user', content: 'Other question.' });
-  const source = (await listChatKnowledgeSources(ctx, project.id))[0]!;
+  const source = (await listChatKnowledgeSources(db, project.id))[0]!;
 
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { threadId: otherChat.mainThreadId! }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { chatId: otherChat.id }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { messageId: 'missing' }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { version: 'bogus' }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { chatId: null }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, {
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { threadId: otherChat.mainThreadId! }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { chatId: otherChat.id }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { messageId: 'missing' }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { version: 'bogus' }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { chatId: null }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, {
     kind: 'passage', materialId: 'material-1', version: 'v1', page: 1, span: { start: 0, end: 1 },
   })).toBeNull();
 
   await moveChat(ctx, chat.id, otherProject.id);
-  expect((await listChatKnowledgeSources(ctx, project.id)).map((item) => item.sourceKey)).toEqual(['other-q']);
-  expect((await listChatKnowledgeSources(ctx, otherProject.id)).map((item) => item.sourceKey)).toEqual(['q']);
-  expect(await resolveKnowledgeMessage(ctx, project.id, source.ref)).toBeNull();
-  expect((await resolveKnowledgeMessage(ctx, otherProject.id, source.ref))?.text).toBe('Question.');
+  expect((await listChatKnowledgeSources(db, project.id)).map((item) => item.sourceKey)).toEqual(['other-q']);
+  expect((await listChatKnowledgeSources(db, otherProject.id)).map((item) => item.sourceKey)).toEqual(['q']);
+  expect(await resolveKnowledgeMessage(db, project.id, source.ref)).toBeNull();
+  expect((await resolveKnowledgeMessage(db, otherProject.id, source.ref))?.text).toBe('Question.');
 });
 
 test('resolve applies exact UTF-16 spans and rejects invalid spans', async () => {
@@ -224,27 +224,27 @@ test('resolve applies exact UTF-16 spans and rejects invalid spans', async () =>
   const project = await createProject(ctx, { title: 'Spans' });
   const chat = await addChat(db, project.id, NOW);
   await addMessage(db, { id: 'm', threadId: chat.mainThreadId!, role: 'user', content: '😀 Hello brave world' });
-  const source = (await listChatKnowledgeSources(ctx, project.id))[0]!;
+  const source = (await listChatKnowledgeSources(db, project.id))[0]!;
 
-  const hello = await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 3, end: 8 } }));
+  const hello = await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 3, end: 8 } }));
   expect(hello?.text).toBe('Hello');
   expect(hello?.ref).toMatchObject({ span: { start: 3, end: 8 } });
-  expect((await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 9, end: 14 } })))?.text).toBe('brave');
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 6, end: 6 } }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: -1, end: 4 } }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 0, end: 21 } }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 20, end: 21 } }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 8, end: 3 } }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 0.5, end: 4 } }))).toBeNull();
-  expect(await resolveKnowledgeMessage(ctx, project.id, refWith(source, { span: { start: 0, end: Number.NaN } }))).toBeNull();
+  expect((await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 9, end: 14 } })))?.text).toBe('brave');
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 6, end: 6 } }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: -1, end: 4 } }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 0, end: 21 } }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 20, end: 21 } }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 8, end: 3 } }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 0.5, end: 4 } }))).toBeNull();
+  expect(await resolveKnowledgeMessage(db, project.id, refWith(source, { span: { start: 0, end: Number.NaN } }))).toBeNull();
   expect(await resolveKnowledgeMessage(
-    ctx, project.id, { ...source.ref, span: { start: 0 } } as unknown as KnowledgeSourceRef,
+    db, project.id, { ...source.ref, span: { start: 0 } } as unknown as KnowledgeSourceRef,
   )).toBeNull();
   expect(await resolveKnowledgeMessage(
-    ctx, project.id, { ...source.ref, span: { end: 4 } } as unknown as KnowledgeSourceRef,
+    db, project.id, { ...source.ref, span: { end: 4 } } as unknown as KnowledgeSourceRef,
   )).toBeNull();
   expect(await resolveKnowledgeMessage(
-    ctx, project.id, refWith(source, { span: { start: 3, end: 8 }, version: 'bogus' }),
+    db, project.id, refWith(source, { span: { start: 3, end: 8 }, version: 'bogus' }),
   )).toBeNull();
 });
 
@@ -267,6 +267,7 @@ test('selectKnowledgeQuote returns only a unique exact quote with UTF-16 offsets
   });
   expect(selectKnowledgeQuote('Hello world', 'Hello', { start: 5, end: 5 })).toBeNull();
   expect(selectKnowledgeQuote('Hello world', 'Hello', { start: -1, end: 5 })).toBeNull();
+  expect(selectKnowledgeQuote('Hello world', 'Hello', { start: 0, end: 5 })).toBeNull();
 });
 
 test('enumeration and resolve honor cancellation', async () => {
@@ -275,10 +276,10 @@ test('enumeration and resolve honor cancellation', async () => {
   const project = await createProject(ctx, { title: 'Cancel' });
   const chat = await addChat(db, project.id, NOW);
   await addMessage(db, { id: 'q', threadId: chat.mainThreadId!, role: 'user', content: 'Question.' });
-  const source = (await listChatKnowledgeSources(ctx, project.id))[0]!;
+  const source = (await listChatKnowledgeSources(db, project.id))[0]!;
 
   const controller = new AbortController();
   controller.abort();
-  await expect(listChatKnowledgeSources(ctx, project.id, { signal: controller.signal })).rejects.toThrow();
-  await expect(resolveKnowledgeMessage(ctx, project.id, source.ref, { signal: controller.signal })).rejects.toThrow();
+  await expect(listChatKnowledgeSources(db, project.id, { signal: controller.signal })).rejects.toThrow();
+  await expect(resolveKnowledgeMessage(db, project.id, source.ref, { signal: controller.signal })).rejects.toThrow();
 });
