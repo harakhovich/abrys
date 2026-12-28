@@ -186,7 +186,7 @@ test('create dialog restores focus to its trigger on Escape and Cancel', async (
   await expect(icon).toBeFocused();
 });
 
-test('project context opens with a starter, saves with the keyboard, and cancel keeps the saved value', async ({ page }) => {
+test('project context starts empty and only saved changes survive reopening', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();
   await createProject(page, 'Context project');
@@ -197,7 +197,7 @@ test('project context opens with a starter, saves with the keyboard, and cancel 
 
   await action.click();
   await expect(dialog).toBeVisible();
-  await expect(text).toHaveValue(/I am working through this project/);
+  await expect(text).toHaveValue('');
   await expect(enabled).not.toBeChecked();
   await text.fill('Draft only');
   await page.keyboard.press('Escape');
@@ -205,7 +205,7 @@ test('project context opens with a starter, saves with the keyboard, and cancel 
   await expect(action).toBeFocused();
 
   await action.click();
-  await expect(text).toHaveValue(/I am working through this project/);
+  await expect(text).toHaveValue('');
   await enabled.focus();
   await page.keyboard.press('Space');
   await expect(enabled).toBeChecked();
@@ -232,6 +232,12 @@ test('project context opens with a starter, saves with the keyboard, and cancel 
 
   await action.click();
   await expect(text).toHaveValue('E2E PROJECT GOAL');
+  await expect(enabled).not.toBeChecked();
+  await text.clear();
+  await page.getByTestId('project-context-save').click();
+  await expect(dialog).toHaveCount(0);
+  await action.click();
+  await expect(text).toHaveValue('');
   await expect(enabled).not.toBeChecked();
   await page.keyboard.press('Escape');
   await expect(action).toBeFocused();

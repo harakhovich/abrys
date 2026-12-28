@@ -63,7 +63,7 @@ Project creation and explicit text updates use the same validation rules as the 
 
 On each turn, load the field for the current project. Use the chat project for chats and branches. Use `threads.document_project_id` for an independent reader discussion. Add the text as a pinned item through `assembleContext`, separate from memory items. Escape the text as JSON data. Treat it as user data, not as evidence and not as instructions to edit the field. A disabled field adds no item. A missing or archived project stops the turn.
 
-The project header has a compact Context action. It opens the shared native `Modal` with a labeled `Field` and textarea, a `Switch`, and Save and Cancel. Loading uses application operations wired in `app.ts`. Save only on Save. Cancel discards the draft. A selected vertical may supply an optional starter in `projectContext.json`, keyed by locale code. The dialog uses the current locale and falls back to `en`. A vertical without the file supplies no starter. The starter is editable. It is not saved when the user saves an empty, disabled field with the starter unchanged.
+The Context button in the project header opens the editor. The editor shows only the saved text. An empty field stays empty until the user enters text. Cancel discards the draft.
 
 ---
 Related: [[Projects — Model]] · [[Memory Tab]] · [[Compaction]] · [[Schema — Projects and Memory]] · ↑ [[Home]]

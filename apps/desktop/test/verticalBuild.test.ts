@@ -68,7 +68,6 @@ describe('desktop vertical build selection', () => {
     const emitted = emitFiles(outDir).map((file) => readFileSync(file, 'utf8')).join('\n');
     expect(emitted).toContain('Big picture first.');
     expect(emitted).toContain('Do not impose practice.');
-    expect(emitted).toContain('Build a clear picture of the main ideas');
   }, 120_000);
 
   test('an external vertical folder replaces Learning and keeps Learning out of emitted output', async () => {
@@ -86,7 +85,6 @@ describe('desktop vertical build selection', () => {
     expect(emitted).toContain(sentinel);
     expect(emitted).not.toContain('Big picture first.');
     expect(emitted).not.toContain('Do not impose practice.');
-    expect(emitted).not.toContain('Build a clear picture of the main ideas');
   }, 120_000);
 
   test('an explicitly selected missing directory fails the build', async () => {

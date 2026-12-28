@@ -7,16 +7,11 @@ export const VERTICAL_ENV = 'ABRYS_VERTICAL_DIR';
 export const DEFAULT_VERTICAL_DIR = 'verticals/learning';
 export const VIRTUAL_VERTICAL_MODULE = 'virtual:abrys/vertical';
 export const VERTICAL_PROMPT_FILE = 'prompts/chatSystemPrompt.ts';
-export const PROJECT_CONTEXT_STARTERS_FILE = 'projectContext.json';
-export const PROJECT_CONTEXT_LOCALES = ['ru', 'en', 'cs'] as const;
-export type ProjectContextLocale = (typeof PROJECT_CONTEXT_LOCALES)[number];
 
 export interface SelectedVertical {
   dir: string;
   promptFile: string;
   prompt: string;
-  /** Optional localized starter text. Null when the vertical has no file. */
-  projectContext: Partial<Record<ProjectContextLocale, string>> | null;
 }
 
 interface SourceFileWithDiagnostics extends ts.SourceFile {
@@ -99,56 +94,12 @@ export function selectVertical(raw: string | undefined, repoRoot: string): Selec
     throw new Error(`Vertical directory "${dir}" is missing ${VERTICAL_PROMPT_FILE}.`);
   }
   const prompt = readChatSystemPrompt(promptFile, source);
-  return { dir, promptFile, prompt, projectContext: readProjectContextStarters(dir) };
+  return { dir, promptFile, prompt };
 }
 
-/**
- * Read the optional starter file. A missing file means no starter. A
- * present file must be a JSON object with non-empty string values for a
- * subset of the supported locales. The caller falls back to `en`.
- */
-export function readProjectContextStarters(dir: string): Partial<Record<ProjectContextLocale, string>> | null {
-  const file = join(dir, PROJECT_CONTEXT_STARTERS_FILE);
-  try {
-    if (!statSync(file).isFile()) return null;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-  const raw = readFileSync(file, 'utf8');
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Error(`Vertical directory "${dir}" has invalid JSON in ${PROJECT_CONTEXT_STARTERS_FILE}.`);
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${PROJECT_CONTEXT_STARTERS_FILE} must be a JSON object keyed by locale.`);
-  }
-  const entries = Object.entries(parsed as Record<string, unknown>);
-  if (entries.length === 0) throw new Error(`${PROJECT_CONTEXT_STARTERS_FILE} must contain at least one locale.`);
-  const starters: Partial<Record<ProjectContextLocale, string>> = {};
-  for (const [locale, value] of entries) {
-    if (!(PROJECT_CONTEXT_LOCALES as readonly string[]).includes(locale)) {
-      throw new Error(`${PROJECT_CONTEXT_STARTERS_FILE} uses an unsupported locale: ${locale}`);
-    }
-    if (typeof value !== 'string' || !value.trim()) {
-      throw new Error(`${PROJECT_CONTEXT_STARTERS_FILE} must contain non-empty text for ${locale}.`);
-    }
-    starters[locale as ProjectContextLocale] = value;
-  }
-  return starters;
-}
-
-/** Build a virtual module that contains only validated data as JSON. */
-export function renderVerticalModule(
-  prompt: string,
-  projectContext: Partial<Record<ProjectContextLocale, string>> | null = null,
-): string {
-  return (
-    `export const CHAT_SYSTEM_PROMPT = ${JSON.stringify(prompt)};\n` +
-    `export const PROJECT_CONTEXT_STARTERS = ${JSON.stringify(projectContext)};\n`
-  );
+/** Build a virtual module that contains only the validated prompt as JSON data. */
+export function renderVerticalModule(prompt: string): string {
+  return `export const CHAT_SYSTEM_PROMPT = ${JSON.stringify(prompt)};\n`;
 }
 
 export function verticalPlugin(vertical: SelectedVertical): Plugin {
@@ -161,7 +112,7 @@ export function verticalPlugin(vertical: SelectedVertical): Plugin {
     },
     load(id) {
       if (id !== resolvedId) return null;
-      return renderVerticalModule(vertical.prompt, vertical.projectContext);
+      return renderVerticalModule(vertical.prompt);
     },
   };
 }

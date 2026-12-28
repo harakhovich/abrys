@@ -12,12 +12,10 @@ const onClose = vi.fn();
 vi.mock('../../app', () => ({
   loadProjectContext: (...args: unknown[]) => loadProjectContext(...args),
   saveProjectContext: (...args: unknown[]) => saveProjectContext(...args),
-  projectContextStarter: (locale: string) => (locale === 'en' ? 'Starter goal.' : undefined),
 }));
 vi.mock('../../session', () => ({
   useSession: () => ({
     t: (key: string, vars?: Record<string, string | number>) => translate('en', key, vars),
-    locale: 'en',
   }),
 }));
 
@@ -37,17 +35,16 @@ function openDialog(projectId = 'project-1') {
 }
 
 describe('ProjectContextDialog', () => {
-  it('shows a starter draft, enables it with the keyboard, and saves the edited text', async () => {
+  it('starts empty, enables context with the keyboard, and saves the entered text', async () => {
     loadProjectContext.mockResolvedValue({ projectId: 'project-1', instructions: '', enabled: false });
     saveProjectContext.mockResolvedValue({ projectId: 'project-1', instructions: 'Edited goal.', enabled: true });
     const { user } = openDialog();
 
     const text = await screen.findByTestId('project-context-text');
-    expect((text as HTMLTextAreaElement).value).toBe('Starter goal.');
+    expect((text as HTMLTextAreaElement).value).toBe('');
     expect(document.activeElement).toBe(text);
     expect((screen.getByTestId('project-context-enabled') as HTMLInputElement).checked).toBe(false);
 
-    await user.clear(text);
     await user.type(text, 'Edited goal.');
     const enabled = screen.getByTestId('project-context-enabled');
     await user.tab();
@@ -60,11 +57,13 @@ describe('ProjectContextDialog', () => {
     expect(saveProjectContext).toHaveBeenCalledWith('project-1', 'Edited goal.', true);
   });
 
-  it('does not store the untouched starter when saving with the field off', async () => {
-    loadProjectContext.mockResolvedValue({ projectId: 'project-1', instructions: '', enabled: false });
+  it('allows the user to clear saved text while the field is off', async () => {
+    loadProjectContext.mockResolvedValue({ projectId: 'project-1', instructions: 'Old goal.', enabled: false });
     saveProjectContext.mockResolvedValue({ projectId: 'project-1', instructions: '', enabled: false });
     const { user } = openDialog();
-    await screen.findByTestId('project-context-text');
+    const text = await screen.findByTestId('project-context-text');
+    expect((text as HTMLTextAreaElement).value).toBe('Old goal.');
+    await user.clear(text);
     await user.click(screen.getByTestId('project-context-save'));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(saveProjectContext).toHaveBeenCalledWith('project-1', '', false);
@@ -74,7 +73,6 @@ describe('ProjectContextDialog', () => {
     loadProjectContext.mockResolvedValue({ projectId: 'project-1', instructions: '', enabled: false });
     const { user } = openDialog();
     const text = await screen.findByTestId('project-context-text');
-    await user.clear(text);
     await user.click(screen.getByTestId('project-context-enabled'));
     await user.click(screen.getByTestId('project-context-save'));
     expect(await screen.findByText('Enter context text when the field is on.')).toBeTruthy();

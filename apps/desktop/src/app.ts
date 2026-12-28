@@ -24,7 +24,6 @@ import {
   deleteAccount,
   type ConfiguredModel,
   type CoreCtx,
-  type Locale,
   type ModelRef,
 } from '@abrys/core';
 import { browserFiles, clearTauriFiles, tauriFiles } from './platform/files';
@@ -36,7 +35,7 @@ import { localInferenceAvailable, localInferenceProvider } from './platform/loca
 import { useStreaming } from './stores/streaming';
 import { APP_ID } from './brand';
 import { systemLocale } from './i18n';
-import { CHAT_SYSTEM_PROMPT, PROJECT_CONTEXT_STARTERS } from 'virtual:abrys/vertical';
+import { CHAT_SYSTEM_PROMPT } from 'virtual:abrys/vertical';
 
 export let ctx: CoreCtx;
 
@@ -82,11 +81,6 @@ export function loadProjectContext(projectId: string) {
 
 export function saveProjectContext(projectId: string, instructions: string, enabled: boolean) {
   return saveProjectContextCore(ctx, { projectId, instructions, enabled });
-}
-
-/** Localized starter from the selected vertical, falling back to `en`. */
-export function projectContextStarter(locale: Locale): string | undefined {
-  return PROJECT_CONTEXT_STARTERS?.[locale] ?? PROJECT_CONTEXT_STARTERS?.en;
 }
 
 export function sourceForChat(chatId: string) {

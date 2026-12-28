@@ -1,7 +1,7 @@
 import { PROJECT_CONTEXT_MAX_LENGTH } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
-import { loadProjectContext, projectContextStarter, saveProjectContext } from '../../app';
+import { loadProjectContext, saveProjectContext } from '../../app';
 import { useSession } from '../../session';
 import { Button } from '../ui/button';
 import { Field } from '../ui/Field';
@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal';
 import { Switch } from '../ui/Switch';
 
 export function ProjectContextDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
-  const { t, locale } = useSession();
+  const { t } = useSession();
   const queries = useQueryClient();
   const switchId = useId();
   const hintId = useId();
@@ -27,17 +27,11 @@ export function ProjectContextDialog({ projectId, onClose }: { projectId: string
     staleTime: Infinity,
   });
   const initial = query.isFetchedAfterMount ? query.data : undefined;
-  const starter = projectContextStarter(locale);
-  const text = draftText ?? (initial?.instructions || starter || '');
+  const text = draftText ?? initial?.instructions ?? '';
   const enabled = draftEnabled ?? initial?.enabled ?? false;
 
   const mutation = useMutation({
-    mutationFn: () => {
-      // A starter shown in an empty, disabled field is a draft only.
-      // Do not store it when the user saves without enabling the field.
-      const instructions = !enabled && initial?.instructions === '' && text === starter ? '' : text;
-      return saveProjectContext(projectId, instructions, enabled);
-    },
+    mutationFn: () => saveProjectContext(projectId, text, enabled),
     onSuccess: async (saved) => {
       queries.setQueryData(['project-context', projectId], saved);
       await Promise.all([
