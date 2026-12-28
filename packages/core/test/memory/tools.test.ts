@@ -13,63 +13,14 @@ import {
   readerFor,
   sendMessage,
   setSetting,
-  type SendEvent,
-  type ToolCall,
 } from '../../src/index';
-import { MOCK_CAPS } from '../../src/llm/mock';
-import type { ChatRequest } from '../../src/llm/types';
 import { memoryToolDefinitionFor } from '../../src/memory/writePrompt';
+import { drain, run, scriptProvider, toolMessages, toolResult } from './helpers';
 import { testCtx, testDb } from '../helpers';
 
 const application = { scope: 'application' } as const;
 const projectScope = (projectId: string) => ({ scope: 'project', projectId }) as const;
 const TEST_APPLICATION_PROMPT = 'TEST APPLICATION WRITE PROMPT: Save cross-project preferences.';
-
-type Step =
-  | { calls: ToolCall[]; effect?: () => Promise<void> }
-  | { text: string; effect?: () => Promise<void> };
-
-function toolResult(id: string, name: string, args: unknown): ToolCall {
-  return { id, name, arguments: JSON.stringify(args) };
-}
-
-function scriptProvider(ctx: ReturnType<typeof testCtx>, steps: Step[], options?: { contextWindow?: number }) {
-  const requests: ChatRequest[] = [];
-  let index = 0;
-  ctx.provider.capabilities = () => ({ ...MOCK_CAPS, tools: true, ...(options?.contextWindow ? { contextWindow: options.contextWindow } : {}) });
-  ctx.provider.chat = async function* (request: ChatRequest) {
-    requests.push(request);
-    const step = steps[index++] ?? { text: 'Answer' };
-    if (step.effect) await step.effect();
-    if ('calls' in step) {
-      for (const call of step.calls) yield { type: 'tool_call', call };
-      yield { type: 'done', finishReason: 'tool_calls' };
-    } else {
-      yield { type: 'delta', text: step.text };
-      yield { type: 'done', finishReason: 'stop' };
-    }
-  };
-  return requests;
-}
-
-async function drain(stream: AsyncIterable<SendEvent>): Promise<SendEvent[]> {
-  const events: SendEvent[] = [];
-  for await (const event of stream) events.push(event);
-  return events;
-}
-
-async function run(stream: AsyncIterable<SendEvent>) {
-  const events = await drain(stream);
-  const error = events.find((event): event is Extract<SendEvent, { type: 'error' }> => event.type === 'error');
-  if (error) throw new Error(`turn failed: ${error.error.code} ${error.error.message}`);
-  const started = events.find((event): event is Extract<SendEvent, { type: 'started' }> => event.type === 'started');
-  const done = events.find((event): event is Extract<SendEvent, { type: 'done' }> => event.type === 'done');
-  return { events, userId: started?.userMessageId ?? '', assistantId: done?.messageId ?? started?.assistantMessageId ?? '' };
-}
-
-function toolMessages(request: ChatRequest) {
-  return request.messages.filter((message) => message.role === 'tool');
-}
 
 test('the model schema requires evidence and states target cardinality', () => {
   const definition = memoryToolDefinitionFor('project');

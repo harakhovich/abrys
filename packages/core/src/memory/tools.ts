@@ -4,7 +4,7 @@ import { getMessage } from '../db/repos/messagesRepo';
 import type { ToolCall } from '../llm/types';
 import type { MemoryDiagnostics } from '../context/assembleContext';
 import type { MemoryScope } from './rules';
-import { MemoryConflict, writeMemory } from './service';
+import { MemoryConflict, rememberUndo, writeMemory } from './service';
 import {
   memoryToolDefinitionFor,
   memoryToolName,
@@ -45,7 +45,7 @@ async function commitBinding(ctx: CoreCtx, binding: MemoryToolBinding, call: Too
   const operations = parseMemoryToolOperations(parseCallArguments(call));
   if (!operations) return result('invalid_call');
   try {
-    return await ctx.db.transaction(async (tx) => {
+    const outcome = await ctx.db.transaction(async (tx) => {
       signal?.throwIfAborted();
       const userMessage = await getMessage(tx, binding.turnMessageId);
       if (
@@ -89,8 +89,12 @@ async function commitBinding(ctx: CoreCtx, binding: MemoryToolBinding, call: Too
       const applied = await writeMemory(tx, binding.scope, toMemoryOperations(operations), binding.expectedRevision, binding.turnMessageId);
       // Abort after the write rolls the transaction back.
       signal?.throwIfAborted();
-      return result(applied.status, { ids: applied.ids, revision: applied.revision });
+      return applied;
     });
+    if (typeof outcome === 'string') return outcome;
+    // Record only after the transaction commits, so a later provider error keeps it.
+    if (outcome.status === 'applied') rememberUndo(ctx, binding.scope, outcome.undoRecord);
+    return result(outcome.status, { ids: outcome.ids, revision: outcome.revision });
   } catch (error) {
     if (signal?.aborted) throw error;
     if (error instanceof MemoryConflict) return result('conflict');
