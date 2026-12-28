@@ -1,3 +1,4 @@
+import projectContextEnabled from '../../../../packages/core/migrations/0015_project_context_enabled.sql?raw';
 import memoryJson from '../../../../packages/core/migrations/0014_memory_json.sql?raw';
 import removeMemory from '../../../../packages/core/migrations/0013_remove_memory.sql?raw';
 import materialTitleSource from '../../../../packages/core/migrations/0012_material_title_source.sql?raw';
@@ -29,4 +30,5 @@ export const browserMigrations: MigrationStep[] = [
   { version: 12, sql: materialTitleSource },
   { version: 13, sql: removeMemory },
   { version: 14, sql: memoryJson },
+  { version: 15, sql: projectContextEnabled },
 ];

@@ -14,6 +14,8 @@ import {
   setProjectChatModel,
   tavilySearch,
   readContextConfig,
+  readProjectContext,
+  saveProjectContext as saveProjectContextCore,
   MockProvider,
   saveEmbeddingModel,
   testEmbeddingConnection,
@@ -71,6 +73,14 @@ export async function resetLocalProfile() {
 
 export function selectProjectModel(projectId: string, ref: ModelRef | null, role: 'chat' | 'thread' = 'chat') {
   return setProjectChatModel(ctx.db, projectId, ref, ctx.now().toISOString(), role);
+}
+
+export function loadProjectContext(projectId: string) {
+  return readProjectContext(ctx, projectId);
+}
+
+export function saveProjectContext(projectId: string, instructions: string, enabled: boolean) {
+  return saveProjectContextCore(ctx, { projectId, instructions, enabled });
 }
 
 export function sourceForChat(chatId: string) {

@@ -96,6 +96,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../../../../packages/core/migrations/0014_memory_json.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 15,
+            description: "project context enabled",
+            sql: include_str!("../../../../packages/core/migrations/0015_project_context_enabled.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

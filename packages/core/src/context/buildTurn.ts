@@ -8,6 +8,7 @@ import { hybridSearch, type SearchHit } from '../search/hybrid';
 import { getMessage, lastActiveMessage } from '../db/repos/messagesRepo';
 import { getDocumentProjectId, getThread } from '../db/repos/threadsRepo';
 import { loadTurnMemory, memoryDiagnostics } from '../memory/load';
+import { loadProjectContextItems } from './projectContext';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { StyleOp } from '../domain/types';
 import type { ModelCapabilities } from '../llm/types';
@@ -84,6 +85,7 @@ export async function buildTurnContext(
   if (image && !args.caps.vision)
     throw new LLMRequestError({ code: 'bad_request', message: 'Vision required', retryable: false });
   const loadedMemory = await loadTurnMemory(ctx, projectId);
+  const projectContext = projectId ? await loadProjectContextItems(ctx, projectId) : [];
   const isMainBookChat = thread.kind === 'main' && Boolean(book) && !anchor;
   const result =
     !isMainBookChat && projectId && (!bound || book)
@@ -134,6 +136,7 @@ export async function buildTurnContext(
   const items: Item[] = [
     { id: 'system', layer: 'system', role: 'system', content: system, pinned: true, priority: 100 },
     ...loadedMemory.items,
+    ...projectContext,
   ];
 
   if (bound || sources.length) {

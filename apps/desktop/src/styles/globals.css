@@ -223,7 +223,8 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
 .project-shell { width: min(880px, 100%); margin: 0 auto; }
 .project-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .project-identity { display: flex; align-items: center; min-width: 0; gap: 12px; }.project-identity h1 { overflow-wrap: anywhere; }
-.project-options { flex-shrink: 0; }
+.project-options { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
+.project-context-textarea { width: 100%; min-height: 140px; }
 .project-page .composer-wrap { width: 100%; padding: 0; margin-bottom: 20px; }
 .project-tabs { display: flex; gap: 4px; margin-bottom: 20px; overflow-x: auto; padding: 3px; }
 .project-tabs button { flex-shrink: 0; min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--fg-secondary); font-size: 14px; cursor: pointer; }
