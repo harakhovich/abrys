@@ -10,10 +10,7 @@ export interface CoreCtx {
   now: () => Date;
   /** Selected chat system prompt supplied by the host at composition. */
   chatSystemPrompt: string;
-  /**
-   * Trusted project memory write guidance. Absent or empty disables the
-   * project memory tool. Hosts must not set this until T6 and T7 pass.
-   */
+  /** The host supplies trusted guidance to enable project memory writes. */
   projectMemoryWritePrompt?: string;
   /**
    * Trusted application memory write guidance. Absent or empty disables the

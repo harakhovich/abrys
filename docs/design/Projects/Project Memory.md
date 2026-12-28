@@ -101,10 +101,15 @@ scope's guidance survived assembly and the scope is complete. Assembly
 reserves space for the tool schema only while it keeps the guidance. Abrys offers no tool when the model does
 not support tools.
 
-Production hosts do not set a write prompt yet. The desktop app and the CLI
-leave `projectMemoryWritePrompt` and `applicationMemoryWritePrompt` absent.
-Tests set a prompt to enable a tool. Set a trusted prompt only after T6 and
-T7 pass. Memory loading does not depend on a write prompt.
+The desktop app sets `projectMemoryWritePrompt` in Tauri and in the browser
+mock. It leaves `applicationMemoryWritePrompt` absent, so the application
+tool stays disabled. The CLI sets no write prompt. Memory loading does not
+depend on a write prompt. Evaluation of model decisions is deferred.
+
+If tool support is unknown, a project turn that permits writes can trigger
+the same check as a book chat. The check sends a fixed request to the model.
+It sends no chat text and runs no web search. Abrys saves the result for
+configured models. If the check fails, the chat continues without tools.
 
 ## T5 Corrections and Undo
 
@@ -162,8 +167,7 @@ content, and status before confirmation. Cancel preserves the entry.
 Confirmation calls the core API with `confirmed: true`. On error the
 dialog closes, the list refreshes, and the user can try again.
 
-The view does not edit entries. It does not activate model writes. It
-does not add a legacy Memory tab.
+The view does not edit entries. It does not add a legacy Memory tab.
 
 Abrys sets `memoryOmitted` in the answer metadata when entries do not fit.
 Only these answers show **Memory omissions**. The view calls `readSnapshot`

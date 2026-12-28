@@ -17,6 +17,7 @@ import {
   readProjectContext,
   saveProjectContext as saveProjectContextCore,
   readMemory,
+  PROJECT_MEMORY_WRITE_PROMPT,
   changeMemory,
   undoMemory,
   undoAvailability,
@@ -254,6 +255,7 @@ async function openApp(): Promise<CoreCtx> {
       chatSystemPrompt: CHAT_SYSTEM_PROMPT,
     };
   }
+  ctx.projectMemoryWritePrompt = PROJECT_MEMORY_WRITE_PROMPT;
   ctx.extractPdf = async (bytes, signal) => (await import('./platform/pdfReader')).extractPdf(bytes, signal);
   ctx.config = readContextConfig({ CHAT_RECENT_MESSAGES: import.meta.env.CHAT_RECENT_MESSAGES });
   if (!window.location.pathname.startsWith('/artifacts/')) {
