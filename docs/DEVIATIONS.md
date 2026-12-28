@@ -28,7 +28,7 @@ External requests may run in parallel, so a single "in transaction" flag would r
 
 ## Projects: name only
 
-Project creation requires only a name. Instruction and icon fields were removed from the UI and legacy instructions are excluded from context. Existing columns and history are preserved without a destructive migration.
+Project creation requires only a name. Instruction and icon fields were removed from the create UI. Legacy instructions stay excluded from context until a user enables them in the Context dialog. Existing columns and history are preserved without a destructive migration. Migration 15 adds `context_enabled`, default `0`.
 
 See `docs/design/UX/Project Page.md` and `docs/design/Projects/Projects — Model.md`.
 

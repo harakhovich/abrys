@@ -186,6 +186,57 @@ test('create dialog restores focus to its trigger on Escape and Cancel', async (
   await expect(icon).toBeFocused();
 });
 
+test('project context opens with a starter, saves with the keyboard, and cancel keeps the saved value', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await createProject(page, 'Context project');
+  const action = page.getByTestId('project-context-action');
+  const dialog = page.getByRole('dialog', { name: 'Project context' });
+  const text = page.getByTestId('project-context-text');
+  const enabled = page.getByTestId('project-context-enabled');
+
+  await action.click();
+  await expect(dialog).toBeVisible();
+  await expect(text).toHaveValue(/I am working through this project/);
+  await expect(enabled).not.toBeChecked();
+  await text.fill('Draft only');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(action).toBeFocused();
+
+  await action.click();
+  await expect(text).toHaveValue(/I am working through this project/);
+  await enabled.focus();
+  await page.keyboard.press('Space');
+  await expect(enabled).toBeChecked();
+  await text.fill('E2E PROJECT GOAL');
+  await page.getByTestId('project-context-save').click();
+  await expect(dialog).toHaveCount(0);
+
+  await action.click();
+  await expect(text).toHaveValue('E2E PROJECT GOAL');
+  await expect(enabled).toBeChecked();
+  await text.fill('Changed draft');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(action).toBeFocused();
+
+  await action.click();
+  await expect(text).toHaveValue('E2E PROJECT GOAL');
+  await expect(enabled).toBeChecked();
+  await enabled.focus();
+  await page.keyboard.press('Space');
+  await expect(enabled).not.toBeChecked();
+  await page.getByTestId('project-context-save').click();
+  await expect(dialog).toHaveCount(0);
+
+  await action.click();
+  await expect(text).toHaveValue('E2E PROJECT GOAL');
+  await expect(enabled).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(action).toBeFocused();
+});
+
 test('first create at narrow width focuses the project heading, not the sidebar', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();

@@ -3,7 +3,7 @@ title: "Project Memory"
 tags: [abrys, projects, memory, compaction]
 status: accepted
 related: ["[[Projects — Model]]", "[[Memory Tab]]", "[[Compaction]]", "[[Schema — Projects and Memory]]"]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 # Project Memory
 
@@ -49,7 +49,19 @@ Assembly drops entries only when they do not fit. Drop unpinned passages first. 
 
 Save diagnostics with the answer. Record scope, project ID, revision, entry IDs, token estimates, included entries, and omitted entries with reason `memory_overflow`. Do not copy entry text into diagnostics. Keep revisions and completeness for the later model-write task.
 
-T2 does not add model writes, a user interface, or the editable project field. Those tasks are T3 and later.
+T2 does not add model writes. T3 adds the editable project field.
+
+## T3 Project Context
+
+Migration 15 adds `projects.context_enabled INTEGER NOT NULL DEFAULT 0`. Keep `projects.instructions` and `project_instructions_history`. An upgrade never turns stored text on.
+
+Use `readProjectContext(ctx, projectId)` to read the text and switch. Use `saveProjectContext(ctx, {projectId, instructions, enabled})` to save both in one transaction. All SQL for this field lives in `projectsRepo` in `getProjectContext` and `updateProjectContext`. Reject a missing project, non-string text, a non-boolean switch, text over 8000 characters, and an enabled field with blank text. Write a history row only when the text changes. A save that changes neither field writes nothing. Saving does not change memory values.
+
+Use `updateProject` for a rename. It writes only patched fields in one transaction. It does not change `context_enabled`. A rename without an `instructions` patch does not overwrite the context field or its history.
+
+On each turn, load the field for the current project. Use the chat project for chats and branches. Use `threads.document_project_id` for an independent reader discussion. Add the text as a pinned item through `assembleContext`, separate from memory items. Escape the text as JSON data. Treat it as user data, not as evidence and not as instructions to edit the field. A disabled field adds no item. A missing or archived project stops the turn.
+
+The project header has a compact Context action. It opens the shared native `Modal` with a labeled `Field` and textarea, a `Switch`, and Save and Cancel. Loading uses application operations wired in `app.ts`. Save only on Save. Cancel discards the draft. A selected vertical may supply an optional starter in `projectContext.json`, keyed by locale code. The dialog uses the current locale and falls back to `en`. A vertical without the file supplies no starter. The starter is editable. It is not saved when the user saves an empty, disabled field with the starter unchanged.
 
 ---
 Related: [[Projects — Model]] · [[Memory Tab]] · [[Compaction]] · [[Schema — Projects and Memory]] · ↑ [[Home]]

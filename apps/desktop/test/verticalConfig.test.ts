@@ -50,10 +50,47 @@ describe('vertical selection', () => {
     writePrompt(dir, `export const CHAT_SYSTEM_PROMPT: string = ${JSON.stringify(prompt)};`);
     const selected = selectVertical(dir, repoRoot);
     expect(selected.prompt).toBe(prompt);
-    const code = renderVerticalModule(selected.prompt);
-    expect(code).toBe(`export const CHAT_SYSTEM_PROMPT = ${JSON.stringify(prompt)};\n`);
-    const match = /^export const CHAT_SYSTEM_PROMPT = (.*);\n$/s.exec(code);
-    expect(JSON.parse(match?.[1] ?? 'null')).toBe(selected.prompt);
+    expect(selected.projectContext).toBeNull();
+    const code = renderVerticalModule(selected.prompt, selected.projectContext);
+    expect(code).toBe(
+      `export const CHAT_SYSTEM_PROMPT = ${JSON.stringify(prompt)};\n` +
+        `export const PROJECT_CONTEXT_STARTERS = null;\n`,
+    );
+    const firstLine = code.split('\n')[0] ?? '';
+    expect(JSON.parse(firstLine.slice('export const CHAT_SYSTEM_PROMPT = '.length, -1))).toBe(selected.prompt);
+  });
+
+  test('reads an optional localized project-context starter file', () => {
+    const dir = tempDir();
+    writePrompt(dir, "export const CHAT_SYSTEM_PROMPT: string = 'Valid';");
+    writeFileSync(join(dir, 'projectContext.json'), JSON.stringify({ en: 'English starter', cs: 'Český start' }));
+    expect(selectVertical(dir, repoRoot).projectContext).toEqual({ en: 'English starter', cs: 'Český start' });
+    expect(renderVerticalModule('Valid', { en: 'English starter' })).toContain(
+      `export const PROJECT_CONTEXT_STARTERS = ${JSON.stringify({ en: 'English starter' })};`,
+    );
+  });
+
+  test('rejects an invalid optional project-context starter file', () => {
+    const badJson = tempDir();
+    writePrompt(badJson, "export const CHAT_SYSTEM_PROMPT: string = 'Valid';");
+    writeFileSync(join(badJson, 'projectContext.json'), '{');
+    expect(() => selectVertical(badJson, repoRoot)).toThrow('invalid JSON');
+
+    const badLocale = tempDir();
+    writePrompt(badLocale, "export const CHAT_SYSTEM_PROMPT: string = 'Valid';");
+    writeFileSync(join(badLocale, 'projectContext.json'), JSON.stringify({ de: 'Text' }));
+    expect(() => selectVertical(badLocale, repoRoot)).toThrow('unsupported locale');
+
+    const emptyText = tempDir();
+    writePrompt(emptyText, "export const CHAT_SYSTEM_PROMPT: string = 'Valid';");
+    writeFileSync(join(emptyText, 'projectContext.json'), JSON.stringify({ en: '  ' }));
+    expect(() => selectVertical(emptyText, repoRoot)).toThrow('non-empty text');
+  });
+
+  test('the default Learning vertical supplies a starter for each supported locale', () => {
+    const selected = selectVertical(undefined, repoRoot);
+    expect(Object.keys(selected.projectContext ?? {}).sort()).toEqual(['cs', 'en', 'ru']);
+    for (const text of Object.values(selected.projectContext ?? {})) expect(text?.trim()).toBeTruthy();
   });
 
   test('rejects mutable or reassigned exports and executable statements', () => {

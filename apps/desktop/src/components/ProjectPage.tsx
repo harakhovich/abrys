@@ -14,6 +14,7 @@ import { IconButton } from './ui/IconButton';
 import { ChatComposer } from './chat/ChatComposer';
 import { Modal } from './ui/Modal';
 import { ProjectChats } from './projects/ProjectChats';
+import { ProjectContextDialog } from './projects/ProjectContextDialog';
 import { ProjectDialog } from './projects/ProjectDialog';
 import { ProjectMaterials } from './projects/ProjectMaterials';
 
@@ -27,6 +28,7 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
   const [question, setQuestion] = useState('');
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   const { openMenu, menuError } = useNativeRenameMenu(projectId);
   const sending = useSendMessage();
   const creating = useRef(false);
@@ -104,6 +106,9 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
             <h1 ref={heading} tabIndex={-1}>{current.title}</h1>
           </div>
           <div className="project-options">
+            <Button variant="secondary" size="action" data-testid="project-context-action" onClick={() => setContextOpen(true)}>
+              {t('project.contextAction')}
+            </Button>
             {nativeChatMenus ? (
               <IconButton
                 icon="more"
@@ -200,6 +205,7 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
           {tab === 'materials' ? <ProjectMaterials projectId={projectId} /> : null}
         </div>
       </div>
+      {contextOpen ? <ProjectContextDialog key={projectId} projectId={projectId} onClose={() => setContextOpen(false)} /> : null}
       {editing ? <ProjectDialog project={current} onClose={() => setEditing(false)} onSaved={() => undefined} /> : null}
       {deleting ? (
         <Modal title={t('project.delete')} onClose={() => setDeleting(false)} busy={removal.isPending}>
