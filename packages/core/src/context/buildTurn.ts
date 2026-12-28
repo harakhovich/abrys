@@ -9,6 +9,8 @@ import { getMessage, lastActiveMessage } from '../db/repos/messagesRepo';
 import { getDocumentProjectId, getThread } from '../db/repos/threadsRepo';
 import { loadTurnMemory, memoryDiagnostics } from '../memory/load';
 import { loadProjectContextItems } from './projectContext';
+import { estimateTokens } from './tokens';
+import { memoryToolDefinitionFor } from '../memory/writePrompt';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { StyleOp } from '../domain/types';
 import type { ModelCapabilities } from '../llm/types';
@@ -26,19 +28,19 @@ import { saveCheckpoint } from '../compaction/rolling';
  * or when the saved material belongs to another project. A missing
  * material does not stop the turn. Memory still applies.
  */
-export async function resolveEffectiveProject(ctx: CoreCtx, threadId: string): Promise<{ projectId: string | null }> {
-  const thread = await getThread(ctx.db, threadId);
+export async function resolveEffectiveProject(db: SqlDriver, threadId: string): Promise<{ projectId: string | null }> {
+  const thread = await getThread(db, threadId);
   if (!thread) throw new Error(`thread not found: ${threadId}`);
   if (thread.chatId) {
-    const chat = await getChat(ctx.db, thread.chatId);
+    const chat = await getChat(db, thread.chatId);
     if (!chat) throw new Error(`chat not found: ${thread.chatId}`);
     return { projectId: chat.projectId };
   }
-  const documentProjectId = await getDocumentProjectId(ctx.db, threadId);
-  const anchor = await documentAnchor(ctx.db, threadId);
+  const documentProjectId = await getDocumentProjectId(db, threadId);
+  const anchor = await documentAnchor(db, threadId);
   if (!anchor || !documentProjectId || anchor.projectId !== documentProjectId)
     throw new Error('Independent discussion project mismatch');
-  const materialProjectId = await getMaterialProjectId(ctx.db, anchor.materialId);
+  const materialProjectId = await getMaterialProjectId(db, anchor.materialId);
   if (materialProjectId !== null && materialProjectId !== documentProjectId)
     throw new Error('Independent discussion project mismatch');
   return { projectId: documentProjectId };
@@ -53,6 +55,8 @@ export async function buildTurnContext(
     caps: ModelCapabilities;
     maxOutputTokens: number;
     toolInstructions?: string;
+    /** False for regeneration. Regeneration reads memory but never writes it. */
+    allowMemoryWrites?: boolean;
     signal?: AbortSignal;
     /** Walk ends at this message (the user turn's parent). */
     pathStartId: string | null;
@@ -70,7 +74,7 @@ export async function buildTurnContext(
   const thread = await getThread(ctx.db, args.threadId);
   if (!thread) throw new Error(`thread not found: ${args.threadId}`);
   const seed = await ensureBranchContext(ctx, thread.id);
-  const { projectId } = await resolveEffectiveProject(ctx, thread.id);
+  const { projectId } = await resolveEffectiveProject(ctx.db, thread.id);
   const system = renderTutorSystemPrompt(ctx.chatSystemPrompt);
 
   const boundary = args.turnMessageId
@@ -133,8 +137,25 @@ export async function buildTurnContext(
     });
   }
 
+  const memoryWriteItems: Item[] = [];
+  if (args.allowMemoryWrites && args.caps.tools) {
+    for (const scope of ['project', 'application'] as const) {
+      const prompt = scope === 'project' ? loadedMemory.project && ctx.projectMemoryWritePrompt : ctx.applicationMemoryWritePrompt;
+      if (!prompt?.trim()) continue;
+      memoryWriteItems.push({
+        id: `memory-write-instructions:${scope}`,
+        layer: 'memory',
+        role: 'system',
+        content: prompt,
+        pinned: false,
+        priority: scope === 'project' ? 1 : 0,
+        toolSchemaTokens: estimateTokens(JSON.stringify(memoryToolDefinitionFor(scope))),
+      });
+    }
+  }
   const items: Item[] = [
     { id: 'system', layer: 'system', role: 'system', content: system, pinned: true, priority: 100 },
+    ...memoryWriteItems,
     ...loadedMemory.items,
     ...projectContext,
   ];

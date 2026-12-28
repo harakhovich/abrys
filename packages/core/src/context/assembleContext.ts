@@ -15,6 +15,8 @@ export interface Item {
   seq?: number;
   kind?: MessageKind;
   fit?: (maxTokens: number) => string;
+  /** Reserve the tool schema only while its guidance is present. */
+  toolSchemaTokens?: number;
 }
 
 export interface BudgetInput {
@@ -29,7 +31,7 @@ export interface DroppedItem {
   id: string;
   layer: LayerId;
   tokens: number;
-  reason: 'low_relevance' | 'summary_overflow' | 'inherited_overflow' | 'compacted' | 'fts_only' | 'memory_overflow';
+  reason: 'low_relevance' | 'summary_overflow' | 'inherited_overflow' | 'compacted' | 'fts_only' | 'memory_overflow' | 'write_guidance';
 }
 
 export interface MemoryScopeDiagnostics {
@@ -37,6 +39,8 @@ export interface MemoryScopeDiagnostics {
   projectId?: string;
   revision: number;
   complete: boolean;
+  /** True only when this scope's write guidance survived assembly. */
+  writeGuidanceIncluded: boolean;
   included: Array<{ id: string; tokens: number }>;
   omitted: Array<{ id: string; tokens: number; reason: 'memory_overflow' }>;
 }
@@ -83,7 +87,7 @@ export function inputBudget(b: BudgetInput): number {
   return Math.max(0, Math.min(hard, b.softTarget ?? hard));
 }
 
-const tok = (i: Item) => estimateTokens(i.content);
+const tok = (i: Item) => estimateTokens(i.content) + (i.toolSchemaTokens ?? 0);
 const total = (items: Item[]) => items.reduce((s, i) => s + tok(i), 0);
 
 export interface AssembleOptions {
@@ -123,6 +127,18 @@ export async function assembleContext(
     dropped.push({ id: victim.id, layer, tokens: tok(victim), reason });
     return true;
   };
+
+  // Drop write guidance first. Its drop is not a memory omission, so it
+  // must not add the incomplete notice. Then drop passages, whole memory
+  // entries, and summaries.
+  while (total(items) > limit) {
+    const guidance = items
+      .filter((i) => i.toolSchemaTokens && !i.pinned)
+      .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id))[0];
+    if (!guidance) break;
+    items = items.filter((i) => i.id !== guidance.id);
+    dropped.push({ id: guidance.id, layer: guidance.layer, tokens: tok(guidance), reason: 'write_guidance' });
+  }
 
   // Drop passages first, then whole memory entries, then summaries.
   // Priorities assigned by the loader drop the last application entry

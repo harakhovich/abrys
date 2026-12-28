@@ -28,11 +28,15 @@ const stored = z.object({
 }).strict();
 
 const targets = z.array(id).length(1);
+export const addOperation = z.object({ operation: z.literal('add'), ...statement, category: text.optional() }).strict();
+export const updateOperation = z.object({ operation: z.literal('update'), targets, ...statement }).strict();
+export const mergeOperation = z.object({ operation: z.literal('merge'), targets: z.array(id).min(2), ...statement }).strict();
+export const archiveOperation = z.object({ operation: z.literal('archive'), targets }).strict();
 export const operations = z.array(z.discriminatedUnion('operation', [
-  z.object({ operation: z.literal('add'), ...statement, category: text.optional() }).strict(),
-  z.object({ operation: z.literal('update'), targets, ...statement }).strict(),
-  z.object({ operation: z.literal('merge'), targets: z.array(id).min(2), ...statement }).strict(),
-  z.object({ operation: z.literal('archive'), targets }).strict(),
+  addOperation,
+  updateOperation,
+  mergeOperation,
+  archiveOperation,
   z.object({ operation: z.literal('restore'), targets }).strict(),
   z.object({ operation: z.literal('delete'), targets, confirmed: z.literal(true) }).strict(),
 ])).min(1);

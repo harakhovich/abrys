@@ -1,4 +1,5 @@
 import type { CoreCtx } from '../ctx';
+import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
 import { memoryValue, replaceMemory } from '../db/repos/memoryRepo';
 import { applyOperations, decodeMemory, memoryScope, operations, type ActiveMemoryEntry, type ArchivedMemoryEntry, type DeletedMemoryEntry, type MemoryEntry, type MemoryOperation, type MemoryScope, type MemoryState } from './rules';
@@ -20,22 +21,47 @@ export async function readMemory(ctx: CoreCtx, scope: MemoryScope, status?: Memo
   return status ? { revision: state.revision, entries: state.entries.filter(e => e.status === status) } : state;
 }
 
-export async function changeMemory(ctx: CoreCtx, scope: MemoryScope, input: readonly MemoryOperation[], expectedRevision?: number) {
+function requireRevision(expectedRevision: number | undefined): void {
   if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
     throw new Error('Invalid memory revision');
   }
+}
+
+function requireSourceMessageId(sourceMessageId: string | undefined): void {
+  if (sourceMessageId !== undefined && !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(sourceMessageId)) {
+    throw new Error('Invalid memory source message');
+  }
+}
+
+/**
+ * Write one batch on the supplied driver handle. Callers own the
+ * transaction. The direct API opens one. The model tool opens one and
+ * runs its commit checks on the same handle. A trusted caller may supply
+ * a source message ID. The public API never accepts one.
+ */
+export async function writeMemory(
+  db: SqlDriver,
+  scope: MemoryScope,
+  batch: readonly MemoryOperation[],
+  expectedRevision?: number,
+  sourceMessageId?: string,
+) {
+  requireSourceMessageId(sourceMessageId);
+  const newIds = batch.filter(op => op.operation === 'add').map(() => ulid());
+  const before = await memoryValue(db, scope);
+  const current = decodeMemory(before);
+  if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new MemoryConflict();
+  const { state, ids, changed } = applyOperations(current, batch, newIds, sourceMessageId);
+  if (changed) {
+    const result = await replaceMemory(db, scope, before, JSON.stringify(state));
+    if (result.rowsAffected !== 1) throw new MemoryConflict();
+  }
+  return { revision: state.revision, ids, status: changed ? 'applied' as const : 'unchanged' as const };
+}
+
+export async function changeMemory(ctx: CoreCtx, scope: MemoryScope, input: readonly MemoryOperation[], expectedRevision?: number) {
+  requireRevision(expectedRevision);
   const target = memoryScope.parse(scope);
   const batch = operations.parse(input);
-  const newIds = batch.filter(op => op.operation === 'add').map(() => ulid());
-  return ctx.db.transaction(async db => {
-    const before = await memoryValue(db, target);
-    const current = decodeMemory(before);
-    if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new MemoryConflict();
-    const { state, ids, changed } = applyOperations(current, batch, newIds);
-    if (changed) {
-      const result = await replaceMemory(db, target, before, JSON.stringify(state));
-      if (result.rowsAffected !== 1) throw new MemoryConflict();
-    }
-    return { revision: state.revision, ids, status: changed ? 'applied' as const : 'unchanged' as const };
-  });
+  return ctx.db.transaction((tx) => writeMemory(tx, target, batch, expectedRevision));
 }

@@ -114,6 +114,7 @@ export function memoryDiagnostics(loaded: TurnMemory, snapshot: ContextSnapshot)
       ...(scope.projectId ? { projectId: scope.projectId } : {}),
       revision: scope.revision,
       complete: true,
+      writeGuidanceIncluded: included.has(`memory-write-instructions:${scope.scope}`),
       included: [],
       omitted: [],
     };

@@ -3,6 +3,7 @@ import { estimateTokens } from '../context/tokens';
 import { normalizeThrown } from '../llm/errors';
 import type { ChatChunk, ChatMessage, ChatRequest, LLMProvider, ToolCall, ToolDefinition } from '../llm/types';
 import { SEARCH_LIMITS, webSources, type WebSearch, type WebSource, type WebSearchResult } from './search';
+import { memoryToolName, type MemoryTools } from '../memory/writePrompt';
 
 export const WEB_SEARCH_TOOL: ToolDefinition = {
   name: 'web_search',
@@ -32,15 +33,20 @@ function bookPhaseFor(call: ToolCall): SearchPhase | null {
   return null;
 }
 
-export async function* chatWithSearch(provider: LLMProvider, request: ChatRequest, search?: WebSearch, read?: ReturnType<typeof bookTools>, bookToolDefinitions: ToolDefinition[] = bookDefinitions, beforeProviderCall?: () => Promise<boolean>): AsyncGenerator<SearchChunk> {
+export async function* chatWithSearch(provider: LLMProvider, request: ChatRequest, search?: WebSearch, read?: ReturnType<typeof bookTools>, bookToolDefinitions: ToolDefinition[] = bookDefinitions, beforeProviderCall?: () => Promise<boolean>, memory?: MemoryTools): AsyncGenerator<SearchChunk> {
   const limit = read ? BOOK_TOOL_CALLS : SEARCH_LIMITS.callsPerTurn;
+  const memoryDefinitions = memory?.definitions ?? [];
   const tools = read
-    ? [...bookToolDefinitions, ...(search ? [WEB_SEARCH_TOOL] : [])]
-    : search ? [WEB_SEARCH_TOOL] : undefined;
+    ? [...bookToolDefinitions, ...(search ? [WEB_SEARCH_TOOL] : []), ...memoryDefinitions]
+    : search || memoryDefinitions.length
+      ? [...(search ? [WEB_SEARCH_TOOL] : []), ...memoryDefinitions]
+      : undefined;
+  const isMemoryName = (name: string) => name === memoryToolName('project') || name === memoryToolName('application');
   const messages: ChatMessage[] = [...request.messages];
   const usedIds = new Set<string>();
   let count = 0;
   let webCount = 0;
+  let memoryUsed = false;
   const sources = new Map<string, WebSource>();
   let totalUsage = { promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
   try {
@@ -57,7 +63,9 @@ export async function* chatWithSearch(provider: LLMProvider, request: ChatReques
       for await (const chunk of provider.chat({ ...request, messages: [...messages], ...(tools ? { tools, toolChoice: count >= limit || round === limit ? 'none' : 'auto' } : {}) })) {
         request.signal?.throwIfAborted();
         if (chunk.type === 'tool_call') {
-          if (!tools || pending.length >= 8 || !chunk.call.id || usedIds.has(chunk.call.id) || pending.some((c) => c.id === chunk.call.id)) {
+          // A forced memory call is collected even when no tool is offered,
+          // so the loop can answer it with invalid_call instead of an error.
+          if ((!tools && !isMemoryName(chunk.call.name)) || pending.length >= 8 || !chunk.call.id || usedIds.has(chunk.call.id) || pending.some((c) => c.id === chunk.call.id)) {
             yield { type: 'error', error: { code: 'bad_request', message: 'Invalid tool call from the model.', retryable: false } }; return;
           }
           pending.push(chunk.call);
@@ -76,13 +84,27 @@ export async function* chatWithSearch(provider: LLMProvider, request: ChatReques
         if (totalUsage.promptTokens || totalUsage.completionTokens) yield { type: 'usage', ...totalUsage };
         yield done; return;
       }
-      if (!pending.length || !tools || round === limit) {
+      if (!pending.length || (!tools && !pending.every((call) => isMemoryName(call.name))) || round === limit) {
         yield { type: 'search_notice', notice: 'budget' };
         yield { type: 'error', error: { code: 'bad_request', message: 'Search call budget exceeded.', retryable: false } }; return;
       }
       messages.push({ role: 'assistant', content: text, toolCalls: pending, ...(done.reasoningContent ? { reasoningContent: done.reasoningContent } : {}) });
+      const pendingMemoryCalls = pending.filter((call) => isMemoryName(call.name));
       for (const call of pending) {
         usedIds.add(call.id);
+        if (isMemoryName(call.name)) {
+          let content: string;
+          if (memory && !memoryUsed && pendingMemoryCalls.length === 1) {
+            memoryUsed = true;
+            content = await memory.handle(call, request.signal);
+          } else {
+            memoryUsed = true;
+            content = JSON.stringify({ status: 'invalid_call' });
+          }
+          request.signal?.throwIfAborted();
+          messages.push({ role: 'tool', toolCallId: call.id, content });
+          continue;
+        }
         if (read && (call.name !== WEB_SEARCH_TOOL.name || !search)) {
           const used = messages.reduce((sum,m) => sum + estimateTokens(m.content) +
             (m.role === 'user' && m.image ? 2048 : 0) +
@@ -125,7 +147,7 @@ export async function* chatWithSearch(provider: LLMProvider, request: ChatReques
       }
       // Account for tool framing/results and accumulated assistant text. Never trim
       // tool results or pinned history mid-element to force the next request through.
-      const used = messages.reduce((n, m) => n + estimateTokens(m.content) + (m.role === 'assistant' ? estimateTokens(JSON.stringify(m.toolCalls ?? [])) + estimateTokens(m.reasoningContent ?? '') : 0), estimateTokens(JSON.stringify(tools)));
+      const used = messages.reduce((n, m) => n + estimateTokens(m.content) + (m.role === 'assistant' ? estimateTokens(JSON.stringify(m.toolCalls ?? [])) + estimateTokens(m.reasoningContent ?? '') : 0), estimateTokens(JSON.stringify(tools ?? [])));
       const caps = provider.capabilities(request.model);
       // Without an explicit limit, let the provider use the space left after
       // the actual tool exchange instead of reserving hypothetical output.
