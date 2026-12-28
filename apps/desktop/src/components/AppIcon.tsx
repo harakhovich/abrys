@@ -26,7 +26,6 @@ const paths: Record<IconName, string> = {
   edit: 'm15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z',
   refresh: 'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M18 18A8 8 0 0 1 5 15',
   thread: 'M4 4h16v12H9l-5 4z',
-  pin: 'm9 3 6 0-1 6 4 4v2H6v-2l4-4zM12 15v7',
   copy: 'M9 9h12v12H9zM15 5V3H3v12h2',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   chevronRight: 'm9 5 7 7-7 7',

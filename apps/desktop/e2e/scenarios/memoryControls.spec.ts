@@ -60,16 +60,18 @@ async function closeProjectMemory(page: Page) {
   await expect(page.getByTestId('project-memory-panel')).toHaveCount(0);
 }
 
-test('settings memory shows identical content by context, archived status, and restore', async ({ page }) => {
+test('project memory distinguishes identical content by context and restores archived entries', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();
-  const added = await changeMemory(page, { scope: 'application' }, [
+  await app.createProject('Adult cohort');
+  const scope = { scope: 'project', projectId: projectIdFromUrl(page) } as const;
+  const added = await changeMemory(page, scope, [
     { operation: 'add', context: 'Minimum follow-up for the adult cohort review.', content: 'At least twelve months.' },
     { operation: 'add', context: 'Minimum treatment time for the adult cohort review.', content: 'At least twelve months.' },
   ]);
-  await changeMemory(page, { scope: 'application' }, [{ operation: 'archive', targets: [added.ids[1]!] }]);
+  await changeMemory(page, scope, [{ operation: 'archive', targets: [added.ids[1]!] }]);
 
-  await app.settings.open('memory');
+  await openProjectMemory(page);
   const view = page.getByTestId('memory-view');
   await expect(view.getByText('At least twelve months.')).toHaveCount(2);
   await expect(view.getByText('Minimum follow-up for the adult cohort review.')).toBeVisible();
@@ -178,16 +180,16 @@ test('delete confirmation shows scope and content, Escape cancels, and confirmat
   await expect(page.getByTestId('memory-view')).not.toContainText('At least twelve months.');
 });
 
-test('a stale confirmation cannot delete a changed entry in narrow settings', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 760 });
+test('a stale confirmation cannot delete a changed project entry on a narrow screen', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();
-  const scope = { scope: 'application' } as const;
+  await app.createProject('Cohort review');
+  await page.setViewportSize({ width: 375, height: 760 });
+  const scope = { scope: 'project', projectId: projectIdFromUrl(page) } as const;
   const context = 'Reference for the cohort review.';
   const added = await changeMemory(page, scope, [{ operation: 'add', context, content: 'A'.repeat(160) }]);
-  await page.getByRole('button', { name: 'Open sidebar' }).click();
-  await app.settings.open('memory');
-  const panel = page.getByRole('tabpanel');
+  await openProjectMemory(page);
+  const panel = page.getByTestId('project-memory-panel');
   const remove = panel.getByTestId(`memory-delete-${added.ids[0]}`);
   await expect(remove).toBeVisible();
   expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -202,39 +204,27 @@ test('a stale confirmation cannot delete a changed entry in narrow settings', as
   await expect(panel.getByTestId('memory-revision')).toContainText('Revision 2');
 });
 
-test('undo reverses the last application batch at the displayed revision', async ({ page }) => {
+test('a corrupted project memory shows an error and Retry recovers after repair', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();
-  await changeMemory(page, { scope: 'application' }, [
+  await app.createProject('Units');
+  const projectId = projectIdFromUrl(page);
+  await changeMemory(page, { scope: 'project', projectId }, [
     { operation: 'add', context: 'Units in examples.', content: 'Use metric units.' },
   ]);
-  await app.settings.open('memory');
-  await expect(page.getByTestId('memory-view')).toContainText('Use metric units.');
-  await page.getByTestId('memory-undo').click();
-  await expect(page.getByTestId('memory-view')).not.toContainText('Use metric units.');
-  await expect(page.getByTestId('memory-undo')).toHaveCount(0);
-  await expect(page.getByTestId('memory-revision')).toContainText('Revision 2');
-});
-
-test('a corrupted stored value shows an error and Retry recovers after repair', async ({ page }) => {
-  const app = new AbrysApp(page);
-  await app.startPractice();
-  await changeMemory(page, { scope: 'application' }, [
-    { operation: 'add', context: 'Units in examples.', content: 'Use metric units.' },
-  ]);
-  const saved = await page.evaluate(async () => {
+  const saved = await page.evaluate(async (id) => {
     const { ctx } = await import('/src/app.ts') as typeof import('../../src/app');
-    const rows = await ctx.db.select<{ value_json: string }>("SELECT value_json FROM settings WHERE key = 'memory.application'");
-    await ctx.db.execute("UPDATE settings SET value_json = 'not json' WHERE key = 'memory.application'");
-    return rows[0]?.value_json ?? '';
-  });
+    const rows = await ctx.db.select<{ memory_json: string }>('SELECT memory_json FROM projects WHERE id = $1', [id]);
+    await ctx.db.execute("UPDATE projects SET memory_json = 'not json' WHERE id = $1", [id]);
+    return rows[0]!.memory_json;
+  }, projectId);
   expect(saved).toContain('Use metric units.');
-  await app.settings.open('memory');
+  await openProjectMemory(page);
   await expect(page.getByTestId('memory-error')).toContainText('Something went wrong.');
-  await page.evaluate(async (savedValue) => {
+  await page.evaluate(async ({ saved, projectId }) => {
     const { ctx } = await import('/src/app.ts') as typeof import('../../src/app');
-    await ctx.db.execute("UPDATE settings SET value_json = $1 WHERE key = 'memory.application'", [savedValue]);
-  }, saved);
+    await ctx.db.execute('UPDATE projects SET memory_json = $1 WHERE id = $2', [saved, projectId]);
+  }, { saved, projectId });
   await page.getByTestId('memory-retry').click();
   await expect(page.getByTestId('memory-view')).toContainText('Use metric units.');
 });
