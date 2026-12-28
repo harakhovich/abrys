@@ -30,6 +30,7 @@ import { saveSnapshot } from '../context/snapshot';
 import { chatWithSearch, WEB_SEARCH_INSTRUCTIONS, type SearchNotice, type SearchPhase } from '../web/chatWithSearch';
 import type { WebSource } from '../web/search';
 import { checkSearchToolSupport } from '../web/toolCapability';
+import { discardMemoryUndo } from '../memory/service';
 import { createMemoryTools } from '../memory/tools';
 
 export type SendEvent =
@@ -72,6 +73,7 @@ export async function deleteChat(ctx: CoreCtx, chatId: string): Promise<void> {
 
 export async function deleteProject(ctx: CoreCtx, projectId: string): Promise<void> {
   await ctx.db.execute('DELETE FROM projects WHERE id = $1', [projectId]);
+  discardMemoryUndo(ctx, { scope: 'project', projectId });
   const unused = await deleteUnusedBlobs(ctx.db);
   for (const sha of unused) await ctx.files.remove(sha);
 }

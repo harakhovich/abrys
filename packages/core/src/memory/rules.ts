@@ -41,6 +41,8 @@ export const operations = z.array(z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('delete'), targets, confirmed: z.literal(true) }).strict(),
 ])).min(1);
 export type MemoryOperation = z.infer<typeof operations>[number];
+export type MemoryUndoPrevious = { id: string; entry: MemoryEntry | null };
+export interface MemoryUndoRecord { revision: number; previous: MemoryUndoPrevious[]; }
 
 function validate(entries: readonly MemoryEntry[]) {
   const ids = new Set<string>();
@@ -69,7 +71,7 @@ export function decodeMemory(value: string | null): MemoryState {
 export function applyOperations(state: MemoryState, batch: readonly MemoryOperation[], newIds: readonly string[], sourceMessageId?: string) {
   const entries = state.entries.slice();
   const ids = new Set<string>();
-  let changed = false;
+  const previous: MemoryUndoPrevious[] = [];
   let next = 0;
   for (const op of batch) {
     if (op.operation === 'add') {
@@ -79,7 +81,7 @@ export function applyOperations(state: MemoryState, batch: readonly MemoryOperat
       if (existing) continue;
       entries.push({ id: key, status: 'active', context: op.context, content: op.content,
         ...(op.category ? { category: op.category } : {}), ...(sourceMessageId ? { sourceMessageId } : {}) });
-      changed = true;
+      previous.push({ id: key, entry: null });
       continue;
     }
     for (const [position, key] of op.targets.entries()) {
@@ -104,11 +106,28 @@ export function applyOperations(state: MemoryState, batch: readonly MemoryOperat
           entries[index] = updated;
         }
       }
-      changed = true;
+      previous.push({ id: key, entry: item });
     }
   }
   validate(entries);
+  const changed = previous.length > 0;
   const revision = state.revision + Number(changed);
   if (!Number.isSafeInteger(revision)) throw new Error('Memory revision limit');
-  return { state: { revision, entries }, ids: [...ids], changed };
+  // A permanent deletion invalidates undo for the entire batch.
+  const undoRecord = batch.some(op => op.operation === 'delete') ? null : { revision, previous };
+  return { state: { revision, entries }, ids: [...ids], changed, undoRecord };
+}
+
+export function applyUndo(state: MemoryState, previous: readonly MemoryUndoPrevious[]): MemoryState {
+  const entries = state.entries.slice();
+  for (const item of previous) {
+    const index = entries.findIndex((entry) => entry.id === item.id);
+    if (index < 0) throw new Error('Invalid memory undo target');
+    if (item.entry === null) entries.splice(index, 1);
+    else entries[index] = { ...item.entry };
+  }
+  validate(entries);
+  const revision = state.revision + 1;
+  if (!Number.isSafeInteger(revision)) throw new Error('Memory revision limit');
+  return { revision, entries };
 }

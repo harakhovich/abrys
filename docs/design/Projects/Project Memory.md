@@ -106,5 +106,43 @@ leave `projectMemoryWritePrompt` and `applicationMemoryWritePrompt` absent.
 Tests set a prompt to enable a tool. Set a trusted prompt only after T6 and
 T7 pass. Memory loading does not depend on a write prompt.
 
+## T5 Corrections and Undo
+
+Use `undoMemory(ctx, scope, expectedRevision)` for a user-only headless
+undo. It is not a model tool. It has no UI in T5. T6 can call it from a
+user action. The caller must pass the revision it saw. A stale caller
+revision throws `MemoryConflict` and keeps the current record. A fresh
+action can still succeed.
+
+Use `undoAvailability(ctx, scope)` to check for an undo before a user
+action. It returns the undoable revision or `null`. It checks the stored
+revision against the database before it returns a revision. It returns
+no entry text.
+
+The undo store keeps only the last changed batch for one scope. It keeps
+the previous value of each entry that changed. It does not keep a full
+state copy or a history list. A duplicate add that changes nothing is
+not retained. The store lives only in process memory, keyed by the
+`CoreCtx` instance and the exact scope. It does not survive exit.
+
+Record an undo only after the write transaction commits. A direct
+`changeMemory` batch and a model tool batch use the same record rule. A
+later provider error does not remove the record. An unchanged, failed,
+stale, or canceled batch does not replace the record. The next
+successful change in the same scope replaces the record. A change in
+another scope does not replace it.
+
+Undo checks the stored revision against the current revision. It restores
+all affected entries in one transaction and increases the revision once.
+It preserves unaffected entries. A successful undo consumes the record
+only when the stored record is still the same record. A failed undo
+keeps the record for a retry. A scope with no record throws an error.
+If the database revision is stale, undo discards the record only when
+the stored record is still the same record.
+
+A batch that deletes an entry creates no undo record. It also discards
+the previous undo record for the scope. Undo never retains the text of a
+permanently deleted entry. Removing a project discards its undo record.
+
 ---
 Related: [[Projects — Model]] · [[Memory Tab]] · [[Compaction]] · [[Schema — Projects and Memory]] · ↑ [[Home]]

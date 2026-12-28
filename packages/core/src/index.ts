@@ -4,7 +4,7 @@ export type { SqlDriver, SqlValue } from './db/sqlDriver';
 export { migrate, type MigrationStep } from './db/migrate';
 export { tx } from './db/tx';
 export type { CoreCtx } from './ctx';
-export { readMemory, changeMemory, MemoryConflict } from './memory/service';
+export { readMemory, changeMemory, undoMemory, undoAvailability, MemoryConflict } from './memory/service';
 export type { MemoryScope, MemoryState, MemoryEntry, MemoryOperation, ActiveMemoryEntry, ArchivedMemoryEntry, DeletedMemoryEntry } from './memory/rules';
 export type { LoadedMemoryScope, TurnMemory } from './memory/load';
 export { PROJECT_MEMORY_WRITE_PROMPT, PROJECT_MEMORY_WRITE_TOOL, APPLICATION_MEMORY_WRITE_TOOL } from './memory/writePrompt';
