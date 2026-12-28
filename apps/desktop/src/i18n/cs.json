@@ -386,7 +386,6 @@
   "menu.close": "Zavřít",
   "updates.downloadingVersion": "Stahování {{version}} — {{percent}} %",
   "updates.downloadingVersionPlain": "Stahování {{version}}…",
-  "settings.tabMemory": "Paměť",
   "project.memoryAction": "Paměť",
   "memory.title": "Paměť",
   "memory.scope": "Rozsah",

@@ -386,7 +386,6 @@
   "menu.close": "Закрыть",
   "updates.downloadingVersion": "Скачиваем {{version}} — {{percent}}%",
   "updates.downloadingVersionPlain": "Скачиваем {{version}}…",
-  "settings.tabMemory": "Память",
   "project.memoryAction": "Память",
   "memory.title": "Память",
   "memory.scope": "Область",

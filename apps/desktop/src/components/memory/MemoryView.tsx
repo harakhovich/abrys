@@ -16,7 +16,8 @@ type MemoryAction =
 
 type PendingDelete = { entry: VisibleEntry; revision: number };
 
-export function MemoryView({ scope }: { scope: MemoryScope }) {
+export function MemoryView({ projectId }: { projectId: string }) {
+  const scope: MemoryScope = { scope: 'project', projectId };
   const { t } = useSession();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const entryRefs = useRef(new Map<string, HTMLLIElement>());
@@ -68,7 +69,7 @@ export function MemoryView({ scope }: { scope: MemoryScope }) {
   }, [action.status, action.variables]);
 
   const busy = action.isPending || entries.isFetching || undo.isFetching;
-  const scopeLabel = t(scope.scope === 'application' ? 'memory.scopeApplication' : 'memory.scopeProject');
+  const scopeLabel = t('memory.scopeProject');
   const visible = (entries.data?.entries ?? []).filter((entry): entry is VisibleEntry => entry.status !== 'deleted');
   const shown = filter === 'all' ? visible : visible.filter((entry) => entry.status === filter);
   const undoRevision = !entries.isError && !undo.isError && undo.data === entries.data?.revision

@@ -53,7 +53,7 @@ const settingsRoute = createRoute({
   path: '/settings',
   validateSearch: (search: Record<string, unknown>): { tab?: SettingsTab } => {
     const tab = search.tab;
-    return tab === 'profile' || tab === 'memory' || tab === 'models' || tab === 'search' || tab === 'appearance' ? { tab } : {};
+    return tab === 'profile' || tab === 'models' || tab === 'search' || tab === 'appearance' ? { tab } : {};
   },
   component: SettingsPage,
 });

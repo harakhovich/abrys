@@ -165,12 +165,12 @@ test('settings keep their size across tabs and forms, scroll internally, and clo
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('tab-appearance')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
-  await expect(page.getByTestId('tab-memory')).toBeFocused();
-  await expect(page.getByTestId('memory-view')).toBeVisible();
-  await page.keyboard.press('End');
   await expect(page.getByTestId('tab-updates')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('tab-updates')).toBeFocused();
   await page.keyboard.press('Home');
   await expect(page.getByTestId('tab-profile')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('End');
+  await expect(page.getByTestId('tab-updates')).toHaveAttribute('aria-selected', 'true');
   await page.getByTestId('tab-models').click();
   for (let index = 0; index < 8; index++) {
     await page.getByTestId('add-model').click();

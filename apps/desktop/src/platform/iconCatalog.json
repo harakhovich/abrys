@@ -24,7 +24,6 @@
   "edit": { "mac": "pencil", "windows": "e70f" },
   "refresh": { "mac": "arrow.clockwise", "windows": "e72c" },
   "thread": { "mac": "bubble.left.and.bubble.right", "windows": "e8f2" },
-  "pin": { "mac": "pin", "windows": "e718" },
   "copy": { "mac": "doc.on.doc", "windows": "e8c8" },
   "more": { "mac": "ellipsis", "windows": "e712" },
   "folderMove": { "mac": "folder", "windows": "e8de" }

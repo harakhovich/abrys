@@ -42,10 +42,9 @@ import { SettingPicker } from './settings/SettingPicker';
 import { connectionTestDeps } from '../platform/connectionTest';
 import { WebSearchSettings } from './settings/WebSearchSettings';
 import { UpdateSettings } from './settings/UpdateSettings';
-import { MemoryView } from './memory/MemoryView';
 import { type ConnectionProbe } from './settings/ConnectionStatus';
 
-export type SettingsTab = 'profile' | 'memory' | 'models' | 'search' | 'appearance' | 'updates';
+export type SettingsTab = 'profile' | 'models' | 'search' | 'appearance' | 'updates';
 
 /** Inner tabs of the Models settings panel. Remote is always present; Local only with capability. */
 export type ModelsSubtab = 'remote' | 'local' | 'embeddings';
@@ -90,9 +89,9 @@ export function SettingsPage() {
   const selectedModelTab = useRef<HTMLButtonElement>(null);
   const restoreModelFocus = useRef(false);
   const submittingModel = useRef(false);
-  const tabs = ['profile', 'models', 'search', 'appearance', 'memory', 'updates'] as const;
-  const tabIcons = { profile: 'user', memory: 'pin', models: 'model', search: 'search', appearance: 'theme', updates: 'refresh' } as const;
-  const tabKeys = { profile: 'settings.tabProfile', memory: 'settings.tabMemory', models: 'settings.tabModels', search: 'search.settingsTitle', appearance: 'settings.tabAppearance', updates: 'settings.tabUpdates' } as const;
+  const tabs = ['profile', 'models', 'search', 'appearance', 'updates'] as const;
+  const tabIcons = { profile: 'user', models: 'model', search: 'search', appearance: 'theme', updates: 'refresh' } as const;
+  const tabKeys = { profile: 'settings.tabProfile', models: 'settings.tabModels', search: 'search.settingsTitle', appearance: 'settings.tabAppearance', updates: 'settings.tabUpdates' } as const;
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -449,7 +448,6 @@ export function SettingsPage() {
         </section>
         ) : null}
         {tab === 'search' ? <WebSearchSettings adding={addingSearchKey} onAddingChange={setAddingSearchKey} onBusyChange={setSaving} /> : null}
-        {tab === 'memory' ? <MemoryView scope={{ scope: 'application' }} /> : null}
         {tab === 'profile' ? <ProfileSettings onBusyChange={setSaving} /> : null}
         </div>
       </div>

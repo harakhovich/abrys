@@ -151,8 +151,7 @@ permanently deleted entry. Removing a project discards its undo record.
 
 ## T6 User Controls
 
-One shared `MemoryView` inspects one scope. Settings opens it for
-application memory. The project header opens it for that project. It is
+The project header opens `MemoryView` for that project. It is
 separate from the blank Project Context editor. It shows the scope,
 revision, `context`, `content`, status, category, and source message ID
 when present. It never loads source message text. Deleted entries are

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MemoryEntry, MemoryScope } from '@abrys/core';
+import type { MemoryEntry } from '@abrys/core';
 import { translate } from '../../i18n';
 import { deleteMemoryEntry, loadMemory, loadMemoryUndo, restoreMemoryEntry, undoMemoryBatch } from '../../app';
 import { MemoryView } from './MemoryView';
@@ -21,14 +21,14 @@ vi.mock('../../session', () => ({
   }),
 }));
 
-const scope: MemoryScope = { scope: 'application' };
+const scope = { scope: 'project', projectId: 'review' } as const;
 const active: MemoryEntry = { id: 'active', status: 'active', context: 'Active context', content: 'Active content.' };
 const archived: MemoryEntry = { id: 'archived', status: 'archived', context: 'Archived context', content: 'Archived content.' };
 const data = (revision = 2, entries: MemoryEntry[] = [active, archived]) => ({ revision, entries });
 
 function renderView() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(<QueryClientProvider client={client}><MemoryView scope={scope} /></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}><MemoryView projectId={scope.projectId} /></QueryClientProvider>);
   return { ...view, client, user: userEvent.setup() };
 }
 
@@ -117,7 +117,7 @@ describe('MemoryView', () => {
     await screen.findByText('Active content.');
     unmount();
     vi.mocked(loadMemory).mockResolvedValue(data(3, [{ ...active, content: 'Fresh content.' }, archived]));
-    render(<QueryClientProvider client={client}><MemoryView scope={scope} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><MemoryView projectId={scope.projectId} /></QueryClientProvider>);
     expect(await screen.findByText('Fresh content.')).toBeTruthy();
     expect(screen.queryByTestId('memory-undo')).toBeNull();
   });

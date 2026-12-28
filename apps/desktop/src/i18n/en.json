@@ -386,7 +386,6 @@
   "menu.close": "Close",
   "updates.downloadingVersion": "Downloading {{version}} — {{percent}}%",
   "updates.downloadingVersionPlain": "Downloading {{version}}…",
-  "settings.tabMemory": "Memory",
   "project.memoryAction": "Memory",
   "memory.title": "Memory",
   "memory.scope": "Scope",

@@ -210,7 +210,7 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
       {memoryOpen ? (
         <Modal title={current.title} onClose={() => setMemoryOpen(false)}>
           <div data-testid="project-memory-panel">
-            <MemoryView key={projectId} scope={{ scope: 'project', projectId }} />
+            <MemoryView key={projectId} projectId={projectId} />
           </div>
           <div className="dialog-actions">
             <Button variant="secondary" onClick={() => setMemoryOpen(false)}>{t('a11y.close')}</Button>
