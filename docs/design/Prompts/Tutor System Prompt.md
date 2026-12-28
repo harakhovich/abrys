@@ -29,7 +29,7 @@ The main chat and threads use this same prompt through the normal context pipeli
 
 The prompt keeps explicit thread actions and style operations separate in [[Thread Type Instructions]]. Reading, citation, and tool instructions stay in their own system instructions in the context pipeline. Background prompts for summary, title, and compaction stay in `packages/core/src/prompts/tasks.ts`. Their shortened formatting contract is not added to regular chat.
 
-Project memory remains a separate layer [[Context Manager]]. Project instructions are disabled per user decision: old DB values are not injected into the request. Conversation history is also passed to the model, so a new chat is better for verifying new base behavior.
+The [[Context Manager]] excludes old project instructions and memory entries. Use a new chat to check the prompt without previous messages.
 
 ## Future guidance modes
 

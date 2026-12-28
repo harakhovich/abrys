@@ -13,7 +13,7 @@ Most AI chat tools treat a book as a file to summarize. Abrys treats it as a pla
 ## Built for
 
 - **Students working through a textbook.** Keep the chapter open, ask about the step that does not make sense, and return to the page without losing the thread.
-- **Self-learners who read across sources.** Project memory, hybrid search, and saved citations keep months of notes usable.
+- **Self-learners who read across sources.** Search project materials and follow saved citations back to the source.
 - **Anyone who reads dense material.** Papers, specifications, and long reports become a workspace instead of an attachment.
 
 If you have ever lost your place because an answer opened in another tab, this is for you.
@@ -23,7 +23,7 @@ If you have ever lost your place because an answer opened in another tab, this i
 - **The source is the interface.** PDFs, Markdown, text, and images open in a reader with search, zoom, rotation, and passage selection. Questions can be about the whole document or about the exact sentence under your cursor.
 - **Answers have receipts.** A reply can point to a page, a passage, or a web source. Click the citation to return to the evidence. Saved citations keep a snapshot when the original file is removed.
 - **Discussions stay where they started.** A thread is anchored to a message, a selected fragment, or a page region. It opens in a side panel, keeps its own context, and can be merged back as a summary.
-- **Long projects stay coherent.** A layered context manager fits system rules, project memory, summaries, retrieved sources, and recent turns into the model window. Old turns are compacted, never silently deleted.
+- **Long projects stay coherent.** Abrys fits system rules, summaries, retrieved sources, and recent turns into the model window. It summarizes older turns and keeps the original messages.
 - **The conversation becomes a document.** Turn a long chat and its side discussions into a Markdown or PDF document, then continue it as the project grows.
 - **Your models, your keys, your disk.** Bring Azure OpenAI or any OpenAI-compatible endpoint. Learning data stays in local SQLite; API keys stay in the OS keychain.
 
@@ -65,7 +65,8 @@ That loop is the product. Everything else supports it.
 
 ## Context that survives a long project
 
-- Context is assembled in layers: system prompt, project memory, summaries, retrieved sources, recent turns.
+- The context includes system instructions, summaries, retrieved sources, and recent turns.
+- **Upgrade from the old Memory tab:** If you have saved entries, Abrys asks before it removes them. Cancel to keep the database unchanged. Copy any entries you need in the previous version before you approve removal. Chats and materials stay available after the upgrade.
 - Items are never cut in half. Pinned items are never evicted.
 - Old turns are replaced by a summary, not deleted. The originals remain in the database.
 - Above the composer, an estimate shows the active conversation's token count.

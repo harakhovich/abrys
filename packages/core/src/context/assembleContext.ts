@@ -2,7 +2,7 @@ import type { MessageKind } from '../domain/types';
 import type { ChatMessage, ModelCapabilities } from '../llm/types';
 import { estimateTokens } from './tokens';
 
-export type LayerId = 'system' | 'instructions' | 'memory' | 'summaries' | 'branch' | 'context' | 'path' | 'retrieved' | 'turn';
+export type LayerId = 'system' | 'instructions' | 'summaries' | 'branch' | 'context' | 'path' | 'retrieved' | 'turn';
 export type RetrievalMode = 'hybrid' | 'fts-only' | 'none';
 
 export interface Item {
@@ -29,7 +29,7 @@ export interface DroppedItem {
   id: string;
   layer: LayerId;
   tokens: number;
-  reason: 'low_relevance' | 'memory_overflow' | 'summary_overflow' | 'inherited_overflow' | 'compacted' | 'fts_only';
+  reason: 'low_relevance' | 'summary_overflow' | 'inherited_overflow' | 'compacted' | 'fts_only';
 }
 
 export interface ContextSnapshot {
@@ -54,7 +54,7 @@ export class ContextTooSmallError extends Error {
 
 export type Summarize = (block: Item[]) => Promise<Item>;
 
-const ORDER: LayerId[] = ['system', 'instructions', 'memory', 'summaries', 'branch', 'context', 'path', 'retrieved', 'turn'];
+const ORDER: LayerId[] = ['system', 'instructions', 'summaries', 'branch', 'context', 'path', 'retrieved', 'turn'];
 const KEEP_RECENT = 6;
 
 export function inputBudget(b: BudgetInput): number {
@@ -107,7 +107,6 @@ export async function assembleContext(
 
   for (const [layer, reason] of [
     ['retrieved', 'low_relevance'],
-    ['memory', 'memory_overflow'],
     ['summaries', 'summary_overflow'],
   ] as const) {
     while (total(items) > limit && dropLowest(layer, reason)) {
@@ -186,9 +185,9 @@ export async function assembleContext(
   };
 }
 
-/** Stable prefix: system + instructions + memory, then path. Everything else is the last user turn. */
+/** The stable prefix contains the system instructions and message path. */
 function mergeForPrefix(items: Item[]): ChatMessage[] {
-  const sys = items.filter((i) => i.layer === 'system' || i.layer === 'instructions' || i.layer === 'memory');
+  const sys = items.filter((i) => i.layer === 'system' || i.layer === 'instructions');
   const path = items.filter((i) => i.layer === 'path');
   const summaries = items.filter((i) => i.layer === 'summaries');
   const retrieved = items.filter((i) => i.layer === 'retrieved');

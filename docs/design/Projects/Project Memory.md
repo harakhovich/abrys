@@ -7,12 +7,12 @@ updated: 2026-12-19
 ---
 # Project Memory
 
-Short facts visible to all chats in a project. An item has a kind (`goal`, `preference`, `fact`, `covered`), content of at most 300 characters, and a status (`suggested`, `active`, `archived`).
+Migration 13 retires the transcript extractor and the `extractMemory`, `confirmMemory`, and `listMemory` APIs.
+Abrys no longer sends legacy entries to a model. It does not scan old chats to reconstruct them.
 
-- **Extraction**: the Memory tab accepts a transcript and calls `extractMemory`, which pulls sentences of the form “Remember that …”. Results are stored as `suggested`.
-- **Confirmation**: a suggested item becomes `active` when the user chooses **Keep**. Only active items enter the context.
-- **Context**: active items form the `memory` layer. Pinned items are never evicted; the rest is trimmed by the layer budget.
-- **Display**: [[Memory Tab]]. The list has no archive, pin action, manual item form, or merge flow.
+If the old table contains entries, the upgrade needs confirmation. Cancellation leaves the database unchanged.
+Approval removes the entries and the table. The upgrade preserves chats, materials, and the project instructions history.
+Older request diagnostics can still refer to a memory layer. They do not supply text to a new request.
 
 ---
 Related: [[Projects — Model]] · [[Memory Tab]] · [[Compaction]] · [[Schema — Projects and Memory]] · ↑ [[Home]]

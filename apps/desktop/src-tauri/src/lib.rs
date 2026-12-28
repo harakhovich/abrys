@@ -84,6 +84,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../../../../packages/core/migrations/0012_material_title_source.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 13,
+            description: "remove legacy memory",
+            sql: include_str!("../../../../packages/core/migrations/0013_remove_memory.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -104,11 +110,8 @@ pub fn run() {
         .manage(database::DatabaseAccess::default())
         .manage(local_inference::LocalInference::new())
         .plugin(database::legacy_storage_plugin())
-        .plugin(
-            tauri_plugin_sql::Builder::default()
-                .add_migrations(database::DATABASE_URL, migrations())
-                .build(),
-        )
+        // Preload the pool. Wait for the localized confirmation before upgrading.
+        .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -141,6 +144,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             database::lock_database,
+            database::migrate_database,
             database::unlock_database,
             database::reset_database,
             keychain::secret_set,

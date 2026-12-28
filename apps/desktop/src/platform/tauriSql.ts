@@ -32,7 +32,7 @@ type TransactionScope = {
 };
 
 export async function openTauriSql(url = 'sqlite:abrys.db'): Promise<SqlDriver> {
-  // Rust preloads/migrates the database and configures one persistent connection.
+  // The main window starts the upgrade on the persistent connection before opening this driver.
   // load() would replace that pool with the plugin's default multi-connection pool.
   const db = Database.get(url);
   let queue: Promise<unknown> = Promise.resolve();

@@ -13,7 +13,7 @@ updated: 2026-10-30
 - AC1: long chats are compacted (sliding summaries), originals are preserved ([[Compaction]]).
 - AC2: each chat produces a **knowledge note** (what was covered, definitions in own words, examples, open questions), visible in the "Materials" tab with an "From chat" badge and indexed as material ([[Knowledge Notes]]).
 - AC3: new chats in the project find relevant knowledge notes and cite them as source "from chat N".
-- AC4: facts/goals/preferences go to [[Project Memory]] (removable).
+- AC4: Compaction preserves the conversation without extracting facts into project memory.
 
 ---
 Related: [[Compaction]] · [[Knowledge Notes]] · [[Project Memory]] · ↑ [[Home]]

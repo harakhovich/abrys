@@ -1,4 +1,6 @@
 {
+  "upgrade.removeMemory": "This update permanently deletes all old memory entries. Chats and materials will remain. Delete these entries and continue?",
+  "upgrade.cancelled": "Update canceled. Your data is unchanged. Restart the app to try again.",
   "reader.limit": "This exceeds the context window. Shorten the selection or your question.",
   "reader.privacy": "Reading and selection are local. When you ask, the model receives relevant passages and the selected image. If configured, the embedding provider also receives text for indexing.",
   "reader.open": "Read",
@@ -191,10 +193,7 @@
   "nav.map": "Knowledge map",
   "project.instructions": "Instructions",
   "project.materials": "Materials",
-  "project.memory": "Memory",
   "project.ready": "Ready",
-  "project.confirmMemory": "Keep",
-  "project.extract": "Find things to remember",
   "project.reindex": "Reindex",
   "project.deleteMaterial": "Remove",
   "project.undo": "Undo",

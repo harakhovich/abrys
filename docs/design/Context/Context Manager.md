@@ -14,8 +14,7 @@ updated: 2026-10-30
 | # | Layer | Priority | Pinned (never evicted) | How it shrinks |
 |---|---|---|---|---|
 | 1 | System prompt + profile + [[Formatting Contract]] + `known_gaps` slot (empty) | P0 | ✔ | never |
-| 2 | Project instructions | P0 | ✔ | never (8000-char input limit) |
-| 3 | Project memory | P2 | pinned items ✔ | freshest over the layer budget dropped whole |
+| 2 | Tool and source instructions | P0 | ✔ | never |
 | 4 | Summaries (chat compaction, summaries of closed threads on the path) | P1 | summary of the dropped range ✔ | neighbour-thread summaries — one each, from the end |
 | 5 | Message path (main → anchor → thread) | P1 | **task condition**, pinned definitions (`messages.pinned_context`), thread anchor, **last N=6 turns** ✔ | older turns are **replaced by a summary** ([[Compaction]]), not silently deleted |
 | 6 | Retrieved fragments (materials + knowledge notes) | P3 | — | dropped from the tail by relevance, at least 2 if they fit |
@@ -28,7 +27,7 @@ budget = inputBudget(model)                   # see Token Budgets by Model
 items  = buildLayers(req)                      # each message/chunk/item is indivisible
 used   = Σ tokens(pinned items)
 if used > budget: throw ContextTooSmallError   # UI: "Pinned content doesn't fit: …" + suggest a model with a larger window / unpin
-for layer in dropOrder = [6 retrieved (ascending score), 3 memory (unpinned, oldest first), 4 neighbour summaries, 5 old turns]:
+for layer in dropOrder = [6 retrieved (ascending score), 4 neighbor summaries, 5 old turns]:
    while total(items) > budget and layer.hasDroppable():
       if layer == 5:
          block = oldestUnsummarizedBlock(path, excludePinned)      # ≥ 8 messages in a row
@@ -40,7 +39,7 @@ snapshot = { layers, dropped: [...reasons], compacted, usedTokens }
 return { messages, snapshot }
 ```
 **Invariants** (covered by [[Context Budget Tests]]):
-1. No message, chunk, or memory item is **cut in the middle**.
+1. The assembler keeps each message and source passage intact.
 2. Pinned elements are always present; if they don't fit, an explicit error is thrown, not a silent trim.
 3. Dropped old turns are always represented by a summary covering **exactly** the dropped range.
 4. Total ≤ `budget`; output reserve untouched.
@@ -48,7 +47,7 @@ return { messages, snapshot }
 6. `context_snapshots` entry saved for every answer → "What the model saw" ([[Context Indicator]]).
 
 ## Knowledge Inside a Project
-- Project memory is visible to all chats in the project (layer 3).
+- Old snapshots can include layer 3. New requests omit it.
 - Search spans materials **and** knowledge notes from all chats in the project (cross-chat), labelled "from chat '…'".
 - Summaries of closed threads in the current chat, anchored on messages along the path — layer 4.
 

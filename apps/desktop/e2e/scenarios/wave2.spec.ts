@@ -111,23 +111,6 @@ test('Given a project model, when a new chat opens, then the picker shows the pr
   await expect(page.getByTestId('model-source')).toContainText('Project override');
 });
 
-test('Given suggested memory, when the learner confirms it, then the next chat shows it', async ({ page }) => {
-  const app = new AbrysApp(page);
-  await app.startPractice();
-  await app.createProject('Algebra');
-  await page.getByTestId('project-tab-memory').click();
-  await expect(page.getByLabel('Find things to remember')).toHaveAttribute('data-testid', 'memory-source');
-  await expect(page.getByTestId('extract-memory')).toBeDisabled();
-  await page.getByTestId('memory-source').fill('Remember that I prefer examples.');
-  await expect(page.getByTestId('extract-memory')).toBeEnabled();
-  await page.getByTestId('extract-memory').click();
-  await expect(page.getByTestId('memory-suggested')).toContainText('prefer examples');
-  await page.getByTestId('confirm-memory').click();
-  await expect(page.getByTestId('memory-active')).toContainText('prefer examples');
-  await page.getByTestId('project-chat').click();
-  await expect(page.getByTestId('active-memory')).toContainText('prefer examples');
-});
-
 test('Given a removed file, when the learner undoes, then the material comes back', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();

@@ -31,7 +31,6 @@ abrys/
 │   │   ├── map/                     concept extraction and maps
 │   │   ├── materials/               ingest, readers, chunking, book tools
 │   │   ├── profile/                 local profile
-│   │   ├── projects/                projects and project memory
 │   │   ├── prompts/                 tutor, turn, formatting, summaries
 │   │   ├── render/                  response block parsing (no React)
 │   │   ├── search/                  FTS, vectors, hybrid search, citations

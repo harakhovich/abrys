@@ -5,7 +5,6 @@ import {
   deleteChat,
   getChat,
   listConfiguredProviders,
-  listMemory,
   mainThreadId,
   markChatRead,
   updateChat,
@@ -58,11 +57,6 @@ export function ChatExperience({
   const installed = useQuery({ queryKey: installedModelsKey, queryFn: ({ signal }) => listInstalledModels(signal) });
   const chat = useQuery({ queryKey: ['chat', chatId], enabled: !isDraft, queryFn: () => getChat(ctx.db, chatId) });
   const projectId = isDraft ? draftProjectId : chat.data?.projectId;
-  const remembered = useQuery({
-    queryKey: ['memory', projectId],
-    enabled: Boolean(projectId),
-    queryFn: () => listMemory(ctx, projectId ?? null),
-  });
   const live = useSendMessage(chatId, threadId || 'pending');
   const [text, setText] = useState('');
   const [draftModel, setDraftModel] = useState<string | null>(null);
@@ -170,11 +164,6 @@ export function ChatExperience({
       <section ref={mainChat} className={`chat${isEmpty ? ' is-empty' : ''}`} data-testid="chat-surface">
         {header({ title: chat.data?.title || t('nav.newChat'), busy, isEmpty, hasChat: Boolean(chat.data) })}
         {sourceMissing && <p className="banner" role="status">{t('reader.missing')}</p>}
-        {(remembered.data ?? []).some((item) => item.status === 'active') ? (
-          <p className="banner" data-testid="active-memory" style={{ margin: '0 16px' }}>
-            {(remembered.data ?? []).filter((item) => item.status === 'active').map((item) => item.content).join(' · ')}
-          </p>
-        ) : null}
         {isMockMode ? (
           <div className="banner" data-testid="banner" style={{ margin: '0 16px' }}>
             {t('banner.practice')}
