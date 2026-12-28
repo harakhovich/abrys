@@ -9,6 +9,7 @@ export function Modal({ title, onClose, busy = false, children }: { title: strin
     return () => element?.close();
   }, []);
   return <dialog ref={dialog} className="app-dialog" aria-labelledby={titleId} onCancel={(event) => {
+    if (event.target !== event.currentTarget) return;
     event.preventDefault(); if (!busy) onClose();
   }} onClick={(event) => {
     const bounds = event.currentTarget.getBoundingClientRect();

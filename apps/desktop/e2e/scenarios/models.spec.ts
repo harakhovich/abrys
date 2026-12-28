@@ -164,6 +164,9 @@ test('settings keep their size across tabs and forms, scroll internally, and clo
   await expect(page.getByTestId('tab-search')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('tab-appearance')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('tab-memory')).toBeFocused();
+  await expect(page.getByTestId('memory-view')).toBeVisible();
   await page.keyboard.press('End');
   await expect(page.getByTestId('tab-updates')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Home');

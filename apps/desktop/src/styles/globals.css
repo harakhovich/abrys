@@ -448,6 +448,27 @@ button.settings-picker:disabled, select.settings-picker:disabled { opacity: .5; 
 .title-menu-chevron { flex-shrink: 0; transform: rotate(180deg); color: var(--fg-secondary); }
 .title-menu select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
+.memory-view { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.memory-view-head { min-width: 0; }
+.memory-view-head h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; overflow-wrap: anywhere; }
+.memory-view-head h2:focus-visible, .memory-entry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.memory-scope, .memory-revision { margin: 4px 0 0; color: var(--fg-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.memory-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); min-width: 0; }
+.memory-filter-label { font-size: var(--text-sm); color: var(--fg-secondary); }
+.memory-filter { height: 38px; max-width: 100%; padding: 0 12px; font-size: var(--text-sm); }
+.memory-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.memory-entry { min-width: 0; padding: var(--space-4) 0; border-top: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
+.memory-entry-meta { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-2); color: var(--fg-secondary); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.memory-entry .muted { overflow-wrap: anywhere; }
+.memory-field { margin: 4px 0; overflow-wrap: anywhere; }
+.memory-field span { color: var(--fg-secondary); font-weight: 500; overflow-wrap: anywhere; }
+.memory-entry-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); min-width: 0; }
+.memory-confirm + .dialog-actions { flex-wrap: wrap; }
+.memory-confirm { display: grid; gap: var(--space-3); margin: var(--space-4) 0; }
+.memory-confirm div { display: grid; gap: 2px; }
+.memory-confirm dt { color: var(--fg-secondary); font-size: var(--text-sm); font-weight: 500; }
+.memory-confirm dd { margin: 0; overflow-wrap: anywhere; }
+
 .project-document-meta { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 10px 4px; }
 .chat-row a.chat-link { text-decoration: none; }
 @media (max-width: 500px) {

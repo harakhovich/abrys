@@ -450,9 +450,14 @@ async function* streamInto(
     } else if (chunk.type === 'done') {
       const stopped = chunk.finishReason === 'abort';
       const now = iso(ctx);
+      // The feed can show the disclosure without reading every snapshot.
+      const metadata = {
+        ...(sources.length || searchNotices.length ? { webSources: sources, searchNotices } : {}),
+        ...(!assembled.memory.complete ? { memoryOmitted: true } : {}),
+      };
       await updateMessage(ctx.db, input.assistantId, {
         content: acc,
-        ...(sources.length || searchNotices.length ? { metadata: { webSources: sources, searchNotices } } : {}),
+        ...(Object.keys(metadata).length ? { metadata } : {}),
         status: stopped ? 'stopped' : 'complete',
         error: chunk.finishReason === 'content_filter' ? 'content_filter' : null,
         providerId: resolved.provider.id,

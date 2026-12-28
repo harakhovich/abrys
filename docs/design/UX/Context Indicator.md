@@ -16,7 +16,7 @@ Above the input the UI shows **Tokens in chat: ≈ 1,234**, not a budget bar.
 - It is not a cost statistic.
 - Labels and number formatting follow the interface language.
 
-The app does not currently expose a per-request “What the model saw” panel. `context_snapshots` store the layers and dropped-item reasons for a request; they are used by tests and diagnostics, not by the chat UI.
+When memory entries do not fit, the answer shows **Memory omissions**. Open it to load the saved diagnostics from `context_snapshots`. The list shows the scope, revision, entry ID, token estimate, and reason. It never shows entry text. Older answers without the `memoryOmitted` flag have no disclosure.
 
 ---
 Related: [[Context Manager]] · [[Token Budgets by Model]] · [[Compaction]] · [[ADR-018 Layered Context Manager with Budgets]] · ↑ [[Home]]

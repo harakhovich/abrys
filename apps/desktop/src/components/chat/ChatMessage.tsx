@@ -13,6 +13,7 @@ import { MessageActionsMenu } from '../MessageActionsMenu';
 import { ResponsePending } from '../ResponsePending';
 import { SearchNotice } from './SearchNotice';
 import { MessageSources } from './MessageSources';
+import { MemoryOmissions } from './MemoryOmissions';
 import { errorKey } from './chatErrors';
 
 export function ChatMessage({
@@ -99,6 +100,8 @@ export function ChatMessage({
       {notice ? <SearchNotice notice={notice} /> : null}
       {message.role === 'assistant' ? <MessageSources messageId={message.id} webSources={sources}
         showDocuments={liveText === null && /\[S\d+\]/.test(shown)} /> : null}
+      {message.role === 'assistant' && liveText === null && message.metadata.memoryOmitted === true
+        ? <MemoryOmissions messageId={message.id} /> : null}
       {message.status === 'stopped' ? (
         <p className="muted" data-testid="stopped">
           {t('message.stopped')}

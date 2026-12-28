@@ -17,6 +17,7 @@ import { ProjectChats } from './projects/ProjectChats';
 import { ProjectContextDialog } from './projects/ProjectContextDialog';
 import { ProjectDialog } from './projects/ProjectDialog';
 import { ProjectMaterials } from './projects/ProjectMaterials';
+import { MemoryView } from './memory/MemoryView';
 
 export function ProjectPage({ projectId, openMaterials }: { projectId: string; openMaterials?: boolean | undefined }) {
   const { t } = useSession();
@@ -29,6 +30,7 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const { openMenu, menuError } = useNativeRenameMenu(projectId);
   const sending = useSendMessage();
   const creating = useRef(false);
@@ -108,6 +110,15 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
           <div className="project-options">
             <Button variant="secondary" size="action" data-testid="project-context-action" onClick={() => setContextOpen(true)}>
               {t('project.contextAction')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="action"
+              data-testid="project-memory-action"
+              aria-haspopup="dialog"
+              onClick={() => setMemoryOpen(true)}
+            >
+              {t('project.memoryAction')}
             </Button>
             {nativeChatMenus ? (
               <IconButton
@@ -206,6 +217,16 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
         </div>
       </div>
       {contextOpen ? <ProjectContextDialog key={projectId} projectId={projectId} onClose={() => setContextOpen(false)} /> : null}
+      {memoryOpen ? (
+        <Modal title={current.title} onClose={() => setMemoryOpen(false)}>
+          <div data-testid="project-memory-panel">
+            <MemoryView key={projectId} scope={{ scope: 'project', projectId }} />
+          </div>
+          <div className="dialog-actions">
+            <Button variant="secondary" onClick={() => setMemoryOpen(false)}>{t('a11y.close')}</Button>
+          </div>
+        </Modal>
+      ) : null}
       {editing ? <ProjectDialog project={current} onClose={() => setEditing(false)} onSaved={() => undefined} /> : null}
       {deleting ? (
         <Modal title={t('project.delete')} onClose={() => setDeleting(false)} busy={removal.isPending}>

@@ -15,6 +15,7 @@ A modal-sized window, constrained by the viewport. Up to about 680px wide it bec
 | **Models** | Added providers and models, default model, per-model actions, adding a chat or embedding model. See [[Model Settings (UX)]]. |
 | **Web Search** | Tavily key, enable/disable switch, masked key preview, delete. |
 | **Appearance** | Interface language (ru/en/cs) and theme (light/dark/system). Both apply immediately. |
+| **Memory** | Inspect application memory. Undo the last change, restore an archived entry, or confirm permanent deletion. See [[Project Memory]]. |
 
 Adding a model opens inside the same panel. A model's `⋯` menu contains **Delete model** with confirmation. The window has no General, Personalization, Context, Threads, Data, or About tabs.
 
