@@ -17,10 +17,10 @@ test('cancel keeps the legacy map data and approval preserves the chat and proje
   const context = 'Minimum follow-up for the upgrade cohort review.';
   const content = 'At least twelve months.';
 
-  // Build a real v15 database: drop migration 16 from the Vite response for the first load only.
+  // Build a real v15 database: remove all migrations above 15 from the Vite response for the first load only.
   await page.route('**/src/platform/migrations.ts*', async (route) => {
     const response = await route.fetch();
-    const body = (await response.text()) + '\n;browserMigrations.splice(browserMigrations.findIndex((step) => step.version === 16), 1);';
+    const body = (await response.text()) + '\n;browserMigrations.splice(browserMigrations.findIndex((step) => step.version > 15));';
     await route.fulfill({ response, body });
   });
   await app.startPractice();
