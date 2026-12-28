@@ -1,4 +1,4 @@
-import { PROJECT_CONTEXT_MAX_LENGTH, type ProjectContext } from '@abrys/core';
+import { PROJECT_CONTEXT_MAX_LENGTH } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { loadProjectContext, projectContextStarter, saveProjectContext } from '../../app';
@@ -14,10 +14,8 @@ export function ProjectContextDialog({ projectId, onClose }: { projectId: string
   const switchId = useId();
   const hintId = useId();
   const textRef = useRef<HTMLTextAreaElement>(null);
-  const [initial, setInitial] = useState<ProjectContext | null>(null);
-  const [starter, setStarter] = useState<string | undefined>(undefined);
-  const [text, setText] = useState('');
-  const [enabled, setEnabled] = useState(false);
+  const [draftText, setText] = useState<string>();
+  const [draftEnabled, setEnabled] = useState<boolean>();
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const query = useQuery({
@@ -26,17 +24,12 @@ export function ProjectContextDialog({ projectId, onClose }: { projectId: string
     retry: false,
     // Reopen must show the saved value, not a cached one from an earlier open.
     refetchOnMount: 'always',
+    staleTime: Infinity,
   });
-
-  // A new project starts from a clean draft even if this instance is reused.
-  // ProjectPage also keys this dialog by projectId.
-  useEffect(() => {
-    setInitial(null);
-    setStarter(undefined);
-    setText('');
-    setEnabled(false);
-    setValidationError(null);
-  }, [projectId]);
+  const initial = query.isFetchedAfterMount ? query.data : undefined;
+  const starter = projectContextStarter(locale);
+  const text = draftText ?? (initial?.instructions || starter || '');
+  const enabled = draftEnabled ?? initial?.enabled ?? false;
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -45,31 +38,19 @@ export function ProjectContextDialog({ projectId, onClose }: { projectId: string
       const instructions = !enabled && initial?.instructions === '' && text === starter ? '' : text;
       return saveProjectContext(projectId, instructions, enabled);
     },
-    onSuccess: async () => {
-      await queries.invalidateQueries({ queryKey: ['project-context', projectId] });
-      await queries.invalidateQueries({ queryKey: ['project', projectId] });
+    onSuccess: async (saved) => {
+      queries.setQueryData(['project-context', projectId], saved);
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['project', projectId] }),
+        queries.invalidateQueries({ queryKey: ['projects'] }),
+      ]);
       onClose();
     },
   });
 
   useEffect(() => {
-    // Wait for a fresh fetch: cached data must not seed the draft, and the
-    // effect must not run against another project's result.
-    if (!query.data || initial || query.isFetching || query.data.projectId !== projectId) return;
-    const starterText = projectContextStarter(locale);
-    setInitial(query.data);
-    setStarter(starterText);
-    setText(query.data.instructions || starterText || '');
-    setEnabled(query.data.enabled);
-  }, [query.data, initial, locale, projectId, query.isFetching]);
-
-  useEffect(() => {
-    if (validationError) textRef.current?.focus();
-  }, [validationError]);
-
-  useEffect(() => {
-    if (mutation.isError && !mutation.isPending) textRef.current?.focus();
-  }, [mutation.isError, mutation.isPending]);
+    if (validationError || mutation.isError) textRef.current?.focus();
+  }, [validationError, mutation.isError]);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -96,8 +77,6 @@ export function ProjectContextDialog({ projectId, onClose }: { projectId: string
           </div>
         </>
       ) : !initial ? (
-        // Data may have arrived but the draft effect has not run yet.
-        // Show loading, never an error, until the draft is seeded.
         <p role="status">{t('project.loading')}</p>
       ) : (
         <form className="dialog-form" onSubmit={submit}>

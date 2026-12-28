@@ -85,15 +85,23 @@ describe('ProjectContextDialog', () => {
 
   it('keeps the draft and shows an error when saving fails', async () => {
     loadProjectContext.mockResolvedValue({ projectId: 'project-1', instructions: 'Kept goal.', enabled: true });
-    saveProjectContext.mockRejectedValue(new Error('write failed'));
+    saveProjectContext.mockRejectedValueOnce(new Error('write failed'))
+      .mockResolvedValue({ projectId: 'project-1', instructions: 'Unsaved edit.', enabled: false });
     const { user } = openDialog();
     const text = await screen.findByTestId('project-context-text');
     expect((text as HTMLTextAreaElement).value).toBe('Kept goal.');
     expect((screen.getByTestId('project-context-enabled') as HTMLInputElement).checked).toBe(true);
+    await user.clear(text);
+    await user.type(text, 'Unsaved edit.');
+    await user.click(screen.getByTestId('project-context-enabled'));
     await user.click(screen.getByTestId('project-context-save'));
     expect(await screen.findByRole('alert')).toBeTruthy();
-    expect((text as HTMLTextAreaElement).value).toBe('Kept goal.');
+    expect((text as HTMLTextAreaElement).value).toBe('Unsaved edit.');
+    expect((screen.getByTestId('project-context-enabled') as HTMLInputElement).checked).toBe(false);
     expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId('project-context-save'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(saveProjectContext).toHaveBeenLastCalledWith('project-1', 'Unsaved edit.', false);
   });
 
   it('does not seed a draft from a stale cached result on reopen', async () => {
@@ -112,21 +120,14 @@ describe('ProjectContextDialog', () => {
     expect(loadProjectContext).toHaveBeenCalledWith('project-1');
   });
 
-  it('resets the draft when the project changes without unmounting', async () => {
-    loadProjectContext
-      .mockResolvedValueOnce({ projectId: 'project-1', instructions: 'FIRST PROJECT', enabled: true })
-      .mockResolvedValue({ projectId: 'project-2', instructions: 'SECOND PROJECT', enabled: false });
-    const { rerender, client } = openDialog('project-1');
-    const first = await screen.findByTestId('project-context-text');
-    expect((first as HTMLTextAreaElement).value).toBe('FIRST PROJECT');
-    rerender(
-      <QueryClientProvider client={client}>
-        <ProjectContextDialog projectId="project-2" onClose={onClose} />
-      </QueryClientProvider>,
-    );
-    const second = await screen.findByTestId('project-context-text');
-    expect((second as HTMLTextAreaElement).value).toBe('SECOND PROJECT');
-    expect((screen.getByTestId('project-context-enabled') as HTMLInputElement).checked).toBe(false);
+  it('does not allow a save when the stored context cannot be read', async () => {
+    loadProjectContext.mockRejectedValueOnce(new Error('read failed'));
+    const { user } = openDialog();
+    await screen.findByRole('alert');
+    expect(screen.queryByTestId('project-context-save')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(saveProjectContext).not.toHaveBeenCalled();
   });
 
   it('cancels without saving', async () => {

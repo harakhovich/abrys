@@ -97,9 +97,9 @@ export { buildTurnContext } from './context/buildTurn';
 export {
   readProjectContext,
   saveProjectContext,
-  PROJECT_CONTEXT_MAX_LENGTH,
   type ProjectContext,
 } from './context/projectContext';
+export { PROJECT_CONTEXT_MAX_LENGTH } from './domain/projectContext';
 export { readContextConfig, DEFAULT_RECENT_MESSAGES, type ContextConfig } from './context/config';
 export { saveSnapshot, readSnapshot } from './context/snapshot';
 export { ancestorPath } from './context/threadPath';

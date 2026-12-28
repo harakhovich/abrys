@@ -9,6 +9,7 @@ import {
   editUserMessage,
   getProject,
   ingestMaterial,
+  listProjects,
   moveChat,
   openThread,
   readMemory,
@@ -132,6 +133,28 @@ test('a generic rename does not overwrite the context field or its history', asy
   await ctx.db.execute('DROP TRIGGER protect_context');
   await updateProject(ctx.db, project.id, { instructions: 'Patched goal.', now: ctx.now().toISOString() });
   expect(await history(ctx, project.id)).toEqual([{ instructions: 'Keep this goal.' }, { instructions: 'Patched goal.' }]);
+});
+
+test('a project patch cannot clear enabled text or silently truncate a goal', async () => {
+  const ctx = testCtx(await testDb());
+  const project = await createProject(ctx, { title: 'Original' });
+  const saved = await saveProjectContext(ctx, { projectId: project.id, instructions: 'Keep this.', enabled: true });
+  for (const instructions of ['   ', 'a'.repeat(8001)]) {
+    await expect(updateProject(ctx.db, project.id, {
+      title: 'Invalid change', instructions, now: ctx.now().toISOString(),
+    })).rejects.toThrow('project context');
+  }
+  expect((await getProject(ctx.db, project.id))?.title).toBe('Original');
+  expect(await readProjectContext(ctx, project.id)).toEqual(saved);
+  expect(await history(ctx, project.id)).toEqual([{ instructions: 'Keep this.' }]);
+});
+
+test('project creation leaves no project after invalid text or a failed history write', async () => {
+  const ctx = testCtx(await testDb());
+  await expect(createProject(ctx, { title: 'Too long', instructions: 'a'.repeat(8001) })).rejects.toThrow('too long');
+  await ctx.db.execute('DROP TABLE project_instructions_history');
+  await expect(createProject(ctx, { title: 'Incomplete', instructions: 'Goal' })).rejects.toThrow('no such table');
+  expect(await listProjects(ctx.db)).toEqual([]);
 });
 
 test('saveProjectContext rolls back the project row when the history write fails', async () => {

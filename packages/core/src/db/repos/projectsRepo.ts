@@ -2,6 +2,7 @@ import type { Project } from '../../domain/types';
 import { withProjectChatModel } from '../../llm/modelOverrides';
 import type { ModelRef } from '../../llm/registry';
 import { ulid } from '../../domain/ulid';
+import { validateProjectContext } from '../../domain/projectContext';
 import type { SqlDriver, SqlValue } from '../sqlDriver';
 import { mapProject, type ProjectRow } from './rows';
 
@@ -26,19 +27,20 @@ export async function createProject(
   db: SqlDriver,
   input: { title: string; instructions?: string; icon?: string; now: string },
 ): Promise<Project> {
-  const instructions = (input.instructions ?? '').slice(0, 8000);
+  const { instructions = '' } = input;
+  validateProjectContext(instructions, false);
   const id = ulid();
-  await db.execute(
-    `INSERT INTO projects (id, title, icon, instructions, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$5)`,
-    [id, input.title, input.icon ?? '', instructions, input.now],
-  );
-  if (instructions) {
-    await insertProjectInstructionsHistory(db, id, instructions, input.now);
-  }
-  const project = await getProject(db, id);
-  if (!project) throw new Error('project missing after insert');
-  return project;
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      `INSERT INTO projects (id, title, icon, instructions, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$5)`,
+      [id, input.title, input.icon ?? '', instructions, input.now],
+    );
+    if (instructions) await insertProjectInstructionsHistory(tx, id, instructions, input.now);
+    const project = await getProject(tx, id);
+    if (!project) throw new Error('project missing after insert');
+    return project;
+  });
 }
 
 export async function getProject(db: SqlDriver, id: string): Promise<Project | null> {
@@ -120,7 +122,7 @@ export async function updateProject(
   },
 ): Promise<Project> {
   return db.transaction(async (tx) => {
-    const current = await getProject(tx, id);
+    const current = await getProjectContext(tx, id);
     if (!current) throw new Error(`project not found: ${id}`);
     // Write only patched fields. An unpatched column keeps its current
     // stored value, so a rename cannot overwrite a newer context save.
@@ -131,8 +133,11 @@ export async function updateProject(
       assignments.push(`${column}=$${params.length}`);
     };
     if (patch.title !== undefined) set('title', patch.title);
-    const instructions = patch.instructions?.slice(0, 8000);
-    if (instructions !== undefined) set('instructions', instructions);
+    const { instructions } = patch;
+    if (instructions !== undefined) {
+      validateProjectContext(instructions, current.contextEnabled);
+      set('instructions', instructions);
+    }
     if (patch.pinned !== undefined) set('pinned', patch.pinned ? 1 : 0);
     if (patch.archived !== undefined) set('archived', patch.archived ? 1 : 0);
     if (patch.icon !== undefined) set('icon', patch.icon);

@@ -1,8 +1,7 @@
 import { iso, type CoreCtx } from '../ctx';
 import { getProjectContext, updateProjectContext } from '../db/repos/projectsRepo';
+import { validateProjectContext } from '../domain/projectContext';
 import type { Item } from './assembleContext';
-
-export const PROJECT_CONTEXT_MAX_LENGTH = 8000;
 
 export interface ProjectContext {
   projectId: string;
@@ -34,10 +33,7 @@ export async function saveProjectContext(
   input: { projectId: string; instructions: string; enabled: boolean },
 ): Promise<ProjectContext> {
   const projectId = requireProjectId(input?.projectId);
-  if (typeof input?.instructions !== 'string') throw new Error('project context must be a string');
-  if (typeof input?.enabled !== 'boolean') throw new Error('project context enabled must be a boolean');
-  if (input.instructions.length > PROJECT_CONTEXT_MAX_LENGTH) throw new Error('project context is too long');
-  if (input.enabled && !input.instructions.trim()) throw new Error('project context is required when enabled');
+  validateProjectContext(input.instructions, input.enabled);
 
   const record = await updateProjectContext(ctx.db, projectId, {
     instructions: input.instructions,
