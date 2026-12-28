@@ -115,6 +115,38 @@ test('rename and delete a project with confirmation while keeping outside chats'
   await expect(page.getByTestId('user-message').locator('.reading')).toHaveText('Keep this outside chat');
 });
 
+test('empty state uses a nav item and sidebar row actions rename and delete a project', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  const navIds = async () => page.locator('.sidebar-nav > button').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'new-project', 'open-map']);
+  await expect(page.getByText('Projects', { exact: true })).toHaveCount(0);
+  await createProject(page, 'Old project');
+  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'open-map']);
+  await expect(page.getByText('Projects', { exact: true })).toHaveCount(1);
+  const actions = page.getByTestId('project-row-actions');
+  const opacity = () => actions.evaluate((el) => getComputedStyle(el).opacity);
+  await expect.poll(async () => await opacity()).toBe('0');
+  await page.getByTestId('project-toggle').hover();
+  await expect.poll(async () => await opacity()).toBe('1');
+  await expect.poll(async () => await page.locator('.sidebar-project-row').first().evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  await expect.poll(async () => await page.getByTestId('project-toggle').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  await actions.selectOption('rename');
+  await expect(page.getByRole('dialog', { name: 'Rename project' })).toBeVisible();
+  await page.getByTestId('project-name').fill('Renamed project');
+  await page.getByTestId('project-submit').click();
+  await expect(page.getByTestId('project-page').getByRole('heading', { level: 1 })).toHaveText('Renamed project');
+  await expect(page.getByTestId('project-toggle')).toHaveText('Renamed project');
+  await actions.selectOption('delete');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByTestId('project-toggle')).toHaveCount(1);
+  await actions.selectOption('delete');
+  await page.getByTestId('confirm-delete-project').click();
+  await expect(page.getByTestId('project-toggle')).toHaveCount(0);
+  await expect.poll(async () => await navIds()).toEqual(['new-chat', 'new-project', 'open-map']);
+  await expect(page).not.toHaveURL(/\/projects\//);
+});
+
 test('document errors are recoverable and images show their text recognition status', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();

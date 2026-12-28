@@ -4,8 +4,8 @@ import { useEffect, useId, useState } from 'react';
 import { ChatListRow } from './ChatListRow';
 import { AppIcon } from './AppIcon';
 import { UnreadDot } from './UnreadDot';
-import { Button } from './ui/button';
 import { IconButton } from './ui/IconButton';
+import { SidebarProjectActions } from './projects/SidebarProjectActions';
 
 type Label = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -29,6 +29,8 @@ export function SidebarList({
   onDelete,
   onMove,
   onCreateProject,
+  onRenameProject,
+  onDeleteProject,
   activeProjectId,
   label,
 }: {
@@ -43,6 +45,8 @@ export function SidebarList({
   onDelete?: (id: string) => void;
   onMove?: (id: string) => void;
   onCreateProject?: () => void;
+  onRenameProject?: (id: string) => void;
+  onDeleteProject?: (id: string) => void;
   activeProjectId?: string;
   label: Label;
 }) {
@@ -56,31 +60,34 @@ export function SidebarList({
   }, [activeProjectId]);
   return (
     <div className="chat-list" data-testid="sidebar">
-      {projects.length > 0 || onCreateProject ? (
+      {projects.length > 0 ? (
         <section>
           <div className="group-label project-group-label"><span>{label('nav.projects')}</span>
-            {onCreateProject && projects.length > 0 ? <IconButton icon="plus" size="icon" iconSize={16} label={label('project.create')} data-testid="new-project" onClick={onCreateProject} /> : null}
+            {onCreateProject ? <IconButton icon="plus" size="icon" iconSize={16} label={label('project.create')} data-testid="new-project" onClick={onCreateProject} /> : null}
           </div>
-          {onCreateProject && projects.length === 0 ? <Button className="project-create" data-testid="new-project" onClick={onCreateProject}>{label('project.create')}</Button> : null}
           {projects.map((project) => {
             const projectChats = chats.filter((chat) => chat.projectId === project.id);
             const contentsId = `${projectListId}-${project.id}`;
             return <div key={project.id} className="sidebar-project">
-              <button type="button" className={`project-link-row${activeProjectId === project.id ? ' active' : ''}`}
-                data-testid="project-toggle" data-project-id={project.id} title={label('project.toggleChats')} aria-expanded={!!expanded[project.id]}
-                aria-controls={expanded[project.id] ? contentsId : undefined}
-                onClick={() => setExpanded((current) => ({ ...current, [project.id]: !current[project.id] }))}>
-                <span className="project-chevron" aria-hidden="true">
-                  <AppIcon name="chevronRight" size={14} style={{ transform: expanded[project.id] ? 'rotate(90deg)' : undefined }} />
-                </span>
-                <span className="chat-title">{project.title}</span>
-                <UnreadDot
-                  count={projectChats.reduce((total, chat) => total + (chat.unreadCount ?? 0), 0)}
-                  label={label('unread.messages', { count: projectChats.reduce((total, chat) => total + (chat.unreadCount ?? 0), 0) })}
-                  testId="project-unread"
-                />
-
-              </button>
+              <div className={`sidebar-project-row${activeProjectId === project.id ? ' active' : ''}`}>
+                <button type="button" className={`project-link-row${activeProjectId === project.id ? ' active' : ''}`}
+                  data-testid="project-toggle" data-project-id={project.id} title={label('project.toggleChats')} aria-expanded={!!expanded[project.id]}
+                  aria-controls={expanded[project.id] ? contentsId : undefined}
+                  onClick={() => setExpanded((current) => ({ ...current, [project.id]: !current[project.id] }))}>
+                  <span className="project-chevron" aria-hidden="true">
+                    <AppIcon name="chevronRight" size={14} style={{ transform: expanded[project.id] ? 'rotate(90deg)' : undefined }} />
+                  </span>
+                  <span className="chat-title">{project.title}</span>
+                  <UnreadDot
+                    count={projectChats.reduce((total, chat) => total + (chat.unreadCount ?? 0), 0)}
+                    label={label('unread.messages', { count: projectChats.reduce((total, chat) => total + (chat.unreadCount ?? 0), 0) })}
+                    testId="project-unread"
+                  />
+                </button>
+                {onRenameProject && onDeleteProject ? (
+                  <SidebarProjectActions projectId={project.id} label={label} onRename={onRenameProject} onDelete={onDeleteProject} />
+                ) : null}
+              </div>
               {expanded[project.id] ? <div className="project-nested-chats" id={contentsId}>
                 {onOpenProject ? <button type="button" className="sidebar-nav-item project-open" data-testid="project-link"
                   aria-current={activeProjectId === project.id && !activeMaterialId && !activeId ? 'page' : undefined} onClick={() => onOpenProject(project.id)}>

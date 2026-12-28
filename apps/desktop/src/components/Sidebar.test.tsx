@@ -44,16 +44,12 @@ describe('SidebarList', () => {
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('c1');
   });
 
-  it('shows one labeled text create action when the project list is empty', async () => {
-    const onCreateProject = vi.fn();
-    render(<SidebarList chats={[]} projects={[]} onCreateProject={onCreateProject} label={(key) => key}
+  it('renders no create action or Projects section when the project list is empty', () => {
+    render(<SidebarList chats={[]} projects={[]} onCreateProject={vi.fn()} label={(key) => key}
       onOpen={vi.fn()} onRename={vi.fn()} />);
-    const create = screen.getByTestId('new-project');
-    expect(create.textContent).toBe('project.create');
-    expect(create.getAttribute('aria-label')).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'project.create' })).toHaveLength(1);
-    await userEvent.setup().click(create);
-    expect(onCreateProject).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('new-project')).toBeNull();
+    expect(screen.queryByText('nav.projects')).toBeNull();
+    expect(screen.queryAllByRole('button', { name: 'project.create' })).toHaveLength(0);
   });
 
   it('shows one icon create action with an accessible name when the project list is populated', () => {
@@ -64,6 +60,24 @@ describe('SidebarList', () => {
     expect(create.textContent).toBe('');
     expect(screen.getAllByRole('button', { name: 'project.create' })).toHaveLength(1);
     expect(screen.queryByText('project.create')).toBeNull();
+  });
+
+  it('renames and deletes a project through its row actions without toggling it', async () => {
+    const user = userEvent.setup();
+    const onRenameProject = vi.fn();
+    const onDeleteProject = vi.fn();
+    render(<SidebarList projects={[{ id: 'p1', title: 'Algebra' }]} chats={[]}
+      onOpen={vi.fn()} onRename={vi.fn()} onRenameProject={onRenameProject} onDeleteProject={onDeleteProject}
+      label={(key) => key} />);
+    const toggle = screen.getByTestId('project-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await user.selectOptions(screen.getByTestId('project-row-actions'), 'rename');
+    expect(onRenameProject).toHaveBeenCalledExactlyOnceWith('p1');
+    expect(onDeleteProject).not.toHaveBeenCalled();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await user.selectOptions(screen.getByTestId('project-row-actions'), 'delete');
+    expect(onDeleteProject).toHaveBeenCalledExactlyOnceWith('p1');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('renames through the actions menu without opening the conversation', async () => {
