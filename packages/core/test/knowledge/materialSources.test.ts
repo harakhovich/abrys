@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { createProject } from '../../src';
 import { insertBlob, insertMaterial } from '../../src/db/repos/materialsRepo';
 import type { SqlDriver } from '../../src/db/sqlDriver';
+import { sha256Hex } from '../../src/domain/ulid';
 import {
+  knowledgePageFingerprint,
   listAuthorizedKnowledgePassages,
   resolveKnowledgePassage,
   type KnowledgeMaterialAuthorizedSpan,
@@ -41,12 +43,31 @@ async function addMaterial(
   return { id, blobSha256 };
 }
 
-function span(page: number, start: number, end: number, version: string, kind: 'selection' | 'anchor' = 'selection'): KnowledgeMaterialAuthorizedSpan {
-  return { kind, version, page, span: { start, end } };
+async function authorizedSpan(
+  page: number,
+  start: number,
+  end: number,
+  materialId: string,
+  blobSha256: string,
+  pageText: string,
+  kind: 'selection' | 'anchor' = 'selection',
+): Promise<KnowledgeMaterialAuthorizedSpan> {
+  return {
+    kind,
+    version: await knowledgePageFingerprint(materialId, blobSha256, page, pageText),
+    page,
+    span: { start, end },
+  };
 }
 
-function wholePage(page: number, text: string, version: string, kind: 'selection' | 'anchor' = 'selection') {
-  return span(page, 0, text.length, version, kind);
+async function wholePageSpan(
+  page: number,
+  text: string,
+  materialId: string,
+  blobSha256: string,
+  kind: 'selection' | 'anchor' = 'selection',
+): Promise<KnowledgeMaterialAuthorizedSpan> {
+  return authorizedSpan(page, 0, text.length, materialId, blobSha256, text, kind);
 }
 
 function entry(materialId: string, maxPage: number, spans: readonly KnowledgeMaterialAuthorizedSpan[]): KnowledgeMaterialPolicyEntry {
@@ -65,8 +86,8 @@ test('passages stay inside their project and use material role', async () => {
   await addMaterial(db, projectA.id, 'mat-a', 'sha-a', { 1: PAGE1 });
   await addMaterial(db, projectB.id, 'mat-b', 'sha-b', { 1: 'Other project page.' });
   const readPolicy = policy(
-    entry('mat-a', 1, [wholePage(1, PAGE1, 'sha-a')]),
-    entry('mat-b', 1, [wholePage(1, 'Other project page.', 'sha-b')]),
+    entry('mat-a', 1, [await wholePageSpan(1, PAGE1, 'mat-a', 'sha-a')]),
+    entry('mat-b', 1, [await wholePageSpan(1, 'Other project page.', 'mat-b', 'sha-b')]),
   );
 
   const forA = await listAuthorizedKnowledgePassages(db, projectA.id, readPolicy);
@@ -78,7 +99,9 @@ test('passages stay inside their project and use material role', async () => {
     role: 'material',
     page: 1,
   });
-  expect(forA[0]?.ref.version).toMatch(/^[0-9a-f]{64}$/);
+  expect(forA[0]?.ref.version).toBe(await sha256Hex(new TextEncoder().encode(
+    JSON.stringify(['mat-a', 'sha-a', 1, PAGE1]),
+  )));
 
   const forB = await listAuthorizedKnowledgePassages(db, projectB.id, readPolicy);
   expect(forB.map((source) => source.ref.materialId)).toEqual(['mat-b']);
@@ -93,11 +116,13 @@ test('resolve rejects invalid revisions and stale supplied span versions', async
   const ctx = testCtx(db);
   const project = await createProject(ctx, { title: 'Revisions' });
   await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1 });
-  const readPolicy = policy(entry('mat-1', 1, [wholePage(1, PAGE1, 'sha-1')]));
+  const readPolicy = policy(entry('mat-1', 1, [await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1')]));
   const source = (await listAuthorizedKnowledgePassages(db, project.id, readPolicy))[0]!;
 
   expect(await resolveKnowledgePassage(db, project.id, { ...source.ref, version: 'bogus' }, readPolicy)).toBeNull();
-  const stalePolicy = policy(entry('mat-1', 1, [wholePage(1, PAGE1, 'stale-sha')]));
+  const stalePolicy = policy(entry('mat-1', 1, [{
+    kind: 'selection', version: 'stale-sha', page: 1, span: { start: 0, end: PAGE1.length },
+  }]));
   expect(await resolveKnowledgePassage(db, project.id, source.ref, stalePolicy)).toBeNull();
   expect(await listAuthorizedKnowledgePassages(db, project.id, stalePolicy)).toEqual([]);
   expect(await resolveKnowledgePassage(db, project.id, {
@@ -110,12 +135,18 @@ test('resolve rejects a page beyond the limit and a span outside the authorized 
   const ctx = testCtx(db);
   const project = await createProject(ctx, { title: 'Limits' });
   await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1, 2: PAGE2 });
-  const widePolicy = policy(entry('mat-1', 2, [wholePage(1, PAGE1, 'sha-1'), wholePage(2, PAGE2, 'sha-1')]));
+  const widePolicy = policy(entry('mat-1', 2, [
+    await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1'),
+    await wholePageSpan(2, PAGE2, 'mat-1', 'sha-1'),
+  ]));
   const page2 = (await listAuthorizedKnowledgePassages(db, project.id, widePolicy)).find((source) => source.page === 2)!;
-  const limitedPolicy = policy(entry('mat-1', 1, [wholePage(1, PAGE1, 'sha-1'), wholePage(2, PAGE2, 'sha-1')]));
+  const limitedPolicy = policy(entry('mat-1', 1, [
+    await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1'),
+    await wholePageSpan(2, PAGE2, 'mat-1', 'sha-1'),
+  ]));
   expect(await resolveKnowledgePassage(db, project.id, page2.ref, limitedPolicy)).toBeNull();
 
-  const narrowPolicy = policy(entry('mat-1', 1, [span(1, 0, 10, 'sha-1')]));
+  const narrowPolicy = policy(entry('mat-1', 1, [await authorizedSpan(1, 0, 10, 'mat-1', 'sha-1', PAGE1)]));
   const whole = (await listAuthorizedKnowledgePassages(db, project.id, widePolicy))[0]!;
   expect(await resolveKnowledgePassage(db, project.id, whole.ref, narrowPolicy)).toBeNull();
 });
@@ -126,7 +157,7 @@ test('a previously valid locator fails after the policy narrows', async () => {
   const project = await createProject(ctx, { title: 'Narrowing' });
   await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1 });
   const start = PAGE1.indexOf(sampleApprovedSentence);
-  const broadPolicy = policy(entry('mat-1', 1, [wholePage(1, PAGE1, 'sha-1', 'anchor')]));
+  const broadPolicy = policy(entry('mat-1', 1, [await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1', 'anchor')]));
   const locator = (await listAuthorizedKnowledgePassages(db, project.id, broadPolicy))[0]!;
   const passageRef: KnowledgeSourceRef = {
     ...locator.ref,
@@ -134,19 +165,19 @@ test('a previously valid locator fails after the policy narrows', async () => {
   };
   expect((await resolveKnowledgePassage(db, project.id, passageRef, broadPolicy))?.text).toBe(sampleApprovedSentence);
 
-  const narrowPolicy = policy(entry('mat-1', 1, [span(1, 0, 5, 'sha-1', 'anchor')]));
+  const narrowPolicy = policy(entry('mat-1', 1, [await authorizedSpan(1, 0, 5, 'mat-1', 'sha-1', PAGE1, 'anchor')]));
   expect(await resolveKnowledgePassage(db, project.id, passageRef, narrowPolicy)).toBeNull();
   expect((await listAuthorizedKnowledgePassages(db, project.id, narrowPolicy))[0]?.text).toBe(PAGE1.slice(0, 5));
 });
 
-test('changed page text invalidates the old fingerprint', async () => {
+test('changed page text with the same blob invalidates stale resolution and fresh listing', async () => {
   const db = await testDb();
   const ctx = testCtx(db);
   const project = await createProject(ctx, { title: 'Changed' });
   const changedPage = PAGE1.replace('The tenure', 'The tenurX');
   expect(changedPage).not.toBe(PAGE1);
   await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1 });
-  const readPolicy = policy(entry('mat-1', 1, [wholePage(1, PAGE1, 'sha-1')]));
+  const readPolicy = policy(entry('mat-1', 1, [await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1')]));
   const start = PAGE1.indexOf(sampleApprovedSentence);
   const passageRef: KnowledgeSourceRef = {
     ...(await listAuthorizedKnowledgePassages(db, project.id, readPolicy))[0]!.ref,
@@ -156,11 +187,15 @@ test('changed page text invalidates the old fingerprint', async () => {
 
   await db.execute('UPDATE pages SET text = $1 WHERE material_id = $2 AND page_no = 1', [changedPage, 'mat-1']);
   expect(await resolveKnowledgePassage(db, project.id, passageRef, readPolicy)).toBeNull();
-  const refreshed = (await listAuthorizedKnowledgePassages(db, project.id, readPolicy))[0]!;
+  expect(await listAuthorizedKnowledgePassages(db, project.id, readPolicy)).toEqual([]);
+
+  const freshPolicy = policy(entry('mat-1', 1, [await wholePageSpan(1, changedPage, 'mat-1', 'sha-1')]));
+  const refreshed = (await listAuthorizedKnowledgePassages(db, project.id, freshPolicy))[0]!;
   expect(refreshed.ref.version).not.toBe(passageRef.kind === 'passage' ? passageRef.version : '');
+  expect(refreshed.ref.version).toBe(await knowledgePageFingerprint('mat-1', 'sha-1', 1, changedPage));
   expect((await resolveKnowledgePassage(db, project.id, {
     ...refreshed.ref, span: { start, end: start + sampleApprovedSentence.length },
-  }, readPolicy))?.text).toBe(sampleApprovedSentence);
+  }, freshPolicy))?.text).toBe(sampleApprovedSentence);
 });
 
 test('generated notes, missing entries, and duplicate entries grant no access', async () => {
@@ -169,21 +204,55 @@ test('generated notes, missing entries, and duplicate entries grant no access', 
   const project = await createProject(ctx, { title: 'No access' });
   await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1 });
   await addMaterial(db, project.id, 'note-1', 'sha-note', { 1: 'Generated note.' }, 'knowledge_note');
-  const notePolicy = policy(entry('note-1', 1, [wholePage(1, 'Generated note.', 'sha-note')]));
+  const notePolicy = policy(entry('note-1', 1, [await wholePageSpan(1, 'Generated note.', 'note-1', 'sha-note')]));
   expect(await listAuthorizedKnowledgePassages(db, project.id, notePolicy)).toEqual([]);
   expect(await resolveKnowledgePassage(db, project.id, {
     kind: 'passage', materialId: 'note-1', version: 'anything', page: 1, span: { start: 0, end: 15 },
   }, notePolicy)).toBeNull();
 
-  const readPolicy = policy(entry('mat-1', 1, [wholePage(1, PAGE1, 'sha-1')]));
+  const readPolicy = policy(entry('mat-1', 1, [await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1')]));
   const source = (await listAuthorizedKnowledgePassages(db, project.id, readPolicy))[0]!;
   expect(await resolveKnowledgePassage(db, project.id, source.ref, { materials: [] })).toBeNull();
   const duplicatePolicy = policy(
-    entry('mat-1', 1, [wholePage(1, PAGE1, 'sha-1')]),
-    entry('mat-1', 1, [wholePage(1, PAGE1, 'sha-1')]),
+    entry('mat-1', 1, [await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1')]),
+    entry('mat-1', 1, [await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1')]),
   );
   expect(await resolveKnowledgePassage(db, project.id, source.ref, duplicatePolicy)).toBeNull();
   expect(await listAuthorizedKnowledgePassages(db, project.id, duplicatePolicy)).toEqual([]);
+});
+
+test('list reads each distinct page once with a scoped join', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Fetch list' });
+  const text = '😀 Hello brave world';
+  await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: text, 2: PAGE2 });
+  const pageQueries: Array<{ sql: string; params: unknown[] }> = [];
+  const countingDb: SqlDriver = {
+    ...db,
+    async select(sql, params = []) {
+      if (sql.includes('FROM pages')) pageQueries.push({ sql, params: [...params] });
+      return db.select(sql, params);
+    },
+  };
+  const readPolicy = policy(entry('mat-1', 2, [
+    await wholePageSpan(1, text, 'mat-1', 'sha-1'),
+    await authorizedSpan(1, 3, 8, 'mat-1', 'sha-1', text),
+    await wholePageSpan(2, PAGE2, 'mat-1', 'sha-1'),
+  ]));
+  const sources = await listAuthorizedKnowledgePassages(countingDb, project.id, readPolicy);
+  expect(sources.map((source) => source.text)).toEqual([text, 'Hello', PAGE2]);
+  expect(pageQueries.map((query) => query.params)).toEqual([
+    [project.id, 'mat-1', 1],
+    [project.id, 'mat-1', 2],
+  ]);
+  for (const query of pageQueries) {
+    expect(query.sql).toContain('JOIN materials');
+    expect(query.sql).toContain("m.kind <> 'knowledge_note'");
+    expect(query.sql).toContain('m.blob_sha256 IS NOT NULL');
+    expect(query.sql).toContain('m.blob_sha256');
+    expect(query.sql).toContain('m.project_id = $1');
+  }
 });
 
 test('resolve fetches only the requested page and uses UTF-16 offsets', async () => {
@@ -200,14 +269,70 @@ test('resolve fetches only the requested page and uses UTF-16 offsets', async ()
       return db.select(sql, params);
     },
   };
-  const readPolicy = policy(entry('mat-1', 2, [wholePage(1, text, 'sha-1'), wholePage(2, PAGE2, 'sha-1')]));
+  const readPolicy = policy(entry('mat-1', 2, [
+    await wholePageSpan(1, text, 'mat-1', 'sha-1'),
+    await wholePageSpan(2, PAGE2, 'mat-1', 'sha-1'),
+  ]));
   const source = (await listAuthorizedKnowledgePassages(countingDb, project.id, readPolicy))[0]!;
   pageQueries.length = 0;
   const hello = await resolveKnowledgePassage(countingDb, project.id, {
     ...source.ref, span: { start: 3, end: 8 },
   }, readPolicy);
   expect(hello?.text).toBe('Hello');
-  expect(pageQueries).toEqual([['mat-1', 1, 1]]);
+  expect(pageQueries).toEqual([[project.id, 'mat-1', 1]]);
+});
+
+test('resolve checks the page limit and span coverage before reading page text', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Pre-check' });
+  await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1, 2: PAGE2 });
+  const pageQueries: unknown[][] = [];
+  const countingDb: SqlDriver = {
+    ...db,
+    async select(sql, params = []) {
+      if (sql.includes('FROM pages')) pageQueries.push([...params]);
+      return db.select(sql, params);
+    },
+  };
+  const widePolicy = policy(entry('mat-1', 2, [
+    await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1'),
+    await wholePageSpan(2, PAGE2, 'mat-1', 'sha-1'),
+  ]));
+  const page2 = (await listAuthorizedKnowledgePassages(countingDb, project.id, widePolicy)).find((source) => source.page === 2)!;
+  const whole = (await listAuthorizedKnowledgePassages(countingDb, project.id, widePolicy))[0]!;
+  pageQueries.length = 0;
+
+  const limitedPolicy = policy(entry('mat-1', 1, [
+    await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1'),
+    await wholePageSpan(2, PAGE2, 'mat-1', 'sha-1'),
+  ]));
+  expect(await resolveKnowledgePassage(countingDb, project.id, page2.ref, limitedPolicy)).toBeNull();
+  expect(pageQueries).toEqual([]);
+
+  const narrowPolicy = policy(entry('mat-1', 1, [await authorizedSpan(1, 0, 10, 'mat-1', 'sha-1', PAGE1)]));
+  expect(await resolveKnowledgePassage(countingDb, project.id, whole.ref, narrowPolicy)).toBeNull();
+  expect(pageQueries).toEqual([]);
+  expect(await resolveKnowledgePassage(countingDb, project.id, whole.ref, { materials: [] })).toBeNull();
+  expect(pageQueries).toEqual([]);
+});
+
+test('database errors propagate from material lookups', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Errors' });
+  await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1 });
+  const readPolicy = policy(entry('mat-1', 1, [await wholePageSpan(1, PAGE1, 'mat-1', 'sha-1')]));
+  const source = (await listAuthorizedKnowledgePassages(db, project.id, readPolicy))[0]!;
+  const failingDb: SqlDriver = {
+    ...db,
+    async select(sql, params = []) {
+      if (sql.includes('FROM pages')) throw new Error('database unavailable');
+      return db.select(sql, params);
+    },
+  };
+  await expect(listAuthorizedKnowledgePassages(failingDb, project.id, readPolicy)).rejects.toThrow('database unavailable');
+  await expect(resolveKnowledgePassage(failingDb, project.id, source.ref, readPolicy)).rejects.toThrow('database unavailable');
 });
 
 test('resolve derives text from the current page slice', async () => {
@@ -216,7 +341,7 @@ test('resolve derives text from the current page slice', async () => {
   const project = await createProject(ctx, { title: 'Slice' });
   const text = `Prefix. The tenure was ${sampleCorrectedTenure}. Suffix.`;
   await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: text });
-  const readPolicy = policy(entry('mat-1', 1, [wholePage(1, text, 'sha-1')]));
+  const readPolicy = policy(entry('mat-1', 1, [await wholePageSpan(1, text, 'mat-1', 'sha-1')]));
   const source = (await listAuthorizedKnowledgePassages(db, project.id, readPolicy))[0]!;
   const start = text.indexOf('The tenure');
   const resolved = await resolveKnowledgePassage(db, project.id, {

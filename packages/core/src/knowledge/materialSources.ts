@@ -1,6 +1,4 @@
 import type { SqlDriver } from '../db/sqlDriver';
-import { getProjectMaterial } from '../db/repos/materialsRepo';
-import { readPages } from '../materials/reader';
 import { sha256Hex } from '../domain/ulid';
 import type { KnowledgeSourceRef, KnowledgeSpan } from './types';
 import type { KnowledgeSourceOptions } from './sources';
@@ -21,7 +19,12 @@ import type { KnowledgeSourceOptions } from './sources';
 export type KnowledgeMaterialAuthorizedSpan = Readonly<{
   /** How the caller obtained the span. */
   kind: 'selection' | 'anchor';
-  /** The material version at authorization time. */
+  /**
+   * The page fingerprint at authorization time. The caller
+   * builds a span only after it checks a stored selection
+   * against the current scoped page. Use the same digest
+   * as KnowledgeSourceRef.version.
+   */
   version: string;
   page: number;
   span: KnowledgeSpan;
@@ -73,6 +76,10 @@ function isValidMaxPage(maxPage: unknown): maxPage is number {
   return typeof maxPage === 'number' && Number.isSafeInteger(maxPage) && maxPage >= 1;
 }
 
+function isAuthorizedKind(span: KnowledgeMaterialAuthorizedSpan | undefined | null): boolean {
+  return span?.kind === 'selection' || span?.kind === 'anchor';
+}
+
 function policyEntries(policy: KnowledgeMaterialReadPolicy | undefined): readonly KnowledgeMaterialPolicyEntry[] | null {
   if (!policy || typeof policy !== 'object' || !Array.isArray(policy.materials)) return null;
   return policy.materials;
@@ -86,13 +93,70 @@ function uniqueEntry(
   return matches.length === 1 ? matches[0]! : null;
 }
 
-async function pageVersion(materialId: string, materialVersion: string, page: number, pageText: string): Promise<string> {
+/**
+ * Compute the fingerprint for one current page.
+ * The ordered tuple is material ID, blob version,
+ * page number, and exact page text. Use this digest
+ * for KnowledgeSourceRef.version and for the version
+ * of each authorized policy span.
+ */
+export async function knowledgePageFingerprint(
+  materialId: string,
+  blobSha256: string,
+  page: number,
+  pageText: string,
+): Promise<string> {
   return sha256Hex(new TextEncoder().encode(JSON.stringify([
     materialId,
-    materialVersion,
+    blobSha256,
     page,
     pageText,
   ])));
+}
+
+type ScopedPageRow = Readonly<{
+  blobSha256: string;
+  text: string;
+}>;
+
+/**
+ * Read only one page for one project. The query joins
+ * materials and pages. It excludes generated
+ * knowledge_note materials. It requires a blob version.
+ * An empty result means the page is missing. A database
+ * error propagates to the caller.
+ */
+async function readScopedPage(
+  db: SqlDriver,
+  projectId: string,
+  materialId: string,
+  page: number,
+  options?: KnowledgeSourceOptions,
+): Promise<ScopedPageRow | null> {
+  options?.signal?.throwIfAborted();
+  const rows = await db.select<ScopedPageRow>(
+    `SELECT m.blob_sha256 AS blobSha256, p.text AS text
+     FROM pages p
+     JOIN materials m ON m.id = p.material_id
+     WHERE m.project_id = $1 AND m.id = $2 AND p.page_no = $3
+       AND m.kind <> 'knowledge_note'
+       AND m.blob_sha256 IS NOT NULL AND m.blob_sha256 <> ''`,
+    [projectId, materialId, page],
+  );
+  options?.signal?.throwIfAborted();
+  return rows[0] ?? null;
+}
+
+function coversRequestedSpan(
+  span: KnowledgeMaterialAuthorizedSpan | undefined | null,
+  page: number,
+  requested: KnowledgeSpan,
+): boolean {
+  return isAuthorizedKind(span)
+    && span!.page === page
+    && isWellFormedSpan(span!.span)
+    && span!.span.start <= requested.start
+    && requested.end <= span!.span.end;
 }
 
 function toPassageSource(
@@ -118,29 +182,13 @@ function toPassageSource(
   };
 }
 
-async function currentMaterial(
-  db: SqlDriver,
-  projectId: string,
-  materialId: string,
-  options?: KnowledgeSourceOptions,
-) {
-  options?.signal?.throwIfAborted();
-  let material;
-  try {
-    material = await getProjectMaterial(db, projectId, materialId);
-  } catch {
-    return null;
-  }
-  options?.signal?.throwIfAborted();
-  if (material.kind === 'knowledge_note' || !material.blobSha256) return null;
-  return material;
-}
-
 /**
  * List authorized passages for one project.
- * Each distinct page is read once. Duplicate policy
+ * Each distinct page is read once. The fingerprint
+ * for each page is computed once. Duplicate policy
  * entries for one material grant no access. Spans keep
- * policy order. A cancelled signal throws.
+ * policy order. A cancelled signal throws. A database
+ * error propagates to the caller.
  */
 export async function listAuthorizedKnowledgePassages(
   db: SqlDriver,
@@ -165,36 +213,39 @@ export async function listAuthorizedKnowledgePassages(
     if (!entry || typeof entry.materialId !== 'string' || !entry.materialId) continue;
     if (ambiguous.has(entry.materialId)) continue;
     if (!isValidMaxPage(entry.maxPage) || !Array.isArray(entry.spans)) continue;
-    const material = await currentMaterial(db, projectId, entry.materialId, options);
-    if (!material) continue;
-    const version = material.blobSha256!;
-    const pageTexts = new Map<number, string>();
+    const pagesToRead = new Set<number>();
     for (const span of entry.spans) {
-      if (!span || (span.kind !== 'selection' && span.kind !== 'anchor')) continue;
-      if (span.version !== version || !isValidPage(span.page) || span.page > entry.maxPage) continue;
-      if (!isWellFormedSpan(span.span) || pageTexts.has(span.page)) continue;
+      if (!isAuthorizedKind(span)) continue;
+      if (!isValidPage(span.page) || span.page > entry.maxPage) continue;
+      if (!isWellFormedSpan(span.span)) continue;
+      pagesToRead.add(span.page);
+    }
+    const byPage = new Map<number, { text: string; fingerprint: string }>();
+    for (const page of pagesToRead) {
       options?.signal?.throwIfAborted();
-      const pages = await readPages(db, entry.materialId, span.page, span.page);
+      const row = await readScopedPage(db, projectId, entry.materialId, page, options);
+      if (!row) continue;
+      const fingerprint = await knowledgePageFingerprint(entry.materialId, row.blobSha256, page, row.text);
       options?.signal?.throwIfAborted();
-      if (pages.length === 1) pageTexts.set(span.page, pages[0]!.text);
+      byPage.set(page, { text: row.text, fingerprint });
     }
     for (const span of entry.spans) {
-      if (!span || (span.kind !== 'selection' && span.kind !== 'anchor')) continue;
-      if (span.version !== version || !isValidPage(span.page) || span.page > entry.maxPage) continue;
+      if (!isAuthorizedKind(span)) continue;
+      if (!isValidPage(span.page) || span.page > entry.maxPage) continue;
       if (!isWellFormedSpan(span.span)) continue;
-      const pageText = pageTexts.get(span.page);
-      if (pageText === undefined || !isValidSpan(span.span, pageText.length)) continue;
+      const cached = byPage.get(span.page);
+      if (!cached || span.version !== cached.fingerprint) continue;
+      if (!isValidSpan(span.span, cached.text.length)) continue;
       const key = `${entry.materialId}:${span.page}:${span.span.start}:${span.span.end}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const fingerprint = await pageVersion(entry.materialId, version, span.page, pageText);
       options?.signal?.throwIfAborted();
       sources.push(toPassageSource(
         entry.materialId,
-        fingerprint,
+        cached.fingerprint,
         span.page,
         span.span,
-        pageText.slice(span.span.start, span.span.end),
+        cached.text.slice(span.span.start, span.span.end),
       ));
     }
   }
@@ -203,11 +254,12 @@ export async function listAuthorizedKnowledgePassages(
 
 /**
  * Resolve one passage reference against the current records.
- * Do not trust the supplied version. Read the current page.
- * Recompute the page fingerprint. Check the project, the
- * page limit, the authorized span, and the UTF-16 offsets.
- * It returns null for missing or unauthorized text. The
- * result reveals no project or record detail.
+ * Check the page limit and span coverage before any page
+ * read. Read only the requested page. Recompute the page
+ * fingerprint. Check the fingerprint in the reference and
+ * in one covering policy span. It returns null for missing
+ * or unauthorized text. A database error propagates to
+ * the caller. The result reveals no project or record detail.
  */
 export async function resolveKnowledgePassage(
   db: SqlDriver,
@@ -228,37 +280,26 @@ export async function resolveKnowledgePassage(
   const entry = uniqueEntry(entries, ref.materialId);
   if (!entry || !isValidMaxPage(entry.maxPage) || !Array.isArray(entry.spans)) return null;
   if (ref.page > entry.maxPage) return null;
+  if (!entry.spans.some((span) => coversRequestedSpan(span, ref.page, ref.span))) return null;
 
-  const material = await currentMaterial(db, projectId, ref.materialId, options);
-  if (!material) return null;
-  const version = material.blobSha256!;
+  const row = await readScopedPage(db, projectId, ref.materialId, ref.page, options);
+  if (!row) return null;
+  if (!isValidSpan(ref.span, row.text.length)) return null;
 
-  options?.signal?.throwIfAborted();
-  const pages = await readPages(db, ref.materialId, ref.page, ref.page);
-  options?.signal?.throwIfAborted();
-  if (pages.length !== 1) return null;
-  const pageText = pages[0]!.text;
-  if (!isValidSpan(ref.span, pageText.length)) return null;
-
-  const authorized = entry.spans.some((span) => span
-    && (span.kind === 'selection' || span.kind === 'anchor')
-    && span.version === version
-    && span.page === ref.page
-    && isWellFormedSpan(span.span)
-    && span.span.end <= pageText.length
-    && span.span.start <= ref.span.start
-    && ref.span.end <= span.span.end);
-  if (!authorized) return null;
-
-  const fingerprint = await pageVersion(ref.materialId, version, ref.page, pageText);
+  const fingerprint = await knowledgePageFingerprint(ref.materialId, row.blobSha256, ref.page, row.text);
   options?.signal?.throwIfAborted();
   if (ref.version !== fingerprint) return null;
+
+  const authorized = entry.spans.some((span) => coversRequestedSpan(span, ref.page, ref.span)
+    && span!.version === fingerprint
+    && span!.span.end <= row.text.length);
+  if (!authorized) return null;
 
   return toPassageSource(
     ref.materialId,
     fingerprint,
     ref.page,
     ref.span,
-    pageText.slice(ref.span.start, ref.span.end),
+    row.text.slice(ref.span.start, ref.span.end),
   );
 }

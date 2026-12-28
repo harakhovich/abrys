@@ -13,10 +13,11 @@ import type { KnowledgePassageSource } from './materialSources';
  *
  * A catalog holds only excerpts that verified resolvers
  * already authorized. It stores original locators in core
- * only. A new catalog has no handles from an older run.
- * Identical locators share one handle. An unknown handle
- * returns null. A quote narrows the stored excerpt. It
- * never broadens a material span.
+ * only. Each handle includes the run ID. A handle from
+ * an older run stays unknown in a new catalog. Identical
+ * locators share one handle. An unknown handle returns
+ * null. A quote narrows the stored excerpt. It never
+ * broadens a material span.
  */
 
 export type KnowledgeCatalogSource = KnowledgeSource | KnowledgePassageSource;
@@ -74,7 +75,10 @@ function locatorKey(ref: KnowledgeSourceRef): string {
   ]);
 }
 
-export function createKnowledgeSourceCatalog(): KnowledgeSourceCatalog {
+export function createKnowledgeSourceCatalog(runId: string): KnowledgeSourceCatalog {
+  if (typeof runId !== 'string' || runId.trim().length === 0) {
+    throw new Error('runId is required');
+  }
   const byHandle = new Map<KnowledgeSourceHandle, CatalogEntry>();
   const byLocator = new Map<string, KnowledgeSourceHandle>();
   let next = 0;
@@ -89,7 +93,7 @@ export function createKnowledgeSourceCatalog(): KnowledgeSourceCatalog {
       const existing = byLocator.get(key);
       if (existing !== undefined) return existing;
       next += 1;
-      const handle = `s${next}` as KnowledgeSourceHandle;
+      const handle = `${runId}:s${next}` as KnowledgeSourceHandle;
       byLocator.set(key, handle);
       byHandle.set(handle, {
         ref: copyRef(source.ref),
