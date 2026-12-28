@@ -51,7 +51,7 @@ This directory is the **current product and design specification**. It documents
 ## Roadmap and Risks
 [[Roadmap]] · [[Risks]] · [Local inference (future)](../roadmap/Local%20Inference.md)
 
-[Design system study and proposal](../roadmap/Design%20System%20Study%20and%20Plan.md) · [Project memory planning record](../roadmap/Shared%20Context%20and%20Memory.md)
+[Design system study and proposal](../roadmap/Design%20System%20Study%20and%20Plan.md) · [Project memory planning record](../roadmap/Shared%20Context%20and%20Memory.md) · [Knowledge Map and Notes V1 plan](../roadmap/Knowledge%20Map%20and%20Notes%20V1.md) (proposal and decision record)
 
 ## Reference
 [[Glossary]]
