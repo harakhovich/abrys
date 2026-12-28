@@ -250,3 +250,4 @@ export type {
   KnowledgeUpdateCard,
   KnowledgeUpdateConnection,
 } from './knowledge/types';
+export { parseKnowledgeGraphPatch } from './knowledge/validation';
