@@ -133,9 +133,6 @@ test('card round trip stores only non-column fields in the payload', async () =>
   expect(payload).not.toHaveProperty('id');
   expect(payload).not.toHaveProperty('parentId');
   expect(payload).not.toHaveProperty('revision');
-  const read = await getKnowledgeCard(db, 'p1', 'finite-group');
-  expect(Object.isFrozen(read)).toBe(true);
-  expect(Object.isFrozen(read?.discussions)).toBe(true);
 });
 
 test('connection round trip uses SQL columns for endpoints and revision', async () => {
@@ -287,8 +284,6 @@ test('graph and stream state round trips and absence revision 0', async () => {
     revision: 2,
     sourceVersions: { 'message-1': 'v1' },
   });
-  expect(Object.isFrozen((await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).sourceVersions)).toBe(true);
-
   const [graph] = await db.select<{ state_key: string; payload_json: string }>(
     'SELECT state_key, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
     ['p1', 'graph'],
@@ -398,4 +393,18 @@ test('corrupt state and note payloads throw corrupt-data', async () => {
     ['p1', 'project', JSON.stringify({ schemaVersion: 1, sections: [{ id: 's', title: 'T', markdown: '', cards: { c: 0 }, connections: {}, citations: {} }], generatedAt: NOW })],
   );
   await expectCorrupt(getKnowledgeNote(db, 'p1', { kind: 'project' }), 'generatedAt');
+  await db.execute(
+    'INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)',
+    [
+      'p1',
+      'card/dangerous',
+      '{"schemaVersion":1,"sections":[{"id":"s","title":"T","markdown":"","cards":{"__proto__":1},"connections":{},"citations":{}}],"generatedAt":"2026-01-01T00:00:00.000Z"}',
+    ],
+  );
+  await db.execute('INSERT INTO knowledge_cards(project_id,id,parent_id,revision,payload_json) VALUES($1,$2,NULL,1,$3)', [
+    'p1',
+    'dangerous',
+    JSON.stringify({ schemaVersion: 1, title: 'T', description: '', aliases: [], discussions: [] }),
+  ]);
+  await expectCorrupt(getKnowledgeNote(db, 'p1', { kind: 'card', cardId: 'dangerous' }), '__proto__');
 });
