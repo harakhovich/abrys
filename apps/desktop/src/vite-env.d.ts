@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_MOCK: string;
+  readonly VITE_KNOWLEDGE_MAP_FIXTURE?: string;
   readonly CHAT_RECENT_MESSAGES?: string;
   readonly LLM_MAX_OUTPUT_TOKENS?: string;
 }

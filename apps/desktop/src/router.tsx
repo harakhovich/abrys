@@ -1,6 +1,6 @@
 import { listChats } from '@abrys/core';
 import { createRootRoute, createRoute, createRouter, Outlet, useNavigate, useParams } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { ctx, sourceForChat } from './app';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from './session';
@@ -13,6 +13,17 @@ import { newChatLocation } from './lib/newChat';
 import { DocumentWorkspace } from './components/reader/DocumentWorkspace';
 import { documentLocation, type DocumentSearch } from './lib/documentLocation';
 import { DocumentViewer } from './components/DocumentViewer';
+// Literal env checks let the build drop the fixture import when the
+// flags are off. Do not route this through a helper for that reason.
+const knowledgeMapFixtureEnabled =
+  import.meta.env.VITE_MOCK === '1' && import.meta.env.VITE_KNOWLEDGE_MAP_FIXTURE === '1';
+const KnowledgeMapFixturePageLazy = knowledgeMapFixtureEnabled
+  ? lazy(() =>
+      import('./components/knowledge/KnowledgeMapFixturePage').then((module) => ({
+        default: module.KnowledgeMapFixturePage,
+      })),
+    )
+  : null;
 
 const rootRoute = createRootRoute({ component: Shell });
 
@@ -121,7 +132,34 @@ const readerRoute = createRoute({
     return <DocumentWorkspace key={params.projectId + params.materialId} {...params} search={search} />;
   },
 });
-const routeTree = rootRoute.addChildren([readerRoute,indexRoute, chatRoute, draftRoute, settingsRoute, onboardingRoute, projectRoute, artifactRoute]);
+// Development fixture only. The route is registered only when mock
+// mode and the explicit fixture flag are both set at build time.
+const knowledgeMapFixtureRoute = knowledgeMapFixtureEnabled && KnowledgeMapFixturePageLazy
+  ? createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/knowledge-map-fixture',
+      component: function KnowledgeMapFixtureRoute() {
+        const { t } = useSession();
+        return (
+          <Suspense fallback={<p role="status">{t('knowledgeMap.loading')}</p>}>
+            <KnowledgeMapFixturePageLazy />
+          </Suspense>
+        );
+      },
+    })
+  : null;
+
+const routeTree = rootRoute.addChildren([
+  readerRoute,
+  indexRoute,
+  chatRoute,
+  draftRoute,
+  settingsRoute,
+  onboardingRoute,
+  projectRoute,
+  artifactRoute,
+  ...(knowledgeMapFixtureRoute ? [knowledgeMapFixtureRoute] : []),
+]);
 
 export const router = createRouter({ routeTree });
 

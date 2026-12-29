@@ -100,6 +100,18 @@ Desktop uses the Tauri Menu API. A regular web page cannot add its own item to t
 
 macOS uses SF Symbols through AppKit and applies transparent PNGs as single-color masks. Windows uses Segoe Fluent Icons or Segoe MDL2 Assets. A vector fallback is used when the native command is unavailable. Native macOS menus use Tauri `NativeIcon` template images; Windows uses RGBA system glyphs.
 
+## Knowledge map fixture route (T16)
+
+The read-only knowledge map is shown only through a development fixture
+route at `/knowledge-map-fixture`. The route is registered only when
+`VITE_MOCK=1` and `VITE_KNOWLEDGE_MAP_FIXTURE=1` are set at build time.
+A normal build emits no fixture route, no fixture chunk and no visible
+link. The fixture holds data in memory only. It writes no database rows
+and calls no core operation or engine. `@xyflow/react` 13.1.0 (MIT,
+peer React >= 18) is used for the canvas only. Layout, positions and
+viewport state stay in the desktop client. No product map route is added
+in this change.
+
 ## TeX fences
 
 Completed `tex` and `latex` blocks get a "Formulas / Source" switch. Only explicit `$…$`, `$$…$$`, `\(…\)`, and `\[…\]` regions are extracted; preamble and comments are not compiled. KaTeX runs with `trust:false`. The full source is kept for viewing and copying. LaTeX-to-PDF compilation, custom packages, and code execution are out of scope.

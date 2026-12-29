@@ -26,6 +26,7 @@
     "@tauri-apps/plugin-opener": "^2.5.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-sql": "^2.3.0",
+    "@xyflow/react": "^13.1.0",
     "dompurify": "^3.4.17",
     "function-plot": "^1.26.0",
     "katex": "^0.16.22",
