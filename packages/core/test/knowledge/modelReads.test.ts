@@ -55,7 +55,8 @@ async function setupProject(db: SqlDriver): Promise<{ projectId: string; threadI
   const ctx = testCtx(db);
   const project = await createProject(ctx, { title: 'Model reads' });
   const chat = await createChat(db, { projectId: project.id, title: 'Chat', now: NOW });
-  return { projectId: project.id, threadId: chat.mainThreadId! };
+  if (!chat.mainThreadId) throw new Error('Chat has no main thread.');
+  return { projectId: project.id, threadId: chat.mainThreadId };
 }
 
 test('discussions omit a discussion when any source is no longer resolvable', async () => {
@@ -99,12 +100,16 @@ test('discussions omit a discussion when any source is no longer resolvable', as
 
   const page = await reads.discussions('card-1', { limit: 10 });
   expect(page.items).toHaveLength(1);
-  expect(page.items[0]).toEqual({
+  const firstItem = page.items[0];
+  if (!firstItem) throw new Error('Discussions page has no item.');
+  expect(firstItem).toEqual({
     summary: 'Complete discussion.',
     sourceHandles: expect.arrayContaining([expect.any(String), expect.any(String)]),
   });
-  expect(page.items[0]!.sourceHandles).toHaveLength(2);
-  const excerpt = await reads.source(page.items[0]!.sourceHandles[0]!);
+  expect(firstItem.sourceHandles).toHaveLength(2);
+  const firstHandle = firstItem.sourceHandles[0];
+  if (!firstHandle) throw new Error('First discussion has no source handle.');
+  const excerpt = await reads.source(firstHandle);
   expect(excerpt?.text).toBe('Good first source.');
   expect(page.nextCursor).toBeNull();
 });
@@ -159,9 +164,9 @@ test('connection returns null when stored evidence on one side is no longer reso
     db, projectId, budgets: BUDGETS, snapshot, run: createKnowledgeModelRun(),
   });
   const view = await available.connection('link-1');
-  expect(view).not.toBeNull();
-  expect(view!.fromSourceHandles).toHaveLength(1);
-  expect(view!.toSourceHandles).toHaveLength(1);
+  if (!view) throw new Error('Connection view is missing.');
+  expect(view.fromSourceHandles).toHaveLength(1);
+  expect(view.toSourceHandles).toHaveLength(1);
 
   await updateMessage(db, 'to', { deletedAt: NOW });
 

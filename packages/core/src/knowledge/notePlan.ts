@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { KnowledgeSourceResolver } from './graph';
 import type {
   KnowledgeError,
@@ -7,7 +8,6 @@ import type {
   KnowledgeScope,
   KnowledgeSection,
   KnowledgeSourceRef,
-  KnowledgeSourceSelection,
 } from './types';
 
 /**
@@ -24,6 +24,9 @@ import type {
  * only the revisions a section consumed. A plan that drops a
  * candidate or names a dependency outside the candidate maps
  * is invalid. It never publishes a dropped topic.
+ *
+ * Shape checks run through zod schemas at the boundary.
+ * Domain rules below run only on parsed concrete values.
  */
 
 export type KnowledgeNotePlanInput = Readonly<{
@@ -100,6 +103,117 @@ const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const LINK_PATTERN = /\[[^\]\n]*\]\(([^)\s]+)\)/g;
 const ANCHOR_PATTERN = /#(?:knowledge-source|section)-[A-Za-z0-9_-]+/g;
 
+function nonBlank(maxLength: number) {
+  return z.string().max(maxLength).refine((value) => value.trim().length > 0);
+}
+
+const keySchema = z.string().min(1).max(64).regex(KEY_PATTERN);
+const revisionSchema = z.number().int().safe().min(1);
+const revisionMapSchema = z.record(z.string().min(1), revisionSchema);
+const spanSchema = z
+  .object({ start: z.number().int().safe().min(0), end: z.number().int().safe().min(0) })
+  .strict()
+  .refine((span) => span.end > span.start);
+
+const sourceRefSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('message'),
+      chatId: z.string().min(1).nullable(),
+      threadId: nonBlank(160),
+      messageId: nonBlank(160),
+      version: nonBlank(160),
+      span: spanSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('passage'),
+      materialId: nonBlank(160),
+      version: nonBlank(160),
+      page: z.number().int().safe().min(1),
+      span: spanSchema,
+    })
+    .strict(),
+]);
+
+const scopeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('project') }).strict(),
+  z.object({ kind: z.literal('card'), cardId: nonBlank(160) }).strict(),
+]);
+
+const planItemSchema = z
+  .object({
+    key: keySchema,
+    title: nonBlank(160),
+    cardIds: z.array(nonBlank(160)),
+    connectionIds: z.array(nonBlank(160)),
+  })
+  .strict();
+
+const selectionSchema = z
+  .object({
+    handle: nonBlank(160),
+    quote: nonBlank(4000).optional(),
+  })
+  .strict();
+
+const draftSchema = z
+  .object({
+    key: keySchema,
+    title: nonBlank(160),
+    markdown: nonBlank(8000),
+    cardIds: z.array(nonBlank(160)),
+    connectionIds: z.array(nonBlank(160)),
+    citations: z.record(keySchema, selectionSchema),
+  })
+  .strict()
+  .refine((draft) => Object.keys(draft.citations).length > 0);
+
+const sectionSchema = z
+  .object({
+    id: nonBlank(160),
+    title: nonBlank(160),
+    markdown: z.string(),
+    cards: revisionMapSchema,
+    connections: revisionMapSchema,
+    citations: z.record(keySchema, sourceRefSchema),
+  })
+  .strict();
+
+const previousNoteSchema = z
+  .object({
+    scope: scopeSchema,
+    sections: z.array(sectionSchema),
+    revision: revisionSchema,
+    generatedAt: z.string().min(1).refine((value) => !Number.isNaN(Date.parse(value))),
+  })
+  .strict();
+
+const planInputSchema = z
+  .object({
+    scope: scopeSchema,
+    cards: revisionMapSchema,
+    connections: revisionMapSchema,
+    previous: previousNoteSchema.nullable().optional(),
+    items: z.array(planItemSchema),
+    newSectionIds: z.array(nonBlank(160)),
+  })
+  .strict();
+
+const publicationInputSchema = z
+  .object({
+    scope: scopeSchema,
+    cards: revisionMapSchema,
+    connections: revisionMapSchema,
+    previous: previousNoteSchema.nullable().optional(),
+    items: z.array(planItemSchema),
+    drafts: z.array(draftSchema),
+    newSectionIds: z.array(nonBlank(160)),
+    generatedAt: z.string().min(1).refine((value) => !Number.isNaN(Date.parse(value))),
+  })
+  .strict();
+
 function invalidError(message: string): KnowledgeError {
   return { code: 'invalid-output', message, retryable: true };
 }
@@ -120,50 +234,12 @@ function invalidPublication(
   return { status: 'invalid-output', error: invalidError(message), uncoveredCardIds, uncoveredConnectionIds };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function isKey(value: string): boolean {
+  return value.length > 0 && value.length <= 64 && KEY_PATTERN.test(value);
 }
 
-function isNonBlankString(value: unknown, maxLength = 160): value is string {
-  return typeof value === 'string' && value.trim().length > 0 && value.length <= maxLength;
-}
-
-function isKey(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 64 && KEY_PATTERN.test(value);
-}
-
-function isValidRevision(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
-}
-
-function isWellFormedSpan(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  return typeof value.start === 'number'
-    && Number.isSafeInteger(value.start)
-    && typeof value.end === 'number'
-    && Number.isSafeInteger(value.end)
-    && value.start >= 0
-    && value.end > value.start;
-}
-
-function isWellFormedSourceRef(value: unknown): value is KnowledgeSourceRef {
-  if (!isRecord(value)) return false;
-  if (value.kind === 'message') {
-    return (value.chatId === null || isNonBlankString(value.chatId))
-      && isNonBlankString(value.threadId)
-      && isNonBlankString(value.messageId)
-      && isNonBlankString(value.version)
-      && (value.span === undefined || isWellFormedSpan(value.span));
-  }
-  if (value.kind === 'passage') {
-    return isNonBlankString(value.materialId)
-      && isNonBlankString(value.version)
-      && typeof value.page === 'number'
-      && Number.isSafeInteger(value.page)
-      && value.page >= 1
-      && isWellFormedSpan(value.span);
-  }
-  return false;
+function isNonBlankText(value: string, maxLength: number): boolean {
+  return value.trim().length > 0 && value.length <= maxLength;
 }
 
 function copyScope(scope: KnowledgeScope): KnowledgeScope {
@@ -173,23 +249,6 @@ function copyScope(scope: KnowledgeScope): KnowledgeScope {
 function scopeEquals(left: KnowledgeScope, right: KnowledgeScope): boolean {
   if (left.kind !== right.kind) return false;
   return left.kind === 'project' || (right.kind === 'card' && left.cardId === right.cardId);
-}
-
-function validScope(value: unknown): value is KnowledgeScope {
-  if (!isRecord(value)) return false;
-  if (value.kind === 'project') return Object.keys(value).length === 1;
-  return value.kind === 'card' && isNonBlankString(value.cardId);
-}
-
-function validateRevisionMap(
-  value: unknown,
-): value is Readonly<Record<string, number>> {
-  if (!isRecord(value)) return false;
-  return Object.entries(value).every(([key, revision]) => key.length > 0 && isValidRevision(revision));
-}
-
-function mapKeys(value: unknown): string[] {
-  return isRecord(value) ? Object.keys(value) : [];
 }
 
 function hasDuplicates(values: readonly string[]): boolean {
@@ -217,7 +276,8 @@ function markdownLinks(markdown: string): MarkdownLink[] {
   LINK_PATTERN.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = LINK_PATTERN.exec(markdown)) !== null) {
-    const href = match[1]!;
+    const href = match[1];
+    if (href === undefined) continue;
     const hrefStart = match.index + match[0].indexOf('(') + 1;
     links.push({ href, hrefStart, hrefEnd: hrefStart + href.length });
   }
@@ -238,12 +298,11 @@ function anchorOccurrencesOutsideLinks(markdown: string, links: readonly Markdow
 }
 
 function checkRetainedAnchors(section: KnowledgeSection, sectionIds: ReadonlySet<string>): boolean {
-  if (!isNonBlankString(section.markdown, 8000)) return false;
+  if (!isNonBlankText(section.markdown, 8000)) return false;
   if (section.markdown.includes('{{') || section.markdown.includes('}}')) return false;
-  if (!isRecord(section.citations)) return false;
   const citationKeys = Object.keys(section.citations);
   if (citationKeys.length === 0 || citationKeys.some((key) => !isKey(key))) return false;
-  if (Object.values(section.citations).some((ref) => !isWellFormedSourceRef(ref))) return false;
+  if (Object.values(section.citations).some((ref) => !sourceRefSchema.safeParse(ref).success)) return false;
   const links = markdownLinks(section.markdown);
   if (anchorOccurrencesOutsideLinks(section.markdown, links)) return false;
   const referenced = new Set<string>();
@@ -261,88 +320,60 @@ function checkRetainedAnchors(section: KnowledgeSection, sectionIds: ReadonlySet
   return citationKeys.every((key) => referenced.has(key));
 }
 
-function validatePlanItem(value: unknown): KnowledgeNotesPlanItem | null {
-  if (!isRecord(value)) return null;
-  if (Object.keys(value).length !== 4) return null;
-  if (!isKey(value.key) || !isNonBlankString(value.title)) return null;
-  if (!Array.isArray(value.cardIds) || !Array.isArray(value.connectionIds)) return null;
-  if (!value.cardIds.every((id) => isNonBlankString(id))) return null;
-  if (!value.connectionIds.every((id) => isNonBlankString(id))) return null;
-  if (hasDuplicates(value.cardIds) || hasDuplicates(value.connectionIds)) return null;
-  if (value.cardIds.length === 0 && value.connectionIds.length === 0) return null;
-  return {
-    key: value.key,
-    title: value.title,
-    cardIds: [...value.cardIds],
-    connectionIds: [...value.connectionIds],
-  };
-}
-
-function validatePreviousNote(value: unknown): KnowledgeNote | null {
-  if (!isRecord(value)) return null;
-  if (!validScope(value.scope) || !isValidRevision(value.revision)) return null;
-  if (typeof value.generatedAt !== 'string' || Number.isNaN(Date.parse(value.generatedAt))) return null;
-  if (!Array.isArray(value.sections)) return null;
-  const ids = new Set<string>();
-  for (const section of value.sections) {
-    if (!isRecord(section)) return null;
-    if (!isNonBlankString(section.id) || ids.has(section.id)) return null;
-    ids.add(section.id);
-    if (!isNonBlankString(section.title) || typeof section.markdown !== 'string') return null;
-    if (!isRecord(section.cards) || !isRecord(section.connections) || !isRecord(section.citations)) return null;
-    if (!Object.values(section.cards).every(isValidRevision)) return null;
-    if (!Object.values(section.connections).every(isValidRevision)) return null;
-  }
-  return value as KnowledgeNote;
-}
-
 export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): KnowledgeNotePlanResult {
-  if (!isRecord(input)) return invalidPlan('Invalid knowledge note plan.');
-  if (!validScope(input.scope)) return invalidPlan('Invalid knowledge note plan.');
-  if (!validateRevisionMap(input.cards)) return invalidPlan('Invalid knowledge note plan.', [], mapKeys(input.connections));
-  if (!validateRevisionMap(input.connections)) return invalidPlan('Invalid knowledge note plan.', mapKeys(input.cards), []);
-  if (!Array.isArray(input.items)) {
-    return invalidPlan('Invalid knowledge note plan.', Object.keys(input.cards), Object.keys(input.connections));
-  }
-  if (!Array.isArray(input.newSectionIds)) {
-    return invalidPlan('Invalid knowledge note plan.', Object.keys(input.cards), Object.keys(input.connections));
-  }
+  const parsed = planInputSchema.safeParse(input);
+  if (!parsed.success) return invalidPlan('Invalid knowledge note plan.');
+  const { scope, cards, connections, items, newSectionIds } = parsed.data;
 
-  const items: KnowledgeNotesPlanItem[] = [];
+  const checkedItems: KnowledgeNotesPlanItem[] = [];
   const seenKeys = new Set<string>();
   const coveredCards = new Set<string>();
   const coveredConnections = new Set<string>();
-  for (const rawItem of input.items) {
-    const item = validatePlanItem(rawItem);
-    if (!item) return invalidPlan('Invalid knowledge note plan.');
+  for (const item of items) {
     if (seenKeys.has(item.key)) return invalidPlan('Invalid knowledge note plan.');
     seenKeys.add(item.key);
+    if (hasDuplicates(item.cardIds) || hasDuplicates(item.connectionIds)) {
+      return invalidPlan('Invalid knowledge note plan.');
+    }
+    if (item.cardIds.length === 0 && item.connectionIds.length === 0) {
+      return invalidPlan('Invalid knowledge note plan.');
+    }
     for (const cardId of item.cardIds) {
-      if (!Object.hasOwn(input.cards, cardId)) return invalidPlan('Invalid knowledge note plan.');
+      if (!Object.hasOwn(cards, cardId)) return invalidPlan('Invalid knowledge note plan.');
       if (coveredCards.has(cardId)) return invalidPlan('Invalid knowledge note plan.');
       coveredCards.add(cardId);
     }
     for (const connectionId of item.connectionIds) {
-      if (!Object.hasOwn(input.connections, connectionId)) return invalidPlan('Invalid knowledge note plan.');
+      if (!Object.hasOwn(connections, connectionId)) return invalidPlan('Invalid knowledge note plan.');
       if (coveredConnections.has(connectionId)) return invalidPlan('Invalid knowledge note plan.');
       coveredConnections.add(connectionId);
     }
-    items.push(item);
+    checkedItems.push({
+      key: item.key,
+      title: item.title,
+      cardIds: [...item.cardIds],
+      connectionIds: [...item.connectionIds],
+    });
   }
 
-  const uncoveredCardIds = Object.keys(input.cards).filter((id) => !coveredCards.has(id));
-  const uncoveredConnectionIds = Object.keys(input.connections).filter((id) => !coveredConnections.has(id));
+  const uncoveredCardIds = Object.keys(cards).filter((id) => !coveredCards.has(id));
+  const uncoveredConnectionIds = Object.keys(connections).filter((id) => !coveredConnections.has(id));
   if (uncoveredCardIds.length > 0 || uncoveredConnectionIds.length > 0) {
     return invalidPlan('Invalid knowledge note plan.', uncoveredCardIds, uncoveredConnectionIds);
   }
 
-  let previous: KnowledgeNote | null = null;
-  if (input.previous !== undefined && input.previous !== null) {
-    const parsed = validatePreviousNote(input.previous);
-    if (!parsed || !scopeEquals(parsed.scope, input.scope)) {
+  // Zod proved the shape. Keep the caller objects so a retained
+  // section stays the exact old object, not a reparsed copy.
+  const previous: KnowledgeNote | null = input.previous ?? null;
+  if (previous) {
+    if (!scopeEquals(previous.scope, scope)) {
       return invalidPlan('Invalid knowledge note plan.');
     }
-    previous = parsed;
+    const previousIdsSeen = new Set<string>();
+    for (const section of previous.sections) {
+      if (previousIdsSeen.has(section.id)) return invalidPlan('Invalid knowledge note plan.');
+      previousIdsSeen.add(section.id);
+    }
   }
 
   const previousSections = previous?.sections ?? [];
@@ -350,7 +381,7 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
 
   type Match = { item: KnowledgeNotesPlanItem; matched: KnowledgeSection | null };
   const matches: Match[] = [];
-  for (const item of items) {
+  for (const item of checkedItems) {
     const candidates = previousSections.filter((section) => (
       dependencySetKey(Object.keys(section.cards), Object.keys(section.connections))
       === dependencySetKey(item.cardIds, item.connectionIds)
@@ -360,12 +391,15 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
       continue;
     }
     if (candidates.length === 1) {
-      matches.push({ item, matched: candidates[0]! });
+      const matched = candidates[0];
+      if (matched === undefined) return invalidPlan('Invalid knowledge note plan.');
+      matches.push({ item, matched });
       continue;
     }
     const byTitle = candidates.filter((section) => section.title === item.title);
-    if (byTitle.length !== 1) return invalidPlan('Invalid knowledge note plan.');
-    matches.push({ item, matched: byTitle[0]! });
+    const matched = byTitle.length === 1 ? byTitle[0] : undefined;
+    if (matched === undefined) return invalidPlan('Invalid knowledge note plan.');
+    matches.push({ item, matched });
   }
 
   const sectionIdByKey = new Map<string, string>();
@@ -376,8 +410,9 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
       sectionIdByKey.set(item.key, matched.id);
       continue;
     }
-    const allocated = input.newSectionIds[poolIndex++];
-    if (!isNonBlankString(allocated) || usedNewIds.has(allocated) || previousIds.has(allocated)) {
+    const allocated = newSectionIds[poolIndex];
+    poolIndex += 1;
+    if (allocated === undefined || usedNewIds.has(allocated) || previousIds.has(allocated)) {
       return invalidPlan('Invalid knowledge note plan.');
     }
     usedNewIds.add(allocated);
@@ -387,7 +422,8 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
   const sectionIds = new Set(sectionIdByKey.values());
   const entries: KnowledgeNotePlanEntry[] = [];
   for (const { item, matched } of matches) {
-    const sectionId = sectionIdByKey.get(item.key)!;
+    const sectionId = sectionIdByKey.get(item.key);
+    if (sectionId === undefined) return invalidPlan('Invalid knowledge note plan.');
     if (!matched) {
       entries.push({
         key: item.key,
@@ -399,8 +435,8 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
       });
       continue;
     }
-    const fresh = item.cardIds.every((id) => matched.cards[id] === input.cards[id])
-      && item.connectionIds.every((id) => matched.connections[id] === input.connections[id]);
+    const fresh = item.cardIds.every((id) => matched.cards[id] === cards[id])
+      && item.connectionIds.every((id) => matched.connections[id] === connections[id]);
     const retained = fresh
       && matched.title === item.title
       && checkRetainedAnchors(matched, sectionIds);
@@ -417,7 +453,7 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
 
   return {
     status: 'ok',
-    scope: copyScope(input.scope),
+    scope: copyScope(scope),
     entries,
     retainedEntries: entries.filter((entry) => entry.disposition === 'retained'),
     changedEntries: entries.filter((entry) => entry.disposition === 'changed'),
@@ -425,24 +461,6 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
     uncoveredCardIds: [],
     uncoveredConnectionIds: [],
   };
-}
-
-function validateDraft(value: unknown): KnowledgeNotesSectionDraft | null {
-  if (!isRecord(value)) return null;
-  if (Object.keys(value).length !== 6) return null;
-  if (!isKey(value.key) || !isNonBlankString(value.title) || !isNonBlankString(value.markdown, 8000)) return null;
-  if (!Array.isArray(value.cardIds) || !Array.isArray(value.connectionIds)) return null;
-  if (!value.cardIds.every((id) => isNonBlankString(id))) return null;
-  if (!value.connectionIds.every((id) => isNonBlankString(id))) return null;
-  if (hasDuplicates(value.cardIds) || hasDuplicates(value.connectionIds)) return null;
-  if (!isRecord(value.citations) || Object.keys(value.citations).length === 0) return null;
-  for (const [key, selection] of Object.entries(value.citations)) {
-    if (!isKey(key) || !isRecord(selection)) return null;
-    if (Object.keys(selection).length > 2) return null;
-    if (!isNonBlankString(selection.handle)) return null;
-    if (selection.quote !== undefined && !isNonBlankString(selection.quote, 4000)) return null;
-  }
-  return value as KnowledgeNotesSectionDraft;
 }
 
 function mapSectionLinks(markdown: string, sectionIdByKey: ReadonlyMap<string, string>): string {
@@ -457,15 +475,21 @@ function mapSectionLinks(markdown: string, sectionIdByKey: ReadonlyMap<string, s
 }
 
 export function publishKnowledgeNote(input: KnowledgeNotePublicationInput): KnowledgeNotePublicationResult {
-  if (!isRecord(input)) return invalidPublication('Invalid knowledge note section.');
-  if (!Array.isArray(input.drafts) || typeof input.resolveSource !== 'function') {
-    return invalidPublication('Invalid knowledge note section.');
-  }
-  if (typeof input.generatedAt !== 'string' || Number.isNaN(Date.parse(input.generatedAt))) {
-    return invalidPublication('Invalid knowledge note section.');
-  }
+  if (!input || typeof input !== 'object') return invalidPublication('Invalid knowledge note section.');
+  const { resolveSource, ...rest } = input;
+  if (typeof resolveSource !== 'function') return invalidPublication('Invalid knowledge note section.');
+  const parsed = publicationInputSchema.safeParse(rest);
+  if (!parsed.success) return invalidPublication('Invalid knowledge note section.');
+  const { scope, cards, connections, items, drafts, newSectionIds, generatedAt } = parsed.data;
 
-  const plan = planKnowledgeNotePublication(input);
+  const plan = planKnowledgeNotePublication({
+    scope,
+    cards,
+    connections,
+    previous: input.previous ?? null,
+    items,
+    newSectionIds,
+  });
   if (plan.status !== 'ok') {
     return {
       status: 'invalid-output',
@@ -476,15 +500,12 @@ export function publishKnowledgeNote(input: KnowledgeNotePublicationInput): Know
   }
 
   const needed = plan.entries.filter((entry) => entry.disposition !== 'retained');
-  if (input.drafts.length !== needed.length) {
+  if (drafts.length !== needed.length) {
     return invalidPublication('Invalid knowledge note section.');
   }
   const draftByKey = new Map<string, KnowledgeNotesSectionDraft>();
-  for (const rawDraft of input.drafts) {
-    const draft = validateDraft(rawDraft);
-    if (!draft || draftByKey.has(draft.key)) {
-      return invalidPublication('Invalid knowledge note section.');
-    }
+  for (const draft of drafts) {
+    if (draftByKey.has(draft.key)) return invalidPublication('Invalid knowledge note section.');
     draftByKey.set(draft.key, draft);
   }
 
@@ -526,25 +547,33 @@ export function publishKnowledgeNote(input: KnowledgeNotePublicationInput): Know
       if (!referenced.has(key)) return invalidPublication('Invalid knowledge note section.');
       let resolved: KnowledgeSourceRef | null;
       try {
-        resolved = input.resolveSource(selection as KnowledgeSourceSelection);
+        resolved = resolveSource(selection);
       } catch {
         return invalidPublication('Invalid knowledge note section.');
       }
-      if (!isWellFormedSourceRef(resolved)) {
+      if (!resolved || !sourceRefSchema.safeParse(resolved).success) {
         return invalidPublication('Invalid knowledge note section.');
       }
       citations[key] = resolved;
     }
-    const cards: Record<string, number> = {};
-    for (const cardId of entry.cardIds) cards[cardId] = input.cards[cardId]!;
-    const connections: Record<string, number> = {};
-    for (const connectionId of entry.connectionIds) connections[connectionId] = input.connections[connectionId]!;
+    const sectionCards: Record<string, number> = {};
+    for (const cardId of entry.cardIds) {
+      const revision = cards[cardId];
+      if (revision === undefined) return invalidPublication('Invalid knowledge note section.');
+      sectionCards[cardId] = revision;
+    }
+    const sectionConnections: Record<string, number> = {};
+    for (const connectionId of entry.connectionIds) {
+      const revision = connections[connectionId];
+      if (revision === undefined) return invalidPublication('Invalid knowledge note section.');
+      sectionConnections[connectionId] = revision;
+    }
     generated.set(entry.key, {
       id: entry.sectionId,
       title: entry.title,
       markdown: mapSectionLinks(draft.markdown, sectionIdByKey),
-      cards,
-      connections,
+      cards: sectionCards,
+      connections: sectionConnections,
       citations,
     });
   }
@@ -552,19 +581,24 @@ export function publishKnowledgeNote(input: KnowledgeNotePublicationInput): Know
   const sections: KnowledgeSection[] = [];
   for (const entry of plan.entries) {
     if (entry.disposition === 'retained') {
-      sections.push(entry.section!);
+      if (!entry.section) return invalidPublication('Invalid knowledge note section.');
+      sections.push(entry.section);
     } else {
-      sections.push(generated.get(entry.key)!);
+      const generatedSection = generated.get(entry.key);
+      if (!generatedSection) return invalidPublication('Invalid knowledge note section.');
+      sections.push(generatedSection);
     }
   }
 
+  const revision = input.previous ? input.previous.revision + 1 : 1;
+  if (!Number.isSafeInteger(revision)) return invalidPublication('Invalid knowledge note section.');
   return {
     status: 'ok',
     note: {
       scope: plan.scope,
       sections,
-      revision: input.previous ? input.previous.revision + 1 : 1,
-      generatedAt: input.generatedAt,
+      revision,
+      generatedAt,
     },
     entries: plan.entries,
     retainedEntries: plan.retainedEntries,

@@ -319,12 +319,16 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
 
     async search(query, request) {
       const needle = query.trim().toLowerCase();
+      const overviewById = new Map(overviewOf.map((item) => [item.id, item]));
       const matches = (needle
         ? snapshot.cards.filter((card) => card.title.toLowerCase().includes(needle)
           || card.description.toLowerCase().includes(needle)
           || card.aliases.some((alias) => alias.toLowerCase().includes(needle)))
         : snapshot.cards)
-        .map((card) => overviewOf.find((item) => item.id === card.id)!);
+        .flatMap((card) => {
+          const overview = overviewById.get(card.id);
+          return overview ? [overview] : [];
+        });
       const page = paginate(run, budgets, signal, request, matches, overviewText);
       for (const item of page.items) run.seenIds.add(item.id);
       return page;

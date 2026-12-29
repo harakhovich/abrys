@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { SqlDriver } from '../db/sqlDriver';
 import {
   checkKnowledgeModelSourcesCurrent,
@@ -23,6 +24,7 @@ import type {
   KnowledgeSourceRef,
   KnowledgeSourceSelection,
   KnowledgeSummary,
+  KnowledgeSummaryDraft,
 } from './types';
 
 /**
@@ -94,8 +96,12 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   signal?.throwIfAborted();
 }
 
-function isAbortError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError';
+function isAbortError(error: Error): boolean {
+  return error.name === 'AbortError';
+}
+
+function aborted(error: Error | undefined, signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true || (error !== undefined && isAbortError(error));
 }
 
 function errorResult(code: KnowledgeError['code'], message: string, retryable: boolean): KnowledgeSummaryRefreshResult {
@@ -201,39 +207,63 @@ function sameRef(left: KnowledgeSourceRef, right: KnowledgeSourceRef): boolean {
 }
 
 function sameDiscussion(left: KnowledgeDiscussion, right: KnowledgeDiscussion): boolean {
-  return left.summary === right.summary
-    && left.sources.length === right.sources.length
-    && left.sources.every((ref, index) => sameRef(ref, right.sources[index]!));
+  if (left.summary !== right.summary || left.sources.length !== right.sources.length) return false;
+  for (const [index, ref] of left.sources.entries()) {
+    const rightRef = right.sources[index];
+    if (rightRef === undefined || !sameRef(ref, rightRef)) return false;
+  }
+  return true;
 }
 
 function sameSummary(left: KnowledgeSummary | undefined, right: KnowledgeSummary | undefined): boolean {
   if (left === undefined || right === undefined) return left === right;
-  return left.markdown === right.markdown
-    && left.generatedFromRevision === right.generatedFromRevision
-    && sameStringArray(left.openQuestions, right.openQuestions)
-    && left.sources.length === right.sources.length
-    && left.sources.every((ref, index) => sameRef(ref, right.sources[index]!));
+  if (left.markdown !== right.markdown
+    || left.generatedFromRevision !== right.generatedFromRevision
+    || !sameStringArray(left.openQuestions, right.openQuestions)
+    || left.sources.length !== right.sources.length) return false;
+  for (const [index, ref] of left.sources.entries()) {
+    const rightRef = right.sources[index];
+    if (rightRef === undefined || !sameRef(ref, rightRef)) return false;
+  }
+  return true;
 }
 
 function sameCardPublication(left: KnowledgeCard, right: KnowledgeCard): boolean {
-  return left.id === right.id
-    && left.parentId === right.parentId
-    && left.title === right.title
-    && left.description === right.description
-    && left.revision === right.revision
-    && sameStringArray(left.aliases, right.aliases)
-    && left.discussions.length === right.discussions.length
-    && left.discussions.every((discussion, index) => sameDiscussion(discussion, right.discussions[index]!))
-    && sameSummary(left.summary, right.summary);
+  if (left.id !== right.id
+    || left.parentId !== right.parentId
+    || left.title !== right.title
+    || left.description !== right.description
+    || left.revision !== right.revision
+    || !sameStringArray(left.aliases, right.aliases)
+    || left.discussions.length !== right.discussions.length) return false;
+  for (const [index, discussion] of left.discussions.entries()) {
+    const rightDiscussion = right.discussions[index];
+    if (rightDiscussion === undefined || !sameDiscussion(discussion, rightDiscussion)) return false;
+  }
+  return sameSummary(left.summary, right.summary);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function nonBlank(maxLength: number) {
+  return z.string().max(maxLength).refine((value) => value.trim().length > 0);
 }
 
-function isNonBlankString(value: unknown, maxLength: number): value is string {
-  return typeof value === 'string' && value.trim().length > 0 && value.length <= maxLength;
-}
+const summaryDraftSchema = z
+  .object({
+    markdown: nonBlank(MAX_MARKDOWN_CHARS),
+    openQuestions: z.array(nonBlank(MAX_OPEN_QUESTION_CHARS)).max(MAX_OPEN_QUESTIONS),
+    sources: z
+      .array(
+        z
+          .object({
+            handle: nonBlank(MAX_HANDLE_CHARS),
+            quote: nonBlank(MAX_QUOTE_CHARS).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_SOURCES),
+  })
+  .strict();
 
 type VerifiedDraft = Readonly<{
   markdown: string;
@@ -241,34 +271,16 @@ type VerifiedDraft = Readonly<{
   sources: readonly KnowledgeSourceRef[];
 }>;
 
-function verifyDraft(draft: unknown, run: KnowledgeModelRun, presentedHandles: ReadonlySet<string>): VerifiedDraft | null {
-  if (!isRecord(draft)) return null;
-  const keys = Object.keys(draft);
-  if (keys.length !== 3 || !keys.every((key) => key === 'markdown' || key === 'openQuestions' || key === 'sources')) {
-    return null;
-  }
-  if (!isNonBlankString(draft.markdown, MAX_MARKDOWN_CHARS)) return null;
-  if (
-    !Array.isArray(draft.openQuestions)
-    || draft.openQuestions.length > MAX_OPEN_QUESTIONS
-    || !draft.openQuestions.every((item) => isNonBlankString(item, MAX_OPEN_QUESTION_CHARS))
-  ) {
-    return null;
-  }
-  if (!Array.isArray(draft.sources) || draft.sources.length < 1 || draft.sources.length > MAX_SOURCES) {
-    return null;
-  }
+function verifyDraft(draft: KnowledgeSummaryDraft, run: KnowledgeModelRun, presentedHandles: ReadonlySet<string>): VerifiedDraft | null {
+  const parsed = summaryDraftSchema.safeParse(draft);
+  if (!parsed.success) return null;
   const seenHandles = new Set<string>();
   const sources: KnowledgeSourceRef[] = [];
   const seenRefKeys = new Set<string>();
-  for (const item of draft.sources) {
-    if (!isRecord(item)) return null;
-    if (!Object.keys(item).every((key) => key === 'handle' || key === 'quote')) return null;
-    if (!isNonBlankString(item.handle, MAX_HANDLE_CHARS)) return null;
+  for (const item of parsed.data.sources) {
     if (!presentedHandles.has(item.handle)) return null;
     if (seenHandles.has(item.handle)) return null;
     seenHandles.add(item.handle);
-    if (item.quote !== undefined && !isNonBlankString(item.quote, MAX_QUOTE_CHARS)) return null;
     const selection: KnowledgeSourceSelection = item.quote === undefined
       ? { handle: item.handle }
       : { handle: item.handle, quote: item.quote };
@@ -281,7 +293,7 @@ function verifyDraft(draft: unknown, run: KnowledgeModelRun, presentedHandles: R
     }
   }
   if (sources.length === 0) return null;
-  return { markdown: draft.markdown, openQuestions: [...draft.openQuestions], sources };
+  return { markdown: parsed.data.markdown, openQuestions: [...parsed.data.openQuestions], sources };
 }
 
 export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInput): Promise<KnowledgeSummaryRefreshResult> {
@@ -345,7 +357,7 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
       budgets,
       ...(signal ? { signal } : {}),
     };
-    let draft: unknown;
+    let draft: KnowledgeSummaryDraft;
     try {
       draft = await generateSummary(engineContext, {
         cardId: initialCard.id,
@@ -353,7 +365,7 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
         discussions: drafts,
       });
     } catch (error) {
-      if (isAbortError(error) || signal?.aborted) {
+      if (aborted(error instanceof Error ? error : undefined, signal)) {
         throw new DOMException('Aborted', 'AbortError');
       }
       return errorResult('unavailable', 'Knowledge summary model is unavailable.', true);
@@ -397,7 +409,7 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
     }
     return { status: 'refreshed', cardId, cardRevision: initialCard.revision, summary: outcome.summary };
   } catch (error) {
-    if (isAbortError(error) || signal?.aborted) {
+    if (aborted(error instanceof Error ? error : undefined, signal)) {
       return errorResult('cancelled', 'Knowledge summary refresh was cancelled.', true);
     }
     throw error;
