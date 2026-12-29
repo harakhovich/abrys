@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createProject, moveChat } from '../../src';
-import type { SqlDriver } from '../../src/db/sqlDriver';
+import type { SqlDriver, SqlValue } from '../../src/db/sqlDriver';
 import { createChat } from '../../src/db/repos/chatsRepo';
 import { insertMessage, updateMessage } from '../../src/db/repos/messagesRepo';
 import type { MessageRole } from '../../src/domain/types';
@@ -609,6 +609,92 @@ test('an engine that throws an invalid patch error is not retried', async () => 
     error: { code: 'invalid-output', message: 'Invalid knowledge graph patch.', retryable: true },
   });
   expect(fake.calls).toHaveLength(1);
+});
+
+type RecordedSelect = Readonly<{ txId: number | null; sql: string; params: readonly SqlValue[] | undefined }>;
+
+// Wrap a driver and record the transaction id and nesting depth
+// of every select. The underlying driver still runs the work.
+function trackingDriver(db: SqlDriver): {
+  driver: SqlDriver;
+  selects: RecordedSelect[];
+  depth: () => number;
+} {
+  const selects: RecordedSelect[] = [];
+  let nextTxId = 0;
+  let activeDepth = 0;
+  const wrap = (base: SqlDriver, txId: number | null): SqlDriver => ({
+    execute: (sql, params) => base.execute(sql, params),
+    select: async <T>(sql: string, params?: SqlValue[]): Promise<T[]> => {
+      selects.push({ txId, sql, params });
+      return base.select<T>(sql, params);
+    },
+    transaction: async (fn) => {
+      const id = ++nextTxId;
+      activeDepth += 1;
+      try {
+        return await base.transaction((inner) => fn(wrap(inner, id)));
+      } finally {
+        activeDepth -= 1;
+      }
+    },
+  });
+  return { driver: wrap(db, null), selects, depth: () => activeDepth };
+}
+
+test('snapshot reads share one transaction and model completion runs outside it', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Snapshot transaction' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Snapshot question.' });
+  const tracking = trackingDriver(db);
+  const depthsAtComplete: number[] = [];
+  const fake = trackedFake(async (engineCtx, input) => {
+    await engineCtx.complete({ system: 'system', input: 'input', maxOutputTokens: 1 });
+    return cardPatch(input, 'Snapshot topic');
+  });
+
+  expect(await updateKnowledgeMap({
+    db: tracking.driver,
+    engine: fake.buildMap,
+    complete: async () => {
+      depthsAtComplete.push(tracking.depth());
+      return '{}';
+    },
+    budgets: BUDGETS,
+    projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+  expect(fake.calls).toHaveLength(1);
+  expect(depthsAtComplete).toEqual([0]);
+
+  const isGraphState = (seen: RecordedSelect): boolean => seen.sql.includes('FROM knowledge_state') && seen.params?.[1] === 'graph';
+  const isStreamCheckpoint = (seen: RecordedSelect): boolean => seen.sql.includes('FROM knowledge_state')
+    && typeof seen.params?.[1] === 'string' && seen.params[1].startsWith('stream/');
+  const isCards = (seen: RecordedSelect): boolean => seen.sql.includes('FROM knowledge_cards') && seen.sql.includes('ORDER BY id');
+  const isConnections = (seen: RecordedSelect): boolean => seen.sql.includes('FROM knowledge_connections') && seen.sql.includes('ORDER BY id');
+  const isProjectContext = (seen: RecordedSelect): boolean => seen.sql.includes('instructions, context_enabled, archived');
+  // List reads occur only in a snapshot, never outside a
+  // transaction. Each snapshot transaction also holds the
+  // graph revision, the stream checkpoint, and the project
+  // context. The final no-batch attempt loads one more.
+  const listReads = [isCards, isConnections, isProjectContext];
+  for (const matches of listReads) {
+    expect(tracking.selects.filter(matches).every((seen) => seen.txId !== null)).toBe(true);
+  }
+  const txIds = [...new Set(tracking.selects.filter((seen) => seen.txId !== null).map((seen) => seen.txId as number))];
+  const snapshotTxIds = txIds.filter((txId) => {
+    const inTx = tracking.selects.filter((seen) => seen.txId === txId);
+    return listReads.every((matches) => inTx.some(matches));
+  });
+  expect(snapshotTxIds.length).toBeGreaterThan(0);
+  for (const txId of snapshotTxIds) {
+    const inTx = tracking.selects.filter((seen) => seen.txId === txId);
+    expect(inTx.some(isGraphState)).toBe(true);
+    expect(inTx.some(isStreamCheckpoint)).toBe(true);
+  }
+  // Source enumeration stays outside every transaction.
+  expect(tracking.selects.filter((seen) => seen.sql.includes('ORDER BY t.created_at')).every((seen) => seen.txId === null)).toBe(true);
 });
 
 test('read call budget hides the overview from the engine', async () => {

@@ -193,32 +193,50 @@ async function loadSnapshot(
   budgetTokens: number,
 ): Promise<Snapshot | null> {
   throwIfAborted(signal);
+  // Source versions are rechecked in the final commit, so
+  // enumeration stays outside the snapshot transaction.
   const sources = await listChatKnowledgeSources(db, projectId, { signal });
   if (sources.length === 0) return null;
   throwIfAborted(signal);
-  const cards = await listKnowledgeCards(db, projectId);
-  const connections = await listKnowledgeConnections(db, projectId);
-  const graph = await getKnowledgeGraphState(db, projectId);
+  const streamKeys = [...new Set(sources.map((source) => source.streamKey))];
+  // Read every snapshot value in one transaction so the graph
+  // revision, cards, connections, checkpoints, and project
+  // context describe one stored state. A commit from another
+  // runtime between separate reads could otherwise pair new
+  // records with a stale revision. No model or callback runs
+  // inside this transaction.
+  const state = await db.transaction(async (tx) => {
+    const graph = await getKnowledgeGraphState(tx, projectId);
+    const cards = await listKnowledgeCards(tx, projectId);
+    const connections = await listKnowledgeConnections(tx, projectId);
+    const checkpoints: Record<string, Readonly<Record<string, string>>> = {};
+    const streamRevisions = new Map<string, number>();
+    for (const streamKey of streamKeys) {
+      const checkpoint = await getKnowledgeStreamCheckpoint(tx, projectId, streamKey);
+      checkpoints[streamKey] = checkpoint.sourceVersions;
+      streamRevisions.set(streamKey, checkpoint.revision);
+    }
+    const context = await getProjectContext(tx, projectId);
+    return {
+      graphRevision: graph.revision,
+      cards,
+      connections,
+      checkpoints,
+      streamRevisions,
+      projectContext: context && context.contextEnabled ? context.instructions : '',
+    };
+  });
   throwIfAborted(signal);
-  const checkpoints: Record<string, Readonly<Record<string, string>>> = {};
-  const streamRevisions = new Map<string, number>();
-  for (const source of sources) {
-    if (streamRevisions.has(source.streamKey)) continue;
-    const checkpoint = await getKnowledgeStreamCheckpoint(db, projectId, source.streamKey);
-    checkpoints[source.streamKey] = checkpoint.sourceVersions;
-    streamRevisions.set(source.streamKey, checkpoint.revision);
-  }
-  const batch = selectNextKnowledgeBatch({ sources, checkpoints, textBudgetTokens: budgetTokens });
+  const batch = selectNextKnowledgeBatch({ sources, checkpoints: state.checkpoints, textBudgetTokens: budgetTokens });
   if (!batch) return null;
-  const context = await getProjectContext(db, projectId);
   return {
     sources,
-    cards,
-    connections,
-    graphRevision: graph.revision,
-    streamRevisions,
+    cards: state.cards,
+    connections: state.connections,
+    graphRevision: state.graphRevision,
+    streamRevisions: state.streamRevisions,
     batch,
-    projectContext: context && context.contextEnabled ? context.instructions : '',
+    projectContext: state.projectContext,
   };
 }
 
