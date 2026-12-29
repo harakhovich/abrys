@@ -47,12 +47,13 @@ import type {
  * hidden as a whole, with its incident connections, and
  * its visible descendants are reparented. Only visible
  * cards and connections are presented, so only their
- * IDs enter presentedGraphIds. A repeated singleton
- * read of the same card or connection returns no
- * result, and a connection list never re-presents an
- * edge it already presented. List reads stay bounded
- * by the run budgets. This stops repeated traversal
- * of a cyclic neighbor graph. The projection
+ * IDs enter presentedGraphIds. A repeated read of the
+ * same card or connection returns the same authorized
+ * data. A connection list pages over the stable
+ * adjacent list. Traversal callers keep their visited
+ * IDs local to one traversal. Every read still checks
+ * project scope and source state, and every read
+ * spends the shared run budgets. The projection
  * is classified once per adapter and cached in memory.
  * No read runs inside a SQLite transaction here.
  */
@@ -252,8 +253,6 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
   const { db, projectId, signal, budgets, snapshot, run } = input;
   const overviewText = (card: KnowledgeOverviewCard): number => card.title.length + card.description.length;
   let visibleGraphPromise: Promise<KnowledgeVisibleGraph> | null = null;
-  const visitedCardPages = new Set<string>();
-  const visitedConnectionIds = new Set<string>();
 
   function visibleGraph(): Promise<KnowledgeVisibleGraph> {
     if (!visibleGraphPromise) {
@@ -276,18 +275,6 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
     return visibleGraphPromise;
   }
 
-  function claimCard(id: string): boolean {
-    if (visitedCardPages.has(id)) return false;
-    visitedCardPages.add(id);
-    return true;
-  }
-
-  function claimConnection(id: string): boolean {
-    if (visitedConnectionIds.has(id)) return false;
-    visitedConnectionIds.add(id);
-    return true;
-  }
-
   return {
     async overview(request) {
       const graph = await visibleGraph();
@@ -298,7 +285,6 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
 
     async card(id) {
       throwIfAborted(signal);
-      if (!claimCard(id)) return null;
       if (!spendCall(run, budgets)) return null;
       const found = (await visibleGraph()).cardById.get(id);
       if (!found) return null;
@@ -336,34 +322,27 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
       const compact = graph.connections
         .filter((connection) => connection.fromId === id || connection.toId === id)
         .map(compactConnection);
-      // Page over the full adjacent list first, then drop edges
-      // already presented, so a cursor still names the same
-      // offset on the next call.
-      throwIfAborted(signal);
-      const offset = parseCursor(request.cursor);
-      if (offset === null || offset >= compact.length) return { items: [], nextCursor: null };
-      if (!spendCall(run, budgets)) return { items: [], nextCursor: null };
-      const limit = pageLimit(request.limit);
-      const pageItems = compact
-        .slice(offset, offset + limit)
-        .filter((item) => !visitedConnectionIds.has(item.id));
-      const cost = pageItems.reduce((total, item) => total + item.label.length + item.explanation.length, 0);
-      if (!spendText(run, budgets, cost)) return { items: [], nextCursor: null };
-      for (const item of pageItems) {
-        visitedConnectionIds.add(item.id);
+      // Page over the stable adjacent list. A cursor names
+      // an offset in this list. A repeated page returns the
+      // same items. Listing an edge does not consume it.
+      const page = paginate(
+        run,
+        budgets,
+        signal,
+        request,
+        compact,
+        (item) => item.label.length + item.explanation.length,
+      );
+      for (const item of page.items) {
         run.presentedGraphIds.add(item.id);
         run.presentedGraphIds.add(item.fromId);
         run.presentedGraphIds.add(item.toId);
       }
-      return {
-        items: pageItems,
-        nextCursor: offset + limit < compact.length ? String(offset + limit) : null,
-      };
+      return page;
     },
 
     async connection(id) {
       throwIfAborted(signal);
-      if (!claimConnection(id)) return null;
       if (!spendCall(run, budgets)) return null;
       const found = (await visibleGraph()).connectionById.get(id);
       if (!found) return null;

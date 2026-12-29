@@ -175,9 +175,11 @@ test('connection returns null when stored evidence on one side is no longer reso
   expect(await unavailable.card('to-card')).toBeNull();
 });
 
-test('visited guards stop a cyclic neighbor traversal but allow distinct cursors', async () => {
-  const db = await testDb();
-  const { projectId, threadId } = await setupProject(db);
+async function cyclicGraph(
+  db: SqlDriver,
+  projectId: string,
+  threadId: string,
+): Promise<{ cards: KnowledgeCard[]; connections: KnowledgeConnection[] }> {
   await addMessage(db, { id: 'from', threadId, role: 'user', content: 'From source.' });
   await addMessage(db, { id: 'to', threadId, parentId: 'from', role: 'assistant', content: 'To source.' });
   const fromRef = await refFor(db, projectId, 'from');
@@ -209,6 +211,13 @@ test('visited guards stop a cyclic neighbor traversal but allow distinct cursors
     for (const card of cards) await writeKnowledgeCard(tx, projectId, card);
     for (const connection of connections) await writeKnowledgeConnection(tx, projectId, connection);
   });
+  return { cards, connections };
+}
+
+test('repeated card and connection reads return authorized data after listing', async () => {
+  const db = await testDb();
+  const { projectId, threadId } = await setupProject(db);
+  const { cards, connections } = await cyclicGraph(db, projectId, threadId);
   const run: KnowledgeModelRun = createKnowledgeModelRun();
   const reads = buildKnowledgeModelReads({
     db,
@@ -217,52 +226,62 @@ test('visited guards stop a cyclic neighbor traversal but allow distinct cursors
     snapshot: { cards, connections },
     run,
   });
+  // Listing edges from one endpoint does not consume them
+  // for a later endpoint, a repeated list, or a direct read.
   expect((await reads.connections('a', { limit: 10 })).items.map((item) => item.id)).toEqual([
     'link-a',
     'link-b',
   ]);
-  // Both edges were already presented from a, so the
-  // traversal from b stops instead of looping.
-  expect(await reads.connections('b', { limit: 10 })).toEqual({ items: [], nextCursor: null });
-  // A second visit to the same page stops the cycle.
-  expect(await reads.connections('a', { limit: 10 })).toEqual({ items: [], nextCursor: null });
-  expect(await reads.connection('link-a')).toBeNull();
-  expect(await reads.card('a')).not.toBeNull();
-  expect(await reads.card('a')).toBeNull();
+  expect((await reads.connections('b', { limit: 10 })).items.map((item) => item.id)).toEqual([
+    'link-a',
+    'link-b',
+  ]);
+  expect((await reads.connections('a', { limit: 10 })).items.map((item) => item.id)).toEqual([
+    'link-a',
+    'link-b',
+  ]);
+  const firstConnection = await reads.connection('link-a');
+  expect(firstConnection?.id).toBe('link-a');
+  expect(firstConnection?.fromSourceHandles).toHaveLength(1);
+  expect(firstConnection?.toSourceHandles).toHaveLength(1);
+  expect((await reads.connection('link-a'))?.id).toBe('link-a');
+  expect((await reads.card('a'))?.id).toBe('a');
+  expect((await reads.card('a'))?.id).toBe('a');
   expect(run.presentedGraphIds.has('a')).toBe(true);
   expect(run.presentedGraphIds.has('b')).toBe(true);
+  expect(run.presentedGraphIds.has('link-a')).toBe(true);
+});
+
+test('repeated reads still spend the shared call and text budgets', async () => {
+  const db = await testDb();
+  const { projectId, threadId } = await setupProject(db);
+  const { cards, connections } = await cyclicGraph(db, projectId, threadId);
+  const snapshot = { cards, connections };
+  const callLimited = buildKnowledgeModelReads({
+    db,
+    projectId,
+    budgets: { ...BUDGETS, maxReadCalls: 1 },
+    snapshot,
+    run: createKnowledgeModelRun(),
+  });
+  expect((await callLimited.card('a'))?.id).toBe('a');
+  expect(await callLimited.card('a')).toBeNull();
+  // Card a costs its title and description: 1 + 14 chars.
+  const textLimited = buildKnowledgeModelReads({
+    db,
+    projectId,
+    budgets: { ...BUDGETS, maxReadTextChars: 15 },
+    snapshot,
+    run: createKnowledgeModelRun(),
+  });
+  expect((await textLimited.card('a'))?.id).toBe('a');
+  expect(await textLimited.card('a')).toBeNull();
 });
 
 test('connections paginate by offset over the full adjacent list', async () => {
   const db = await testDb();
   const { projectId, threadId } = await setupProject(db);
-  await addMessage(db, { id: 'from', threadId, role: 'user', content: 'From source.' });
-  await addMessage(db, { id: 'to', threadId, parentId: 'from', role: 'assistant', content: 'To source.' });
-  const fromRef = await refFor(db, projectId, 'from');
-  const toRef = await refFor(db, projectId, 'to');
-  const makeCard = (id: string, ref: KnowledgeSourceRef): KnowledgeCard => ({
-    id,
-    parentId: null,
-    title: id,
-    description: `${id} description.`,
-    aliases: [],
-    discussions: [{ summary: `${id} discussion.`, sources: [ref] }],
-    revision: 1,
-  });
-  const makeLink = (id: string, fromId: string, toId: string): KnowledgeConnection => ({
-    id,
-    fromId,
-    toId,
-    directed: true,
-    label: 'relates',
-    explanation: 'The cards relate.',
-    origin: 'discussion',
-    fromSources: [fromRef],
-    toSources: [toRef],
-    revision: 1,
-  });
-  const cards = [makeCard('a', fromRef), makeCard('b', toRef)];
-  const connections = [makeLink('link-a', 'a', 'b'), makeLink('link-b', 'b', 'a')];
+  const { cards, connections } = await cyclicGraph(db, projectId, threadId);
   const reads = buildKnowledgeModelReads({
     db,
     projectId,
@@ -276,6 +295,18 @@ test('connections paginate by offset over the full adjacent list', async () => {
   const second = await reads.connections('a', { limit: 1, cursor: first.nextCursor ?? undefined });
   expect(second.items.map((item) => item.id)).toEqual(['link-b']);
   expect(second.nextCursor).toBeNull();
+  // The cursor still names the same offset on the stable
+  // list after both pages were presented.
+  const repeatedFirst = await reads.connections('a', { limit: 1 });
+  expect(repeatedFirst.items.map((item) => item.id)).toEqual(['link-a']);
+  expect(repeatedFirst.nextCursor).toBe('1');
+  const repeatedSecond = await reads.connections('a', { limit: 1, cursor: repeatedFirst.nextCursor ?? undefined });
+  expect(repeatedSecond.items.map((item) => item.id)).toEqual(['link-b']);
+  expect(repeatedSecond.nextCursor).toBeNull();
+  expect((await reads.connections('b', { limit: 10 })).items.map((item) => item.id)).toEqual([
+    'link-a',
+    'link-b',
+  ]);
 });
 
 test('model reads stay in the bound project and hide a foreign source card', async () => {
@@ -320,7 +351,7 @@ test('model reads stay in the bound project and hide a foreign source card', asy
   expect(await reads.card('own-card')).not.toBeNull();
 });
 
-test('discussions paginate by distinct cursor under the visited guard', async () => {
+test('discussions paginate by distinct cursor', async () => {
   const db = await testDb();
   const { projectId, threadId } = await setupProject(db);
   await addMessage(db, { id: 'good-1', threadId, role: 'user', content: 'Good first source.' });
