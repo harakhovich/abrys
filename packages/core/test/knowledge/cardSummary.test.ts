@@ -16,11 +16,13 @@ import {
   getKnowledgeGraphState,
   getKnowledgeNote,
   writeKnowledgeCard,
+  writeKnowledgeConnection,
   writeKnowledgeGraphState,
   writeKnowledgeNote,
 } from '../../src/knowledge/storage';
 import type {
   KnowledgeCard,
+  KnowledgeConnection,
   KnowledgeEngine,
   KnowledgeEngineBudgets,
   KnowledgeEngineContext,
@@ -458,4 +460,148 @@ test('a missing card returns a serializable error and makes no model call', asyn
     error: { code: 'source-unavailable', message: 'Knowledge card is unavailable.', retryable: false },
   });
   expect(fake.calls).toHaveLength(0);
+});
+
+test('refresh exposes only the scoped card and no unrelated cards or connections through reads', async () => {
+  const s = await setup();
+  const link: KnowledgeConnection = {
+    id: 'link-1',
+    fromId: 'card-1',
+    toId: 'card-2',
+    directed: true,
+    label: 'relates',
+    explanation: 'The cards relate.',
+    origin: 'discussion',
+    fromSources: [s.qRef],
+    toSources: [s.aRef],
+    revision: 1,
+  };
+  await s.db.transaction(async (tx) => {
+    await writeKnowledgeConnection(tx, s.projectId, link);
+  });
+
+  const observations: Record<string, unknown> = {};
+  const fake = trackedGenerate(async (ctx, input) => {
+    observations.overview = (await ctx.reads.overview({ limit: 10 })).items.map((item) => item.id);
+    observations.otherCard = await ctx.reads.card('card-2');
+    observations.ownCard = (await ctx.reads.card('card-1'))?.id;
+    observations.otherDiscussions = (await ctx.reads.discussions('card-2', { limit: 10 })).items;
+    observations.ownDiscussions = (await ctx.reads.discussions('card-1', { limit: 10 })).items.map((item) => item.summary);
+    observations.connections = (await ctx.reads.connections('card-1', { limit: 10 })).items;
+    observations.connection = await ctx.reads.connection('link-1');
+    observations.searchOther = (await ctx.reads.search('Rings', { limit: 10 })).items.map((item) => item.id);
+    observations.children = (await ctx.reads.children('card-1', { limit: 10 })).items;
+    return allHandlesDraft(input);
+  });
+
+  const result = await refresh(s, fake.generateSummary);
+
+  expect(result.status).toBe('refreshed');
+  expect(observations).toEqual({
+    overview: ['card-1'],
+    otherCard: null,
+    ownCard: 'card-1',
+    otherDiscussions: [],
+    ownDiscussions: ['Discussion of groups.'],
+    connections: [],
+    connection: null,
+    searchOther: [],
+    children: [],
+  });
+  expect(await getKnowledgeCard(s.db, s.projectId, 'card-2')).toEqual(s.otherCard);
+});
+
+test('a handle registered from a partially unavailable discussion cannot reach storage', async () => {
+  const s = await setup();
+  await addMessage(s.db, { id: 'r', threadId: s.threadId, parentId: 'a', role: 'assistant', content: 'A ring has a zero element.' });
+  const rRef = await refFor(s.db, s.projectId, 'r');
+  await writeCard(s.db, s.projectId, {
+    ...s.mainCard,
+    discussions: [
+      { summary: 'Complete discussion.', sources: [s.qRef] },
+      { summary: 'Partial discussion.', sources: [s.aRef, rRef] },
+    ],
+  });
+  await updateMessage(s.db, 'r', { deletedAt: NOW });
+
+  const fake = trackedGenerate(async (ctx, input) => {
+    expect(input.discussions).toHaveLength(1);
+    await updateMessage(s.db, 'r', { deletedAt: null });
+    const page = await ctx.reads.discussions('card-1', { limit: 10 });
+    const partial = page.items.find((item) => item.summary === 'Partial discussion.');
+    if (!partial) throw new Error('Partial discussion was not returned after restore.');
+    return {
+      markdown: '# Groups',
+      openQuestions: [],
+      sources: [{ handle: partial.sourceHandles[0]! }],
+    };
+  });
+
+  expect(await refresh(s, fake.generateSummary)).toEqual({
+    status: 'error',
+    error: { code: 'invalid-output', message: 'Invalid knowledge summary.', retryable: true },
+  });
+  expect(fake.calls).toHaveLength(1);
+  expect((await getKnowledgeCard(s.db, s.projectId, 'card-1'))?.summary).toBeUndefined();
+});
+
+test('a handle from a previous run cannot reach storage', async () => {
+  const s = await setup();
+  const first = trackedGenerate((_ctx, input) => allHandlesDraft(input, '# First'));
+  expect((await refresh(s, first.generateSummary)).status).toBe('refreshed');
+  const previousHandle = first.calls[0]?.discussions[0]?.sources[0]?.handle;
+  if (!previousHandle) throw new Error('First refresh presented no handle.');
+
+  const second = trackedGenerate(() => ({
+    markdown: '# Second',
+    openQuestions: [],
+    sources: [{ handle: previousHandle }],
+  }));
+  expect(await refresh(s, second.generateSummary)).toEqual({
+    status: 'error',
+    error: { code: 'invalid-output', message: 'Invalid knowledge summary.', retryable: true },
+  });
+  expect((await getKnowledgeCard(s.db, s.projectId, 'card-1'))?.summary?.markdown).toBe('# First');
+});
+
+test('getter withholds text when an uncited discussion source loses access but keeps superseded text', async () => {
+  const s = await setup();
+  const fake = trackedGenerate((_ctx, input) => ({
+    markdown: '# Groups',
+    openQuestions: [],
+    sources: [{ handle: input.discussions[0]!.sources[0]!.handle }],
+  }));
+  expect((await refresh(s, fake.generateSummary)).status).toBe('refreshed');
+  expect((await getKnowledgeCard(s.db, s.projectId, 'card-1'))?.summary?.sources).toEqual([s.qRef]);
+
+  await updateMessage(s.db, 'a', { content: 'A group has an identity element. Updated.' });
+  const superseded = await getKnowledgeSummary(s.db, s.projectId, 'card-1');
+  expect(superseded.status).toBe('stale');
+  if (superseded.status === 'stale') expect(superseded.summary?.markdown).toBe('# Groups');
+
+  await updateMessage(s.db, 'a', { deletedAt: NOW });
+  expect(await getKnowledgeSummary(s.db, s.projectId, 'card-1')).toEqual({
+    status: 'stale', cardId: 'card-1', cardRevision: 2, generatedFromRevision: 2,
+  });
+  const stored = await getKnowledgeCard(s.db, s.projectId, 'card-1');
+  expect(stored?.summary?.markdown).toBe('# Groups');
+  expect(stored?.revision).toBe(2);
+});
+
+test('getter withholds text for a saved summary without provenance and does not change the card', async () => {
+  const s = await setup();
+  await writeCard(s.db, s.projectId, {
+    ...s.mainCard,
+    summary: {
+      markdown: '# Groups',
+      openQuestions: [],
+      generatedFromRevision: 2,
+      sources: [],
+    },
+  });
+
+  expect(await getKnowledgeSummary(s.db, s.projectId, 'card-1')).toEqual({
+    status: 'stale', cardId: 'card-1', cardRevision: 2, generatedFromRevision: 2,
+  });
+  expect((await getKnowledgeCard(s.db, s.projectId, 'card-1'))?.summary?.markdown).toBe('# Groups');
 });

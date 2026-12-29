@@ -9,8 +9,6 @@ import {
 import { classifyKnowledgeMessageRefs, knowledgeSourceRefKey } from './sourceState';
 import {
   getKnowledgeCard,
-  listKnowledgeCards,
-  listKnowledgeConnections,
   writeKnowledgeCard,
 } from './storage';
 import type {
@@ -32,18 +30,22 @@ import type {
  *
  * The getter is read only. It returns fresh only when the
  * saved summary names the current card revision and every
- * original source stays current. Superseded evidence keeps
- * the saved text and returns stale. Lost access to any
- * original source returns stale with no text.
+ * discussion and summary source stays current. Superseded
+ * evidence keeps the saved text and returns stale. Lost
+ * access, or a source with no classification, returns stale
+ * with no text. A saved summary with no sources returns
+ * stale with no text.
  *
- * Refresh reads one scoped snapshot, builds discussion
- * drafts from current sources, and calls the model outside
- * every SQLite transaction. It verifies the draft and its
- * handles in Core. It writes only the one card in one final
- * transaction. The final transaction re-reads the card and
- * rechecks source versions. A conflict or abort leaves the
- * saved summary untouched. A summary write preserves the
- * card revision and all other card fields.
+ * Refresh reads one scoped snapshot for the one card. It
+ * builds discussion drafts from current sources, and calls
+ * the model outside every SQLite transaction. It verifies
+ * the draft against handles in fully supported drafts only.
+ * It writes only the one card in one final transaction.
+ * The final transaction re-reads the card and rechecks
+ * every resolved draft source and every verified source.
+ * A conflict or abort leaves the saved summary untouched.
+ * A summary write preserves the card revision and all other
+ * card fields.
  */
 
 export type KnowledgeGenerateSummaryFunction = KnowledgeEngine['generateSummary'];
@@ -155,14 +157,21 @@ export async function getKnowledgeSummary(
       cardId,
       cardRevision: card.revision,
       generatedFromRevision: summary.generatedFromRevision,
-      summary,
     };
   }
-  const classified = await classifyKnowledgeMessageRefs(db, projectId, summary.sources, { signal });
+  const allRefs: KnowledgeSourceRef[] = [
+    ...card.discussions.flatMap((discussion) => discussion.sources),
+    ...summary.sources,
+  ];
+  const messageRefs = allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message');
+  const classified = await classifyKnowledgeMessageRefs(db, projectId, messageRefs, { signal });
   throwIfAborted(signal);
   const byKey = new Map(classified.map((entry) => [knowledgeSourceRefKey(entry.ref), entry.status]));
-  const lostAccess = summary.sources.some((ref) => byKey.get(knowledgeSourceRefKey(ref)) === 'unavailable');
-  const superseded = summary.sources.some((ref) => byKey.get(knowledgeSourceRefKey(ref)) === 'superseded');
+  const statusOf = (ref: KnowledgeSourceRef): string | undefined => (
+    ref.kind === 'message' ? byKey.get(knowledgeSourceRefKey(ref)) : undefined
+  );
+  const lostAccess = allRefs.some((ref) => statusOf(ref) === undefined || statusOf(ref) === 'unavailable');
+  const superseded = allRefs.some((ref) => statusOf(ref) === 'superseded');
   const revisionMatches = summary.generatedFromRevision === card.revision;
   if (!lostAccess && !superseded && revisionMatches) {
     return {
@@ -281,17 +290,12 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
   const generateSummary = resolveGenerateSummary(input.engine);
   try {
     throwIfAborted(signal);
-    const snapshot = await db.transaction(async (tx) => {
-      const card = await getKnowledgeCard(tx, projectId, cardId);
-      const cards = await listKnowledgeCards(tx, projectId);
-      const connections = await listKnowledgeConnections(tx, projectId);
-      return { card, cards, connections };
-    });
+    const snapshot = await db.transaction(async (tx) => getKnowledgeCard(tx, projectId, cardId));
     throwIfAborted(signal);
-    if (!snapshot.card) {
+    if (!snapshot) {
       return errorResult('source-unavailable', 'Knowledge card is unavailable.', false);
     }
-    const initialCard = snapshot.card;
+    const initialCard = snapshot;
 
     const run = createKnowledgeModelRun();
     const reads = buildKnowledgeModelReads({
@@ -299,13 +303,12 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
       projectId,
       signal,
       budgets,
-      snapshot: { cards: snapshot.cards, connections: snapshot.connections },
+      snapshot: { cards: [initialCard], connections: [] },
       run,
     });
     const drafts: KnowledgeDiscussionDraft[] = [];
-    const presentedRefs: KnowledgeSourceRef[] = [];
-    const presentedKeys = new Set<string>();
-    const presentedHandles = new Set<string>();
+    const resolvedRefs: KnowledgeSourceRef[] = [];
+    const resolvedKeys = new Set<string>();
     for (const discussion of initialCard.discussions) {
       if (discussion.sources.length === 0) continue;
       const handles: string[] = [];
@@ -314,27 +317,27 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
         const handle = await resolveKnowledgeModelSource(db, projectId, signal, run, ref);
         if (!handle) {
           completeDiscussion = false;
-          break;
+          continue;
         }
         handles.push(handle);
+        const key = knowledgeSourceRefKey(ref);
+        if (!resolvedKeys.has(key)) {
+          resolvedKeys.add(key);
+          resolvedRefs.push(ref);
+        }
       }
       if (!completeDiscussion) continue;
-      for (const handle of handles) presentedHandles.add(handle);
       drafts.push({
         summary: discussion.summary,
         sources: handles.map((handle) => ({ handle })),
       });
-      for (const ref of discussion.sources) {
-        const key = knowledgeSourceRefKey(ref);
-        if (!presentedKeys.has(key)) {
-          presentedKeys.add(key);
-          presentedRefs.push(ref);
-        }
-      }
     }
-    if (drafts.length === 0 || presentedRefs.length === 0) {
+    if (drafts.length === 0 || resolvedRefs.length === 0) {
       return errorResult('source-unavailable', 'Knowledge summary source is unavailable.', false);
     }
+    const presentedHandles = new Set(
+      drafts.flatMap((draftItem) => draftItem.sources.map((source) => source.handle)),
+    );
 
     const engineContext: KnowledgeEngineContext = {
       reads,
@@ -373,7 +376,16 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
       if (!current || !sameCardPublication(initialCard, current)) {
         return { status: 'conflict' as const };
       }
-      const currentSources = await checkKnowledgeModelSourcesCurrent(tx, projectId, presentedRefs, signal);
+      const finalRefs: KnowledgeSourceRef[] = [];
+      const finalKeys = new Set<string>();
+      for (const ref of [...resolvedRefs, ...verified.sources]) {
+        const key = knowledgeSourceRefKey(ref);
+        if (!finalKeys.has(key)) {
+          finalKeys.add(key);
+          finalRefs.push(ref);
+        }
+      }
+      const currentSources = await checkKnowledgeModelSourcesCurrent(tx, projectId, finalRefs, signal);
       if (!currentSources) {
         return { status: 'conflict' as const };
       }
