@@ -273,6 +273,15 @@ export {
   type KnowledgeSummaryStatus,
 } from './knowledge/cardSummary';
 export {
+  getKnowledgeNotes,
+  refreshKnowledgeNotes,
+  type KnowledgeGenerateNotesFunction,
+  type KnowledgeNotesReadResult,
+  type KnowledgeNotesRefreshInput,
+  type KnowledgeNotesRefreshResult,
+  type KnowledgeNoteStatus,
+} from './knowledge/knowledgeNotes';
+export {
   planKnowledgeNotePublication,
   publishKnowledgeNote,
   type KnowledgeNotePlanDisposition,
