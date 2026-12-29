@@ -263,3 +263,12 @@ export {
   type KnowledgeReconcileProjectInput,
   type KnowledgeReconcileProjectResult,
 } from './knowledge/reconcileProject';
+export {
+  getKnowledgeSummary,
+  refreshKnowledgeSummary,
+  type KnowledgeGenerateSummaryFunction,
+  type KnowledgeSummaryReadResult,
+  type KnowledgeSummaryRefreshInput,
+  type KnowledgeSummaryRefreshResult,
+  type KnowledgeSummaryStatus,
+} from './knowledge/cardSummary';
