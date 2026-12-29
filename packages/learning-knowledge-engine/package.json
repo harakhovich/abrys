@@ -1,0 +1,27 @@
+{
+  "name": "@abrys/learning-knowledge-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./buildMap": "./src/buildMap.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@abrys/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.23",
+    "typescript": "~5.9.3"
+  },
+  "license": "FSL-1.1-MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/harakhovich/abrys.git"
+  }
+}
