@@ -15,6 +15,14 @@ function tempDir(prefix: string): string {
 }
 
 /**
+ * The desktop bundle needs about 2.8 GB of memory. Node sets the old-space
+ * limit from the total system memory. A 7 GB machine gets about 2 GB, and
+ * the build then stops with "JavaScript heap out of memory" (nightly macOS
+ * runners). Set the limit for the child only.
+ */
+const BUILD_HEAP_LIMIT = '--max-old-space-size=4096';
+
+/**
  * Runs one vite build in a child process. The call is asynchronous.
  * A synchronous call would block the test event loop. Vitest would then
  * time out its progress RPCs on slow runners.
@@ -24,7 +32,7 @@ function build(outDir: string, verticalDir?: string): Promise<{ status: number |
   if (verticalDir === undefined) delete env.ABRYS_VERTICAL_DIR;
   else env.ABRYS_VERTICAL_DIR = verticalDir;
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [viteBin, 'build', '--outDir', outDir], {
+    const child = spawn(process.execPath, [BUILD_HEAP_LIMIT, viteBin, 'build', '--outDir', outDir], {
       cwd: appRoot,
       env,
     });
