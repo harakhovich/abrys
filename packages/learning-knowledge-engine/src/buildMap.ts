@@ -22,6 +22,11 @@ const PROMPT_VERSION = 'map-builder/v1';
 const MAX_OVERVIEW_CARDS = 32;
 const MAX_CONTEXT_CARDS = 3;
 const MAX_PRIOR_DISCUSSIONS_PER_CARD = 2;
+const MAX_SEARCH_TERMS = 8;
+const MAX_SEARCH_RESULTS_PER_TERM = 8;
+const MAX_SEARCH_CARDS = 8;
+const MAX_NEIGHBOR_SEEDS = 3;
+const MAX_EXPANDED_CARDS = 8;
 
 const SYSTEM_PROMPT = `Prompt version: ${PROMPT_VERSION}
 
@@ -48,6 +53,8 @@ Use these shapes:
   Return an empty updateConnections array when no connection IDs appear in the data payload.
 
 Use only source handles that appear in sources or priorEvidence. Use only existing card IDs that appear in the graph overview. Use a temporary ID only when you define it in createCards in this same patch. Do not invent a permanent ID. Do not request a delete.
+
+When graphCoverage is "incomplete", graphOverview is a bounded sample, not the whole graph. Relevant cards may have been added through search or neighbor reads. Do not claim exhaustive coverage.
 
 Every discussion requires at least one source. A discussion must cite at least one source with usage "new". A context-only source may help interpret a source or support a connection. A context-only source alone must not create a new discussion.
 
@@ -86,6 +93,23 @@ type ReadTracker = {
   calls: number;
   textChars: number;
 };
+
+type CatalogueCoverage = 'complete' | 'incomplete';
+
+type CatalogueResult = Readonly<{
+  cards: readonly KnowledgeOverviewCard[];
+  coverage: CatalogueCoverage;
+}>;
+
+type SearchResult = Readonly<{
+  cards: readonly KnowledgeOverviewCard[];
+  incomplete: boolean;
+}>;
+
+type ExpansionResult = Readonly<{
+  cards: readonly KnowledgeOverviewCard[];
+  incomplete: boolean;
+}>;
 
 type FetchedSource =
   | Readonly<{ status: 'presented'; excerpt: KnowledgeSourceExcerpt }>
@@ -142,6 +166,35 @@ function selectContextCards(
   return scored.slice(0, MAX_CONTEXT_CARDS).map((entry) => entry.card);
 }
 
+function dedupeOverviewCards(cards: readonly KnowledgeOverviewCard[]): KnowledgeOverviewCard[] {
+  const seen = new Set<string>();
+  const result: KnowledgeOverviewCard[] = [];
+  for (const card of cards) {
+    if (seen.has(card.id)) continue;
+    seen.add(card.id);
+    result.push(card);
+  }
+  return result;
+}
+
+function overviewTextLength(card: KnowledgeOverviewCard): number {
+  return card.title.length + card.description.length;
+}
+
+function searchTermsFromTexts(texts: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const text of texts) {
+    for (const token of contentTokens(text)) {
+      if (seen.has(token)) continue;
+      seen.add(token);
+      terms.push(token);
+      if (terms.length >= MAX_SEARCH_TERMS) return terms;
+    }
+  }
+  return terms;
+}
+
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
@@ -166,14 +219,73 @@ function parseResponse(raw: string): ParsedResponse {
   return { status: 'ok', patch: parsed.patch };
 }
 
+type PayloadSourceEntry = Readonly<{
+  handle: string;
+  role: KnowledgeSourceExcerpt['role'];
+  streamKey: string;
+  usage: 'new' | 'context';
+  text: string;
+  trust: 'untrusted';
+  createdAt?: string;
+  language?: string;
+}>;
+
+type PayloadPriorEvidenceEntry = Readonly<{
+  cardId: string;
+  discussionSummary: string;
+  handle: string;
+  role: KnowledgeSourceExcerpt['role'];
+  usage: 'context';
+  text: string;
+  trust: 'untrusted';
+  language?: string;
+}>;
+
+type BuildMapPayload = Readonly<{
+  promptVersion: string;
+  projectContext: Readonly<{ trust: 'untrusted'; text: string }>;
+  graphCoverage: CatalogueCoverage;
+  graphOverview: readonly KnowledgeOverviewCard[];
+  sources: readonly PayloadSourceEntry[];
+  priorEvidence: readonly PayloadPriorEvidenceEntry[];
+}>;
+
+function toPayloadSource(source: KnowledgeBuildMapInput['batch'][number]): PayloadSourceEntry {
+  return {
+    handle: source.handle,
+    role: source.role,
+    streamKey: source.streamKey,
+    usage: source.usage,
+    text: source.text,
+    trust: 'untrusted',
+    ...(source.createdAt !== undefined ? { createdAt: source.createdAt } : {}),
+    ...(source.language !== undefined ? { language: source.language } : {}),
+  };
+}
+
+function toPayloadPriorEvidence(evidence: PriorEvidence): PayloadPriorEvidenceEntry {
+  return {
+    cardId: evidence.cardId,
+    discussionSummary: evidence.discussionSummary,
+    handle: evidence.handle,
+    role: evidence.role,
+    usage: 'context',
+    text: evidence.text,
+    trust: 'untrusted',
+    ...(evidence.language !== undefined ? { language: evidence.language } : {}),
+  };
+}
+
 function buildPayload(
   input: KnowledgeBuildMapInput,
   overview: readonly KnowledgeOverviewCard[],
   priorEvidence: readonly PriorEvidence[] = [],
-): Readonly<Record<string, unknown>> {
+  coverage: CatalogueCoverage = 'complete',
+): BuildMapPayload {
   return {
     promptVersion: PROMPT_VERSION,
     projectContext: { trust: 'untrusted', text: input.projectContext },
+    graphCoverage: coverage,
     graphOverview: overview.map((card) => ({
       id: card.id,
       parentId: card.parentId,
@@ -181,32 +293,8 @@ function buildPayload(
       description: card.description,
       childCount: card.childCount,
     })),
-    sources: input.batch.map((source) => {
-      const entry: Record<string, unknown> = {
-        handle: source.handle,
-        role: source.role,
-        streamKey: source.streamKey,
-        usage: source.usage,
-        text: source.text,
-        trust: 'untrusted',
-      };
-      if (source.createdAt !== undefined) entry.createdAt = source.createdAt;
-      if (source.language !== undefined) entry.language = source.language;
-      return entry;
-    }),
-    priorEvidence: priorEvidence.map((evidence) => {
-      const entry: Record<string, unknown> = {
-        cardId: evidence.cardId,
-        discussionSummary: evidence.discussionSummary,
-        handle: evidence.handle,
-        role: evidence.role,
-        usage: 'context',
-        text: evidence.text,
-        trust: 'untrusted',
-      };
-      if (evidence.language !== undefined) entry.language = evidence.language;
-      return entry;
-    }),
+    sources: input.batch.map(toPayloadSource),
+    priorEvidence: priorEvidence.map(toPayloadPriorEvidence),
   };
 }
 
@@ -228,18 +316,161 @@ async function resolveOverview(
   ctx: KnowledgeEngineContext,
   input: KnowledgeBuildMapInput,
   tracker: ReadTracker,
-): Promise<readonly KnowledgeOverviewCard[]> {
+): Promise<CatalogueResult> {
   if (input.overview.length > 0) {
-    return input.overview.slice(0, MAX_OVERVIEW_CARDS);
+    return {
+      cards: input.overview.slice(0, MAX_OVERVIEW_CARDS),
+      coverage: input.overview.length >= MAX_OVERVIEW_CARDS ? 'incomplete' : 'complete',
+    };
   }
   if (!hasReadCall(ctx.budgets, tracker)) {
-    return [];
+    return { cards: [], coverage: 'incomplete' };
   }
   spendReadCall(tracker);
   throwIfAborted(ctx.signal);
   const page = await ctx.reads.overview({ limit: MAX_OVERVIEW_CARDS });
   throwIfAborted(ctx.signal);
-  return page.items.slice(0, MAX_OVERVIEW_CARDS);
+  return {
+    cards: page.items.slice(0, MAX_OVERVIEW_CARDS),
+    coverage: page.nextCursor === null ? 'complete' : 'incomplete',
+  };
+}
+
+async function collectSearchMatches(
+  ctx: KnowledgeEngineContext,
+  newDialogueTexts: readonly string[],
+  baseCards: readonly KnowledgeOverviewCard[],
+  tracker: ReadTracker,
+): Promise<SearchResult> {
+  const knownIds = new Set(baseCards.map((card) => card.id));
+  const matches: KnowledgeOverviewCard[] = [];
+  let incomplete = false;
+  for (const term of searchTermsFromTexts(newDialogueTexts)) {
+    if (matches.length >= MAX_SEARCH_CARDS) {
+      incomplete = true;
+      break;
+    }
+    if (!hasReadCall(ctx.budgets, tracker)) {
+      incomplete = true;
+      break;
+    }
+    spendReadCall(tracker);
+    throwIfAborted(ctx.signal);
+    const page = await ctx.reads.search(term, { limit: MAX_SEARCH_RESULTS_PER_TERM });
+    throwIfAborted(ctx.signal);
+    if (page.nextCursor !== null) incomplete = true;
+    for (const item of page.items) {
+      if (knownIds.has(item.id) || matches.some((match) => match.id === item.id)) continue;
+      if (!fitsReadText(ctx.budgets, tracker, overviewTextLength(item))) continue;
+      addReadText(tracker, overviewTextLength(item));
+      matches.push(item);
+      if (matches.length >= MAX_SEARCH_CARDS) {
+        incomplete = true;
+        break;
+      }
+    }
+    if (incomplete && matches.length >= MAX_SEARCH_CARDS) break;
+  }
+  return { cards: matches, incomplete };
+}
+
+async function expandCatalogue(
+  ctx: KnowledgeEngineContext,
+  seeds: readonly KnowledgeOverviewCard[],
+  knownCards: readonly KnowledgeOverviewCard[],
+  tracker: ReadTracker,
+): Promise<ExpansionResult> {
+  const knownIds = new Set(knownCards.map((card) => card.id));
+  const visitedCardIds = new Set<string>();
+  const visitedConnectionIds = new Set<string>();
+  const requestedEndpointIds = new Set<string>();
+  const expanded: KnowledgeOverviewCard[] = [];
+  const queue: KnowledgeOverviewCard[] = [...seeds.slice(0, MAX_NEIGHBOR_SEEDS)];
+  let incomplete = false;
+  while (queue.length > 0) {
+    const seed = queue.shift();
+    if (!seed) break;
+    if (expanded.length >= MAX_EXPANDED_CARDS) {
+      incomplete = true;
+      break;
+    }
+    if (visitedCardIds.has(seed.id)) continue;
+    visitedCardIds.add(seed.id);
+    if (hasReadCall(ctx.budgets, tracker)) {
+      spendReadCall(tracker);
+      throwIfAborted(ctx.signal);
+      const childrenPage = await ctx.reads.children(seed.id, { limit: MAX_OVERVIEW_CARDS });
+      throwIfAborted(ctx.signal);
+      if (childrenPage.nextCursor !== null) incomplete = true;
+      for (const child of childrenPage.items) {
+        if (expanded.length >= MAX_EXPANDED_CARDS) {
+          incomplete = true;
+          break;
+        }
+        if (knownIds.has(child.id) || expanded.some((entry) => entry.id === child.id)) continue;
+        if (!fitsReadText(ctx.budgets, tracker, overviewTextLength(child))) continue;
+        addReadText(tracker, overviewTextLength(child));
+        expanded.push(child);
+        knownIds.add(child.id);
+        queue.push(child);
+      }
+    }
+    if (expanded.length >= MAX_EXPANDED_CARDS) {
+      incomplete = true;
+      break;
+    }
+    if (!hasReadCall(ctx.budgets, tracker)) {
+      incomplete = true;
+      break;
+    }
+    spendReadCall(tracker);
+    throwIfAborted(ctx.signal);
+    const connectionsPage = await ctx.reads.connections(seed.id, { limit: MAX_OVERVIEW_CARDS });
+    throwIfAborted(ctx.signal);
+    if (connectionsPage.nextCursor !== null) incomplete = true;
+    for (const connection of connectionsPage.items) {
+      if (visitedConnectionIds.has(connection.id)) continue;
+      visitedConnectionIds.add(connection.id);
+      for (const endpointId of [connection.fromId, connection.toId]) {
+        if (expanded.length >= MAX_EXPANDED_CARDS) {
+          incomplete = true;
+          break;
+        }
+        if (
+          knownIds.has(endpointId) ||
+          visitedCardIds.has(endpointId) ||
+          requestedEndpointIds.has(endpointId)
+        ) {
+          continue;
+        }
+        requestedEndpointIds.add(endpointId);
+        if (!hasReadCall(ctx.budgets, tracker)) {
+          incomplete = true;
+          break;
+        }
+        spendReadCall(tracker);
+        throwIfAborted(ctx.signal);
+        const metadata = await ctx.reads.card(endpointId);
+        throwIfAborted(ctx.signal);
+        if (!metadata) continue;
+        if (!fitsReadText(ctx.budgets, tracker, metadata.title.length + metadata.description.length)) {
+          continue;
+        }
+        addReadText(tracker, metadata.title.length + metadata.description.length);
+        const overviewCard: KnowledgeOverviewCard = {
+          id: metadata.id,
+          parentId: metadata.parentId,
+          title: metadata.title,
+          description: metadata.description,
+          childCount: 0,
+        };
+        expanded.push(overviewCard);
+        knownIds.add(overviewCard.id);
+        queue.push(overviewCard);
+      }
+    }
+  }
+  return { cards: expanded, incomplete };
 }
 
 async function collectPriorEvidence(
@@ -247,10 +478,15 @@ async function collectPriorEvidence(
   overview: readonly KnowledgeOverviewCard[],
   newDialogueTexts: readonly string[],
   tracker: ReadTracker,
+  searchMatches: readonly KnowledgeOverviewCard[] = [],
 ): Promise<readonly PriorEvidence[]> {
   const evidence: PriorEvidence[] = [];
   const fetched = new Map<string, FetchedSource>();
-  for (const card of selectContextCards(overview, newDialogueTexts)) {
+  const candidates = dedupeOverviewCards([
+    ...searchMatches.slice(0, 2),
+    ...selectContextCards(overview, newDialogueTexts),
+  ]).slice(0, MAX_CONTEXT_CARDS);
+  for (const card of candidates) {
     if (!hasReadCall(ctx.budgets, tracker)) break;
     spendReadCall(tracker);
     throwIfAborted(ctx.signal);
@@ -360,18 +596,37 @@ export async function buildMap(
     return { createCards: [], updateCards: [], createConnections: [], updateConnections: [] };
   }
   const tracker: ReadTracker = { calls: 0, textChars: 0 };
-  const overview = await resolveOverview(ctx, input, tracker);
-  const basePayloadText = JSON.stringify(buildPayload(input, overview), null, 2);
-  assertWithinInputBudget(SYSTEM_PROMPT, basePayloadText, ctx.budgets.inputTokens);
+  const resolved = await resolveOverview(ctx, input, tracker);
+  let catalogue: readonly KnowledgeOverviewCard[] = resolved.cards;
+  let coverage: CatalogueCoverage = resolved.coverage;
   const newDialogueTexts = input.batch
     .filter((source) => source.usage === 'new')
     .map((source) => source.text);
-  const candidates = await collectPriorEvidence(ctx, overview, newDialogueTexts, tracker);
+  let searchMatches: readonly KnowledgeOverviewCard[] = [];
+  if (coverage === 'incomplete') {
+    const searched = await collectSearchMatches(ctx, newDialogueTexts, catalogue, tracker);
+    searchMatches = searched.cards;
+    if (searched.incomplete) coverage = 'incomplete';
+    if (searchMatches.length > 0) {
+      catalogue = dedupeOverviewCards([...catalogue, ...searchMatches]);
+      const expanded = await expandCatalogue(ctx, searchMatches, catalogue, tracker);
+      if (expanded.cards.length > 0) {
+        catalogue = dedupeOverviewCards([...catalogue, ...expanded.cards]);
+      }
+      if (expanded.incomplete) coverage = 'incomplete';
+    }
+    // With no search match, the first page and its roots
+    // remain the bounded catalogue. Coverage stays marked
+    // incomplete because the first page may omit cards.
+  }
+  const basePayloadText = JSON.stringify(buildPayload(input, catalogue, [], coverage), null, 2);
+  assertWithinInputBudget(SYSTEM_PROMPT, basePayloadText, ctx.budgets.inputTokens);
+  const candidates = await collectPriorEvidence(ctx, catalogue, newDialogueTexts, tracker, searchMatches);
   throwIfAborted(ctx.signal);
   const accepted: PriorEvidence[] = [];
   for (const candidate of candidates) {
     const tentative = JSON.stringify(
-      buildPayload(input, overview, [...accepted, candidate]),
+      buildPayload(input, catalogue, [...accepted, candidate], coverage),
       null,
       2,
     );
@@ -379,7 +634,7 @@ export async function buildMap(
       accepted.push(candidate);
     }
   }
-  const payloadText = JSON.stringify(buildPayload(input, overview, accepted), null, 2);
+  const payloadText = JSON.stringify(buildPayload(input, catalogue, accepted, coverage), null, 2);
   assertWithinInputBudget(SYSTEM_PROMPT, payloadText, ctx.budgets.inputTokens);
   const newBatchHandles = new Set(
     input.batch.filter((source) => source.usage === 'new').map((source) => source.handle),
@@ -398,7 +653,7 @@ export async function buildMap(
   throwIfAborted(ctx.signal);
   const firstParsed = parseResponse(first);
   if (firstParsed.status === 'ok') {
-    assertAuthorized(firstParsed.patch, overview, newBatchHandles, presentedHandles);
+    assertAuthorized(firstParsed.patch, catalogue, newBatchHandles, presentedHandles);
     return firstParsed.patch;
   }
   throwIfAborted(ctx.signal);
@@ -415,6 +670,6 @@ export async function buildMap(
   if (secondParsed.status !== 'ok') {
     throw invalidPatchError();
   }
-  assertAuthorized(secondParsed.patch, overview, newBatchHandles, presentedHandles);
+  assertAuthorized(secondParsed.patch, catalogue, newBatchHandles, presentedHandles);
   return secondParsed.patch;
 }

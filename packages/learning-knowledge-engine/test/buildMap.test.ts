@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { estimateTokens } from '@abrys/core';
 import type {
   KnowledgeBuildMapInput,
+  KnowledgeCardMetadata,
+  KnowledgeCompactConnection,
   KnowledgeCompletionRequest,
   KnowledgeDiscussionView,
   KnowledgeEngineBudgets,
@@ -147,6 +149,12 @@ type MakeCtxOptions = Readonly<{
   discussions?: Readonly<Record<string, readonly KnowledgeDiscussionView[]>>;
   sources?: Readonly<Record<string, KnowledgeSourceExcerpt | null>>;
   budgets?: Partial<KnowledgeEngineBudgets>;
+  overviewNextCursor?: boolean;
+  search?: Readonly<Record<string, readonly KnowledgeOverviewCard[]>>;
+  searchNextCursor?: boolean;
+  children?: Readonly<Record<string, readonly KnowledgeOverviewCard[]>>;
+  connections?: Readonly<Record<string, readonly KnowledgeCompactConnection[]>>;
+  cards?: Readonly<Record<string, KnowledgeCardMetadata | null>>;
 }>;
 
 function makeCtx(
@@ -157,16 +165,29 @@ function makeCtx(
   const requests: KnowledgeCompletionRequest[] = [];
   const discussionCalls: string[] = [];
   const sourceCalls: string[] = [];
+  const searchCalls: string[] = [];
+  const childrenCalls: string[] = [];
+  const connectionsCalls: string[] = [];
+  const cardCalls: string[] = [];
   let overviewCalls = 0;
   const ctx: KnowledgeEngineContext = {
     reads: {
       overview: async () => {
         overviewCalls += 1;
-        return { items: overview, nextCursor: null };
+        return { items: overview, nextCursor: options.overviewNextCursor ? '32' : null };
       },
-      card: async () => null,
-      children: async () => ({ items: [], nextCursor: null }),
-      connections: async () => ({ items: [], nextCursor: null }),
+      card: async (id) => {
+        cardCalls.push(id);
+        return options.cards?.[id] ?? null;
+      },
+      children: async (id) => {
+        childrenCalls.push(id);
+        return { items: options.children?.[id] ?? [], nextCursor: null };
+      },
+      connections: async (id) => {
+        connectionsCalls.push(id);
+        return { items: options.connections?.[id] ?? [], nextCursor: null };
+      },
       connection: async () => null,
       discussions: async (id) => {
         discussionCalls.push(id);
@@ -176,7 +197,13 @@ function makeCtx(
         sourceCalls.push(handle);
         return options.sources?.[handle] ?? null;
       },
-      search: async () => ({ items: [], nextCursor: null }),
+      search: async (query) => {
+        searchCalls.push(query);
+        return {
+          items: options.search?.[query.toLowerCase()] ?? [],
+          nextCursor: options.searchNextCursor ? 'next' : null,
+        };
+      },
     },
     complete: async (request) => {
       requests.push(request);
@@ -198,7 +225,39 @@ function makeCtx(
     overviewCalls: () => overviewCalls,
     discussionCalls,
     sourceCalls,
+    searchCalls,
+    childrenCalls,
+    connectionsCalls,
+    cardCalls,
   };
+}
+
+function firstPage(): KnowledgeOverviewCard[] {
+  const cards: KnowledgeOverviewCard[] = [];
+  for (let index = 0; index < 32; index += 1) {
+    cards.push({
+      id: `filler-${String(index).padStart(2, '0')}`,
+      parentId: null,
+      title: `Filler ${index}`,
+      description: `Filler ${index} description.`,
+      childCount: 0,
+    });
+  }
+  return cards;
+}
+
+function newBatch(text: string, handle = 'n1') {
+  return [
+    {
+      handle,
+      text,
+      role: 'user' as const,
+      usage: 'new' as const,
+      streamKey: 'stream-n1',
+      createdAt: '2026-12-28T12:00:00.000Z',
+      language: 'en' as const,
+    },
+  ];
 }
 
 function input(overrides: Partial<KnowledgeBuildMapInput> = {}): KnowledgeBuildMapInput {
@@ -650,4 +709,153 @@ test('buildMap rejects context-only discussions and unpresented updateConnection
     'Invalid knowledge graph patch.',
   );
   expect(second.requests).toHaveLength(1);
+});
+
+test('buildMap finds a card beyond the first page through search and updates it', async () => {
+  const target: KnowledgeOverviewCard = {
+    id: 'target',
+    parentId: null,
+    title: 'Zebra migration',
+    description: 'Zebra migration planning.',
+    childCount: 0,
+  };
+  const patch: KnowledgeGraphPatch = {
+    createCards: [],
+    updateCards: [
+      {
+        id: 'target',
+        discussion: {
+          summary: 'The zebra migration needs a new checklist.',
+          sources: [{ handle: 'n1' }],
+        },
+      },
+    ],
+    createConnections: [],
+    updateConnections: [],
+  };
+  const made = makeCtx([JSON.stringify(patch)], firstPage(), {
+    overviewNextCursor: true,
+    search: { zebra: [target], migration: [target] },
+    discussions: {
+      target: [{ summary: 'Old zebra discussion.', sourceHandles: ['old1'] }],
+    },
+    sources: {
+      old1: {
+        handle: 'old1',
+        text: 'Earlier zebra planning.',
+        role: 'user',
+        language: 'en',
+      },
+    },
+    budgets: { maxReadCalls: 20 },
+  });
+  const result = await buildMap(made.ctx, input({ batch: newBatch('The zebra migration needs a new checklist.') }));
+  expect(result).toEqual(patch);
+  expect(made.searchCalls[0]).toBe('zebra');
+  expect(made.childrenCalls).toContain('target');
+  expect(made.connectionsCalls).toContain('target');
+  expect(made.discussionCalls).toContain('target');
+  const request = made.requests[0];
+  if (!request) throw new Error('No completion request.');
+  expect(request.input).toContain('"graphCoverage": "incomplete"');
+  expect(request.input).toContain('"id": "target"');
+});
+
+test('buildMap falls back to the first page when search has no match', async () => {
+  const emptyPatch: KnowledgeGraphPatch = {
+    createCards: [],
+    updateCards: [],
+    createConnections: [],
+    updateConnections: [],
+  };
+  const made = makeCtx([JSON.stringify(emptyPatch)], firstPage(), {
+    overviewNextCursor: true,
+    budgets: { maxReadCalls: 20 },
+  });
+  const result = await buildMap(made.ctx, input({ batch: newBatch('A completely unrelated topic.') }));
+  expect(result).toEqual(emptyPatch);
+  expect(made.searchCalls.length).toBeGreaterThan(0);
+  const request = made.requests[0];
+  if (!request) throw new Error('No completion request.');
+  expect(request.input).toContain('"graphCoverage": "incomplete"');
+  expect(request.input).toContain('"id": "filler-00"');
+});
+
+test('buildMap bounds a cyclic neighbor expansion', async () => {
+  const alpha: KnowledgeOverviewCard = {
+    id: 'alpha',
+    parentId: null,
+    title: 'Alpha topic',
+    description: 'Alpha topic description.',
+    childCount: 0,
+  };
+  const beta: KnowledgeOverviewCard = {
+    id: 'beta',
+    parentId: null,
+    title: 'Beta topic',
+    description: 'Beta topic description.',
+    childCount: 0,
+  };
+  const link = (id: string, fromId: string, toId: string): KnowledgeCompactConnection => ({
+    id,
+    fromId,
+    toId,
+    directed: true,
+    label: 'relates',
+    explanation: 'The cards relate.',
+    origin: 'discussion',
+    revision: 1,
+  });
+  const patch: KnowledgeGraphPatch = {
+    createCards: [],
+    updateCards: [
+      {
+        id: 'alpha',
+        discussion: {
+          summary: 'Alpha update from the new passage.',
+          sources: [{ handle: 'n1' }],
+        },
+      },
+    ],
+    createConnections: [],
+    updateConnections: [],
+  };
+  const made = makeCtx([JSON.stringify(patch)], firstPage(), {
+    overviewNextCursor: true,
+    search: { alpha: [alpha] },
+    children: { alpha: [beta] },
+    connections: {
+      alpha: [link('link-ab', 'alpha', 'beta')],
+      beta: [link('link-ba', 'beta', 'alpha'), link('link-ab', 'alpha', 'beta')],
+    },
+    cards: {
+      beta: {
+        id: 'beta',
+        parentId: null,
+        title: 'Beta topic',
+        description: 'Beta topic description.',
+        aliases: [],
+        revision: 1,
+      },
+    },
+    budgets: { maxReadCalls: 20 },
+  });
+  const result = await buildMap(made.ctx, input({ batch: newBatch('Alpha topic update.') }));
+  expect(result).toEqual(patch);
+  expect(made.childrenCalls).toEqual(['alpha', 'beta']);
+  expect(made.connectionsCalls).toEqual(['alpha', 'beta']);
+  expect(made.cardCalls).toEqual([]);
+  const request = made.requests[0];
+  if (!request) throw new Error('No completion request.');
+  expect(request.input).toContain('"id": "beta"');
+  expect(request.input).toContain('"graphCoverage": "incomplete"');
+});
+
+test('buildMap marks a complete catalogue when the first page has no cursor', async () => {
+  const made = makeCtx([JSON.stringify(validPatch())], [overviewPeople, overviewPerformance]);
+  await buildMap(made.ctx, input());
+  const request = made.requests[0];
+  if (!request) throw new Error('No completion request.');
+  expect(request.input).toContain('"graphCoverage": "complete"');
+  expect(made.searchCalls).toEqual([]);
 });

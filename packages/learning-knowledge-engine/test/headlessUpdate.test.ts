@@ -14,7 +14,12 @@ import { createChat } from '../../core/src/db/repos/chatsRepo';
 import { insertMessage } from '../../core/src/db/repos/messagesRepo';
 import { createProject } from '../../core/src/db/repos/projectsRepo';
 import { listChatKnowledgeSources } from '../../core/src/knowledge/sources';
-import { listKnowledgeCards, listKnowledgeConnections } from '../../core/src/knowledge/storage';
+import {
+  listKnowledgeCards,
+  listKnowledgeConnections,
+  writeKnowledgeCard,
+} from '../../core/src/knowledge/storage';
+import type { KnowledgeCard } from '../../core/src/knowledge/types';
 import {
   sampleApprovedSentence,
   sampleBranchAText,
@@ -40,6 +45,7 @@ type PayloadSource = Readonly<{ handle: string; text: string; usage: string }>;
 type PayloadPriorEvidence = Readonly<{ cardId: string; handle: string; text: string; usage: string }>;
 
 type Payload = Readonly<{
+  graphCoverage?: string;
   graphOverview: readonly Readonly<{ id: string; title: string }>[];
   sources: readonly PayloadSource[];
   priorEvidence: readonly PayloadPriorEvidence[];
@@ -236,4 +242,139 @@ test('headless updateKnowledgeMap stores an A to C inference through the learnin
     db, engine: buildMap, complete, budgets: BUDGETS, projectId: project.id,
   })).toEqual({ status: 'up-to-date' });
   expect(requests).toHaveLength(completedCount);
+});
+
+test('headless update finds a card outside the first 32 through search and updates it', async () => {
+  const db = await testDb();
+  const project = await createProject(db, { title: 'Beyond first page', now: NOW });
+  const chat = await createChat(db, { projectId: project.id, title: 'First', now: NOW });
+  const threadId = chat.mainThreadId;
+  if (!threadId) throw new Error('Chat has no main thread.');
+  await insertMessage(db, {
+    id: 'msg-seed',
+    threadId,
+    parentId: null,
+    role: 'user',
+    content: 'Seed discussion for the stored graph.',
+    now: NOW,
+  });
+  const seedSources = await listChatKnowledgeSources(db, project.id);
+  const seedRef = seedSources[0]?.ref;
+  if (!seedRef) throw new Error('No seed source.');
+  const cards: KnowledgeCard[] = [];
+  for (let index = 0; index < 32; index += 1) {
+    cards.push({
+      id: `filler-${String(index).padStart(2, '0')}`,
+      parentId: null,
+      title: `Filler ${index}`,
+      description: `Filler ${index} description.`,
+      aliases: [],
+      discussions: [{ summary: 'Filler discussion.', sources: [seedRef] }],
+      revision: 1,
+    });
+  }
+  cards.push({
+    id: 'target-card',
+    parentId: null,
+    title: 'Zebra migration',
+    description: 'Zebra migration planning.',
+    aliases: [],
+    discussions: [{ summary: 'Earlier zebra planning.', sources: [seedRef] }],
+    revision: 1,
+  });
+  await db.transaction(async (tx) => {
+    for (const card of cards) await writeKnowledgeCard(tx, project.id, card);
+  });
+  const budgets: KnowledgeEngineBudgets = {
+    inputTokens: 10000,
+    outputTokens: 512,
+    maxReadCalls: 20,
+    maxReadTextChars: 20000,
+  };
+  const emptyPatch = {
+    createCards: [],
+    updateCards: [],
+    createConnections: [],
+    updateConnections: [],
+  };
+  const first = await updateKnowledgeMap({
+    db,
+    engine: buildMap,
+    complete: async () => JSON.stringify(emptyPatch),
+    budgets,
+    projectId: project.id,
+  });
+  expect(first.status).toBe('committed');
+
+  const zebraText = 'The zebra migration needs a new checklist.';
+  await insertMessage(db, {
+    id: 'msg-zebra',
+    threadId,
+    parentId: 'msg-seed',
+    role: 'user',
+    content: zebraText,
+    now: NOW,
+  });
+  const requests: KnowledgeCompletionRequest[] = [];
+  const complete: KnowledgeModelCompletion = async (request) => {
+    requests.push(request);
+    const payload = parsePayload(request);
+    const newSource = payload.sources.find((source) => source.text === zebraText);
+    if (!newSource) throw new Error('Payload has no zebra source.');
+    if (payload.graphOverview.some((card) => card.id === 'target-card')) {
+      return JSON.stringify({
+        createCards: [],
+        updateCards: [
+          {
+            id: 'target-card',
+            discussion: {
+              summary: zebraText,
+              sources: [{ handle: newSource.handle }],
+            },
+          },
+        ],
+        createConnections: [],
+        updateConnections: [],
+      });
+    }
+    return JSON.stringify({
+      createCards: [
+        {
+          tempId: 'duplicate-zebra',
+          parent: null,
+          title: 'Zebra migration',
+          description: 'Zebra migration planning.',
+          aliases: [],
+          discussion: {
+            summary: zebraText,
+            sources: [{ handle: newSource.handle }],
+          },
+        },
+      ],
+      updateCards: [],
+      createConnections: [],
+      updateConnections: [],
+    });
+  };
+  const second = await updateKnowledgeMap({
+    db,
+    engine: buildMap,
+    complete,
+    budgets,
+    projectId: project.id,
+  });
+  expect(second.status).toBe('committed');
+  expect(requests).toHaveLength(1);
+  const payload = parsePayload(requests[0]!);
+  expect(payload.graphCoverage).toBe('incomplete');
+  expect(payload.graphOverview.some((card) => card.id === 'target-card')).toBe(true);
+  const stored = await listKnowledgeCards(db, project.id);
+  expect(stored).toHaveLength(33);
+  const zebraCards = stored.filter((card) => card.title === 'Zebra migration');
+  expect(zebraCards).toHaveLength(1);
+  const zebraCard = zebraCards[0];
+  if (!zebraCard) throw new Error('No zebra card stored.');
+  expect(zebraCard.id).toBe('target-card');
+  expect(zebraCard.revision).toBe(2);
+  expect(zebraCard.discussions.some((discussion) => discussion.summary === zebraText)).toBe(true);
 });

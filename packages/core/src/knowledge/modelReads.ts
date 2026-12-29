@@ -2,7 +2,16 @@ import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
 import { resolveKnowledgeMessage } from './sources';
 import { createKnowledgeSourceCatalog, type KnowledgeSourceCatalog, type KnowledgeCatalogSource } from './sourceCatalog';
-import { knowledgeSourceRefKey } from './sourceState';
+import {
+  classifyKnowledgeMessageRefs,
+  knowledgeSourceRefKey,
+} from './sourceState';
+import {
+  collectKnowledgeVisibilityRefs,
+  knowledgeVisibilityStatusByKey,
+  projectKnowledgeVisibility,
+  type KnowledgeVisibleGraph,
+} from './visibility';
 import type {
   KnowledgeCard,
   KnowledgeCompactConnection,
@@ -31,6 +40,21 @@ import type {
  * A discussion view requires every source of the discussion.
  * A connection view requires every stored source on both
  * sides. A view with missing evidence is omitted.
+ *
+ * The snapshot is first projected through the shared
+ * project scoped visibility rule. A card with any
+ * unavailable or unclassifiable discussion source is
+ * hidden as a whole, with its incident connections, and
+ * its visible descendants are reparented. Only visible
+ * cards and connections are presented, so only their
+ * IDs enter presentedGraphIds. A repeated singleton
+ * read of the same card or connection returns no
+ * result, and a connection list never re-presents an
+ * edge it already presented. List reads stay bounded
+ * by the run budgets. This stops repeated traversal
+ * of a cyclic neighbor graph. The projection
+ * is classified once per adapter and cached in memory.
+ * No read runs inside a SQLite transaction here.
  */
 
 const MAX_PAGE_SIZE = 32;
@@ -226,22 +250,57 @@ export async function checkKnowledgeModelSourcesCurrent(
 
 export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): KnowledgeEngineReads {
   const { db, projectId, signal, budgets, snapshot, run } = input;
-  const overviewOf = overviewCards(snapshot.cards);
-  const cardById = new Map(snapshot.cards.map((card) => [card.id, card]));
-  const connectionById = new Map(snapshot.connections.map((connection) => [connection.id, connection]));
   const overviewText = (card: KnowledgeOverviewCard): number => card.title.length + card.description.length;
+  let visibleGraphPromise: Promise<KnowledgeVisibleGraph> | null = null;
+  const visitedCardPages = new Set<string>();
+  const visitedConnectionIds = new Set<string>();
+
+  function visibleGraph(): Promise<KnowledgeVisibleGraph> {
+    if (!visibleGraphPromise) {
+      visibleGraphPromise = (async (): Promise<KnowledgeVisibleGraph> => {
+        throwIfAborted(signal);
+        const classified = await classifyKnowledgeMessageRefs(
+          db,
+          projectId,
+          collectKnowledgeVisibilityRefs(snapshot.cards, snapshot.connections),
+          { signal },
+        );
+        throwIfAborted(signal);
+        return projectKnowledgeVisibility(
+          snapshot.cards,
+          snapshot.connections,
+          knowledgeVisibilityStatusByKey(classified),
+        );
+      })();
+    }
+    return visibleGraphPromise;
+  }
+
+  function claimCard(id: string): boolean {
+    if (visitedCardPages.has(id)) return false;
+    visitedCardPages.add(id);
+    return true;
+  }
+
+  function claimConnection(id: string): boolean {
+    if (visitedConnectionIds.has(id)) return false;
+    visitedConnectionIds.add(id);
+    return true;
+  }
 
   return {
     async overview(request) {
-      const page = paginate(run, budgets, signal, request, overviewOf, overviewText);
+      const graph = await visibleGraph();
+      const page = paginate(run, budgets, signal, request, overviewCards(graph.cards), overviewText);
       for (const item of page.items) run.presentedGraphIds.add(item.id);
       return page;
     },
 
     async card(id) {
       throwIfAborted(signal);
+      if (!claimCard(id)) return null;
       if (!spendCall(run, budgets)) return null;
-      const found = cardById.get(id);
+      const found = (await visibleGraph()).cardById.get(id);
       if (!found) return null;
       const cost = found.title.length + found.description.length + found.aliases.reduce((sum, alias) => sum + alias.length, 0);
       if (!spendText(run, budgets, cost)) return null;
@@ -257,12 +316,14 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
     },
 
     async children(id, request) {
+      const graph = await visibleGraph();
+      if (!graph.cardById.has(id)) return { items: [], nextCursor: null };
       const page = paginate(
         run,
         budgets,
         signal,
         request,
-        overviewOf.filter((card) => card.parentId === id),
+        overviewCards(graph.cards).filter((card) => card.parentId === id),
         overviewText,
       );
       for (const item of page.items) run.presentedGraphIds.add(item.id);
@@ -270,22 +331,41 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
     },
 
     async connections(id, request) {
-      const compact = snapshot.connections
+      const graph = await visibleGraph();
+      if (!graph.cardById.has(id)) return { items: [], nextCursor: null };
+      const compact = graph.connections
         .filter((connection) => connection.fromId === id || connection.toId === id)
         .map(compactConnection);
-      const page = paginate(run, budgets, signal, request, compact, (item) => item.label.length + item.explanation.length);
-      for (const item of page.items) {
+      // Page over the full adjacent list first, then drop edges
+      // already presented, so a cursor still names the same
+      // offset on the next call.
+      throwIfAborted(signal);
+      const offset = parseCursor(request.cursor);
+      if (offset === null || offset >= compact.length) return { items: [], nextCursor: null };
+      if (!spendCall(run, budgets)) return { items: [], nextCursor: null };
+      const limit = pageLimit(request.limit);
+      const pageItems = compact
+        .slice(offset, offset + limit)
+        .filter((item) => !visitedConnectionIds.has(item.id));
+      const cost = pageItems.reduce((total, item) => total + item.label.length + item.explanation.length, 0);
+      if (!spendText(run, budgets, cost)) return { items: [], nextCursor: null };
+      for (const item of pageItems) {
+        visitedConnectionIds.add(item.id);
         run.presentedGraphIds.add(item.id);
         run.presentedGraphIds.add(item.fromId);
         run.presentedGraphIds.add(item.toId);
       }
-      return page;
+      return {
+        items: pageItems,
+        nextCursor: offset + limit < compact.length ? String(offset + limit) : null,
+      };
     },
 
     async connection(id) {
       throwIfAborted(signal);
+      if (!claimConnection(id)) return null;
       if (!spendCall(run, budgets)) return null;
-      const found = connectionById.get(id);
+      const found = (await visibleGraph()).connectionById.get(id);
       if (!found) return null;
       if (!spendText(run, budgets, found.label.length + found.explanation.length)) return null;
       const fromHandles: KnowledgeSourceHandle[] = [];
@@ -308,7 +388,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
 
     async discussions(id, request) {
       throwIfAborted(signal);
-      const card = cardById.get(id);
+      const card = (await visibleGraph()).cardById.get(id);
       if (!card) return { items: [], nextCursor: null };
       const offset = parseCursor(request.cursor);
       if (offset === null || offset >= card.discussions.length) return { items: [], nextCursor: null };
@@ -341,12 +421,13 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
 
     async search(query, request) {
       const needle = query.trim().toLowerCase();
-      const overviewById = new Map(overviewOf.map((item) => [item.id, item]));
+      const graph = await visibleGraph();
+      const overviewById = new Map(overviewCards(graph.cards).map((item) => [item.id, item]));
       const matches = (needle
-        ? snapshot.cards.filter((card) => card.title.toLowerCase().includes(needle)
+        ? graph.cards.filter((card) => card.title.toLowerCase().includes(needle)
           || card.description.toLowerCase().includes(needle)
           || card.aliases.some((alias) => alias.toLowerCase().includes(needle)))
-        : snapshot.cards)
+        : graph.cards)
         .flatMap((card) => {
           const overview = overviewById.get(card.id);
           return overview ? [overview] : [];
