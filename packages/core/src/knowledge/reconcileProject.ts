@@ -40,16 +40,18 @@ import type {
  *
  * Superseded work is kept for stale reporting. Its discussions
  * and unsupported connections are removed and affected card
- * revisions advance once. Lost access clears affected
- * summaries, removes dependent connections, and purges
- * affected note sections or scopes. A card with no remaining
- * discussion and no superseded or current evidence is removed.
+ * revisions advance once. Lost access in any discussion
+ * removes the whole card. Card title, description, and
+ * aliases have no field-level provenance. A current
+ * discussion cannot keep those fields safe. Removal purges
+ * dependent connections and note sections or scopes.
  * Surviving direct children are reparented to the nearest
- * surviving ancestor. The graph revision advances once when
- * a model-visible record changes. Checkpoint keys that do not
- * match current evidence are removed. Still-current evidence
- * in a removed discussion is requeued by removing its keys.
- * Unaffected checkpoints keep their revisions.
+ * surviving ancestor. A summary-only loss drops only the
+ * summary. The graph revision advances once when a
+ * model-visible record changes. Checkpoint keys that do
+ * not match current evidence are removed. Still-current
+ * evidence from a removed card is requeued by removing
+ * its keys. Unaffected checkpoints keep their revisions.
  *
  * This slice uses chat sources only. Passage references have
  * no classification in this slice and follow the T10a
@@ -228,26 +230,20 @@ export async function reconcileKnowledgeProject(
     }
     const purgedSummaryIds = new Set(plan.purgedSummaries.map((entry) => entry.cardId));
 
-    // A card is removed only when every discussion is invalidated,
-    // no evidence remains current or superseded, and at least one
-    // reference lost access. Superseded evidence can be rebuilt
-    // from its new version, so such cards stay as stubs.
+    // Remove a card as a whole when any discussion reference
+    // lost access or has no classification. Title, description,
+    // and aliases have no field-level provenance. A current or
+    // superseded discussion cannot prove those fields are safe.
+    // Superseded-only cards stay. A summary-only loss does not
+    // remove a card whose discussions stay current or superseded.
     const deletedCardIds = new Set<string>();
     for (const card of cards) {
-      const invalidated = invalidatedIndexes.get(card.id);
-      if (!invalidated || invalidated.size === 0 || invalidated.size !== card.discussions.length) continue;
-      let hasCurrent = false;
-      let hasSuperseded = false;
-      let hasUnavailable = false;
       for (const discussion of card.discussions) {
-        for (const ref of discussion.sources) {
-          const status = statusOf(ref, byKey);
-          if (status === 'current') hasCurrent = true;
-          else if (status === 'superseded') hasSuperseded = true;
-          else hasUnavailable = true;
+        if (discussion.sources.some((ref) => statusOf(ref, byKey) === 'unavailable')) {
+          deletedCardIds.add(card.id);
+          break;
         }
       }
-      if (hasUnavailable && !hasCurrent && !hasSuperseded) deletedCardIds.add(card.id);
     }
 
     const cardWrites = new Map<string, KnowledgeCard>();
@@ -315,19 +311,33 @@ export async function reconcileKnowledgeProject(
     }
 
     // Requeue still-current evidence from removed discussions.
+    // A removed card loses its metadata too. Requeue every
+    // still-current reference from it, not only references
+    // that shared a discussion with a lost reference. A later
+    // build can then rebuild the card from current evidence.
     const requeue = new Map<string, Set<string>>();
+    const addRequeue = (ref: KnowledgeSourceRef): void => {
+      if (statusOf(ref, byKey) !== 'current' || !isMessageRef(ref)) return;
+      let sourceKeys = requeue.get(ref.threadId);
+      if (!sourceKeys) {
+        sourceKeys = new Set<string>();
+        requeue.set(ref.threadId, sourceKeys);
+      }
+      sourceKeys.add(ref.messageId);
+    };
     for (const entry of plan.invalidatedDiscussions) {
       const card = cardById.get(entry.cardId);
       const discussion = card?.discussions[entry.discussionIndex];
       if (!discussion) continue;
-      for (const ref of discussion.sources) {
-        if (statusOf(ref, byKey) !== 'current' || !isMessageRef(ref)) continue;
-        let sourceKeys = requeue.get(ref.threadId);
-        if (!sourceKeys) {
-          sourceKeys = new Set<string>();
-          requeue.set(ref.threadId, sourceKeys);
-        }
-        sourceKeys.add(ref.messageId);
+      for (const ref of discussion.sources) addRequeue(ref);
+    }
+    for (const card of cards) {
+      if (!deletedCardIds.has(card.id)) continue;
+      for (const discussion of card.discussions) {
+        for (const ref of discussion.sources) addRequeue(ref);
+      }
+      if (card.summary) {
+        for (const ref of card.summary.sources) addRequeue(ref);
       }
     }
 
