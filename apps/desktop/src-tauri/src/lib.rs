@@ -124,7 +124,7 @@ pub fn run() {
     {
         window.title = app_name;
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(database::DatabaseAccess::default())
         .manage(local_inference::LocalInference::new())
         .plugin(database::legacy_storage_plugin())
@@ -175,10 +175,16 @@ pub fn run() {
             local_inference::local_inference_remove,
             local_inference::local_inference_chat,
             updates_gate::download_and_install_verified
-        ])
-        .build(context)
-        .expect("error while building Abrys")
-        .run(|app_handle, event| {
+        ]);
+    let app = match builder.build(context) {
+        Ok(app) => app,
+        Err(error) => {
+            // Plugin initialization failed before any window exists.
+            database::report_startup_error(&error);
+            std::process::exit(1);
+        }
+    };
+    app.run(|app_handle, event| {
             if matches!(
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit

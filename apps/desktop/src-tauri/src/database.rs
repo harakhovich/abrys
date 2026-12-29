@@ -347,6 +347,31 @@ pub async fn configure(instances: &DbInstances) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// Startup runs before any window exists. A failed plugin initialization must be
+/// visible as a native dialog: an unhandled error stops the app with no message.
+pub fn report_startup_error(error: &tauri::Error) {
+    let locale = sys_locale::get_locale().unwrap_or_default();
+    let language = locale.split(['-', '_']).next().unwrap_or_default();
+    let catalog = match language {
+        "ru" => include_str!("../../src/i18n/ru.json"),
+        "cs" => include_str!("../../src/i18n/cs.json"),
+        _ => include_str!("../../src/i18n/en.json"),
+    };
+    let strings: serde_json::Value = serde_json::from_str(catalog).expect("Invalid UI catalog");
+    let text = |key: &str| strings[key].as_str().unwrap_or_default().to_owned();
+    let message = if error.to_string().contains("previously applied but is missing") {
+        text("startup.database.newer")
+    } else {
+        text("startup.database.generic")
+    };
+    eprintln!("abrys: cannot start: {error}");
+    rfd::MessageDialog::new()
+        .set_title(text("startup.database.title"))
+        .set_description(format!("{message}\n\n{error}"))
+        .set_level(rfd::MessageLevel::Error)
+        .show();
+}
+
 async fn single_connection_pool(pool: &SqlitePool) -> Result<SqlitePool, sqlx::Error> {
     pool_options()
         .connect_with((*pool.connect_options()).clone().foreign_keys(true))

@@ -1,4 +1,7 @@
 {
+  "startup.database.title": "Abrys cannot open the profile",
+  "startup.database.newer": "This profile was created by a newer version of Abrys. Install that version or a newer one, then open Abrys again.",
+  "startup.database.generic": "Abrys cannot open the local database.",
   "upgrade.removeMemory": "This update permanently deletes all old memory entries. Chats and materials will remain. Delete these entries and continue?",
   "upgrade.removeKnowledgeMap": "This update permanently deletes Knowledge Map data. Chats and materials will remain. Delete this data and continue?",
   "upgrade.cancelled": "Update canceled. Your data is unchanged. Restart the app to try again.",

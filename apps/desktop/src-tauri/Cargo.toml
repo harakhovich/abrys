@@ -34,6 +34,9 @@ ml-dsa = "0.1"
 keyring = { version = "4.2", features = ["v1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sys-locale = "0.3"
+# Native dialog for failures that happen before any window exists.
+rfd = "0.18"
 thiserror = "2"
 sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "migrate"] }
 tokio = { version = "1", features = ["io-util", "process", "sync", "time"] }

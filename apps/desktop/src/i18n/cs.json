@@ -1,4 +1,7 @@
 {
+  "startup.database.title": "Abrys nemůže otevřít profil",
+  "startup.database.newer": "Tento profil vytvořila novější verze aplikace Abrys. Nainstalujte tuto nebo novější verzi a aplikaci znovu otevřete.",
+  "startup.database.generic": "Aplikace Abrys nemůže otevřít místní databázi.",
   "upgrade.removeMemory": "Aktualizace trvale odstraní všechny staré záznamy paměti. Chaty a materiály zůstanou zachovány. Odstranit záznamy a pokračovat?",
   "upgrade.removeKnowledgeMap": "Aktualizace trvale odstraní všechna data mapy znalostí. Chaty a materiály zůstanou zachovány. Odstranit data a pokračovat?",
   "upgrade.cancelled": "Aktualizace byla zrušena. Data se nezměnila. Pro další pokus aplikaci restartujte.",
