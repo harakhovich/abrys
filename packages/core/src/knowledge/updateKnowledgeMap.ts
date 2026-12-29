@@ -3,9 +3,15 @@ import { ulid } from '../domain/ulid';
 import { getProjectContext } from '../db/repos/projectsRepo';
 import { selectNextKnowledgeBatch, type KnowledgeBatch } from './batching';
 import { applyKnowledgePatch } from './graph';
-import { listChatKnowledgeSources, resolveKnowledgeMessage, type KnowledgeSource } from './sources';
+import { listChatKnowledgeSources, type KnowledgeSource } from './sources';
 import { reconcileKnowledgeProject } from './reconcileProject';
-import { createKnowledgeSourceCatalog, type KnowledgeSourceCatalog } from './sourceCatalog';
+import {
+  buildKnowledgeModelReads,
+  checkKnowledgeModelSourcesCurrent,
+  createKnowledgeModelRun,
+  markKnowledgeModelSourceUsed,
+  registerKnowledgeModelSource,
+} from './modelReads';
 import {
   commitKnowledgeBatch,
   getKnowledgeGraphState,
@@ -17,22 +23,13 @@ import type {
   KnowledgeBatchSource,
   KnowledgeBuildMapInput,
   KnowledgeCard,
-  KnowledgeCompactConnection,
   KnowledgeConnection,
-  KnowledgeDiscussionView,
   KnowledgeEngine,
   KnowledgeEngineBudgets,
   KnowledgeEngineContext,
-  KnowledgeEngineReads,
   KnowledgeError,
   KnowledgeGraphPatch,
   KnowledgeModelCompletion,
-  KnowledgeOverviewCard,
-  KnowledgePage,
-  KnowledgePageRequest,
-  KnowledgeSourceExcerpt,
-  KnowledgeSourceHandle,
-  KnowledgeSourceRef,
 } from './types';
 
 /**
@@ -80,7 +77,6 @@ export type KnowledgeMapUpdateResult =
 
 const MAX_CONFLICT_RETRIES = 2;
 const PATCH_ID_POOL_SIZE = 32;
-const MAX_PAGE_SIZE = 32;
 
 type Snapshot = Readonly<{
   sources: readonly KnowledgeSource[];
@@ -91,15 +87,6 @@ type Snapshot = Readonly<{
   batch: KnowledgeBatch;
   projectContext: string;
 }>;
-
-type RunState = {
-  catalog: KnowledgeSourceCatalog;
-  handleRef: Map<string, KnowledgeSourceRef>;
-  seenIds: Set<string>;
-  usedRefs: Map<string, KnowledgeSourceRef>;
-  calls: number;
-  textChars: number;
-};
 
 type AttemptOutcome =
   | Readonly<{ kind: 'no-batch' }>
@@ -117,40 +104,6 @@ function isAbortError(error: unknown): boolean {
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   signal?.throwIfAborted();
-}
-
-function copySourceRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
-  if (ref.kind === 'message') {
-    return {
-      kind: 'message',
-      chatId: ref.chatId,
-      threadId: ref.threadId,
-      messageId: ref.messageId,
-      version: ref.version,
-      ...(ref.span ? { span: { start: ref.span.start, end: ref.span.end } } : {}),
-    };
-  }
-  return {
-    kind: 'passage',
-    materialId: ref.materialId,
-    version: ref.version,
-    page: ref.page,
-    span: { start: ref.span.start, end: ref.span.end },
-  };
-}
-
-function refKey(ref: KnowledgeSourceRef): string {
-  if (ref.kind === 'message') {
-    return JSON.stringify([
-      'message',
-      ref.chatId,
-      ref.threadId,
-      ref.messageId,
-      ref.version,
-      ref.span ? [ref.span.start, ref.span.end] : null,
-    ]);
-  }
-  return JSON.stringify(['passage', ref.materialId, ref.version, ref.page, [ref.span.start, ref.span.end]]);
 }
 
 function resolveBuildMap(engine: KnowledgeEngine | KnowledgeBuildMapFunction): KnowledgeBuildMapFunction {
@@ -241,252 +194,6 @@ async function loadSnapshot(
   };
 }
 
-function createRunState(): RunState {
-  return {
-    catalog: createKnowledgeSourceCatalog(`run-${ulid()}`),
-    handleRef: new Map(),
-    seenIds: new Set(),
-    usedRefs: new Map(),
-    calls: 0,
-    textChars: 0,
-  };
-}
-
-function registerSource(run: RunState, source: KnowledgeSource): KnowledgeSourceHandle {
-  const handle = run.catalog.register(source);
-  run.handleRef.set(handle, copySourceRef(source.ref));
-  return handle;
-}
-
-function markUsed(run: RunState, ref: KnowledgeSourceRef): void {
-  run.usedRefs.set(refKey(ref), copySourceRef(ref));
-}
-
-function overviewCards(cards: readonly KnowledgeCard[]): KnowledgeOverviewCard[] {
-  const childCounts = new Map<string, number>();
-  for (const card of cards) {
-    if (card.parentId !== null) childCounts.set(card.parentId, (childCounts.get(card.parentId) ?? 0) + 1);
-  }
-  return cards.map((card) => ({
-    id: card.id,
-    parentId: card.parentId,
-    title: card.title,
-    description: card.description,
-    childCount: childCounts.get(card.id) ?? 0,
-  }));
-}
-
-function compactConnection(connection: KnowledgeConnection): KnowledgeCompactConnection {
-  return {
-    id: connection.id,
-    fromId: connection.fromId,
-    toId: connection.toId,
-    directed: connection.directed,
-    label: connection.label,
-    explanation: connection.explanation,
-    origin: connection.origin,
-    revision: connection.revision,
-  };
-}
-
-function parseCursor(cursor: string | undefined): number | null {
-  if (cursor === undefined) return 0;
-  if (!/^\d+$/.test(cursor)) return null;
-  const offset = Number(cursor);
-  return Number.isSafeInteger(offset) ? offset : null;
-}
-
-function pageLimit(limit: number): number {
-  if (!Number.isFinite(limit)) return MAX_PAGE_SIZE;
-  return Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(limit)));
-}
-
-function spendCall(run: RunState, budgets: KnowledgeEngineBudgets): boolean {
-  if (run.calls >= budgets.maxReadCalls) return false;
-  run.calls += 1;
-  return true;
-}
-
-function spendText(run: RunState, budgets: KnowledgeEngineBudgets, length: number): boolean {
-  if (run.textChars + length > budgets.maxReadTextChars) return false;
-  run.textChars += length;
-  return true;
-}
-
-function paginate<T>(
-  run: RunState,
-  budgets: KnowledgeEngineBudgets,
-  signal: AbortSignal | undefined,
-  request: KnowledgePageRequest,
-  items: readonly T[],
-  textCost: (item: T) => number,
-): KnowledgePage<T> {
-  throwIfAborted(signal);
-  const offset = parseCursor(request.cursor);
-  if (offset === null || offset >= items.length) return { items: [], nextCursor: null };
-  if (!spendCall(run, budgets)) return { items: [], nextCursor: null };
-  const limit = pageLimit(request.limit);
-  const pageItems = items.slice(offset, offset + limit);
-  const cost = pageItems.reduce((total, item) => total + textCost(item), 0);
-  if (!spendText(run, budgets, cost)) return { items: [], nextCursor: null };
-  return {
-    items: pageItems,
-    nextCursor: offset + limit < items.length ? String(offset + limit) : null,
-  };
-}
-
-async function resolveHandle(
-  db: SqlDriver,
-  projectId: string,
-  signal: AbortSignal | undefined,
-  run: RunState,
-  ref: KnowledgeSourceRef,
-): Promise<KnowledgeSourceHandle | null> {
-  if (ref.kind !== 'message') return null;
-  const resolved = await resolveKnowledgeMessage(db, projectId, ref, { signal });
-  if (!resolved) return null;
-  return registerSource(run, resolved);
-}
-
-function buildReads(
-  db: SqlDriver,
-  projectId: string,
-  signal: AbortSignal | undefined,
-  budgets: KnowledgeEngineBudgets,
-  snapshot: Snapshot,
-  run: RunState,
-): KnowledgeEngineReads {
-  const overviewOf = overviewCards(snapshot.cards);
-  const cardById = new Map(snapshot.cards.map((card) => [card.id, card]));
-  const connectionById = new Map(snapshot.connections.map((connection) => [connection.id, connection]));
-  const overviewText = (card: KnowledgeOverviewCard): number => card.title.length + card.description.length;
-
-  return {
-    async overview(request) {
-      const page = paginate(run, budgets, signal, request, overviewOf, overviewText);
-      for (const item of page.items) run.seenIds.add(item.id);
-      return page;
-    },
-
-    async card(id) {
-      throwIfAborted(signal);
-      if (!spendCall(run, budgets)) return null;
-      const found = cardById.get(id);
-      if (!found) return null;
-      const cost = found.title.length + found.description.length + found.aliases.reduce((sum, alias) => sum + alias.length, 0);
-      if (!spendText(run, budgets, cost)) return null;
-      run.seenIds.add(found.id);
-      return {
-        id: found.id,
-        parentId: found.parentId,
-        title: found.title,
-        description: found.description,
-        aliases: [...found.aliases],
-        revision: found.revision,
-      };
-    },
-
-    async children(id, request) {
-      const page = paginate(
-        run,
-        budgets,
-        signal,
-        request,
-        overviewOf.filter((card) => card.parentId === id),
-        overviewText,
-      );
-      for (const item of page.items) run.seenIds.add(item.id);
-      return page;
-    },
-
-    async connections(id, request) {
-      const compact = snapshot.connections
-        .filter((connection) => connection.fromId === id || connection.toId === id)
-        .map(compactConnection);
-      const page = paginate(run, budgets, signal, request, compact, (item) => item.label.length + item.explanation.length);
-      for (const item of page.items) {
-        run.seenIds.add(item.id);
-        run.seenIds.add(item.fromId);
-        run.seenIds.add(item.toId);
-      }
-      return page;
-    },
-
-    async connection(id) {
-      throwIfAborted(signal);
-      if (!spendCall(run, budgets)) return null;
-      const found = connectionById.get(id);
-      if (!found) return null;
-      if (!spendText(run, budgets, found.label.length + found.explanation.length)) return null;
-      const fromHandles: KnowledgeSourceHandle[] = [];
-      for (const ref of found.fromSources) {
-        const handle = await resolveHandle(db, projectId, signal, run, ref);
-        if (handle) fromHandles.push(handle);
-      }
-      const toHandles: KnowledgeSourceHandle[] = [];
-      for (const ref of found.toSources) {
-        const handle = await resolveHandle(db, projectId, signal, run, ref);
-        if (handle) toHandles.push(handle);
-      }
-      run.seenIds.add(found.id);
-      run.seenIds.add(found.fromId);
-      run.seenIds.add(found.toId);
-      return { ...compactConnection(found), fromSourceHandles: fromHandles, toSourceHandles: toHandles };
-    },
-
-    async discussions(id, request) {
-      throwIfAborted(signal);
-      const card = cardById.get(id);
-      if (!card) return { items: [], nextCursor: null };
-      const offset = parseCursor(request.cursor);
-      if (offset === null || offset >= card.discussions.length) return { items: [], nextCursor: null };
-      if (!spendCall(run, budgets)) return { items: [], nextCursor: null };
-      const limit = pageLimit(request.limit);
-      const rawPage = card.discussions.slice(offset, offset + limit);
-      const views: KnowledgeDiscussionView[] = [];
-      for (const discussion of rawPage) {
-        const handles: KnowledgeSourceHandle[] = [];
-        for (const ref of discussion.sources) {
-          const handle = await resolveHandle(db, projectId, signal, run, ref);
-          if (handle) handles.push(handle);
-        }
-        if (handles.length > 0) views.push({ summary: discussion.summary, sourceHandles: handles });
-      }
-      const cost = views.reduce((total, view) => total + view.summary.length, 0);
-      if (!spendText(run, budgets, cost)) return { items: [], nextCursor: null };
-      run.seenIds.add(id);
-      return {
-        items: views,
-        nextCursor: offset + limit < card.discussions.length ? String(offset + limit) : null,
-      };
-    },
-
-    async search(query, request) {
-      const needle = query.trim().toLowerCase();
-      const matches = (needle
-        ? snapshot.cards.filter((card) => card.title.toLowerCase().includes(needle)
-          || card.description.toLowerCase().includes(needle)
-          || card.aliases.some((alias) => alias.toLowerCase().includes(needle)))
-        : snapshot.cards)
-        .map((card) => overviewOf.find((item) => item.id === card.id)!);
-      const page = paginate(run, budgets, signal, request, matches, overviewText);
-      for (const item of page.items) run.seenIds.add(item.id);
-      return page;
-    },
-
-    async source(handle) {
-      throwIfAborted(signal);
-      if (!spendCall(run, budgets)) return null;
-      const excerpt: KnowledgeSourceExcerpt | null = run.catalog.excerpt(handle);
-      if (!excerpt) return null;
-      if (!spendText(run, budgets, excerpt.text.length)) return null;
-      const ref = run.handleRef.get(handle);
-      if (ref) markUsed(run, ref);
-      return excerpt;
-    },
-  };
-}
-
 function allocateIds(snapshot: Snapshot): { newCardIds: string[]; newConnectionIds: string[] } {
   const taken = new Set<string>([
     ...snapshot.cards.map((card) => card.id),
@@ -521,13 +228,13 @@ async function attemptOnce(
   const snapshot = await loadSnapshot(db, projectId, signal, textBudgetTokens(budgets));
   if (!snapshot) return { kind: 'no-batch' };
 
-  const run = createRunState();
+  const run = createKnowledgeModelRun();
   const sourceByKey = new Map(snapshot.sources.map((source) => [source.sourceKey, source]));
   const batchSources: KnowledgeBatchSource[] = [];
   for (const item of snapshot.batch.items) {
     const base = sourceByKey.get(item.sourceKey);
     if (!base) throw new Error('Knowledge batch names an unknown source.');
-    const handle = registerSource(run, {
+    const handle = registerKnowledgeModelSource(run, {
       ref: item.ref,
       sourceKey: item.sourceKey,
       streamKey: item.streamKey,
@@ -536,7 +243,7 @@ async function attemptOnce(
       createdAt: item.createdAt,
       sequence: item.sequence,
     });
-    markUsed(run, item.ref);
+    markKnowledgeModelSourceUsed(run, item.ref);
     batchSources.push({
       handle,
       text: item.text,
@@ -548,7 +255,14 @@ async function attemptOnce(
   }
 
   const engineContext: KnowledgeEngineContext = {
-    reads: buildReads(db, projectId, signal, budgets, snapshot, run),
+    reads: buildKnowledgeModelReads({
+      db,
+      projectId,
+      signal,
+      budgets,
+      snapshot: { cards: snapshot.cards, connections: snapshot.connections },
+      run,
+    }),
     complete,
     budgets,
     ...(signal ? { signal } : {}),
@@ -589,7 +303,7 @@ async function attemptOnce(
     newConnectionIds,
     resolveSource: (selection) => {
       const ref = run.catalog.resolve(selection);
-      if (ref) markUsed(run, ref);
+      if (ref) markKnowledgeModelSourceUsed(run, ref);
       return ref;
     },
   });
@@ -615,12 +329,8 @@ async function attemptOnce(
     },
     async (tx) => {
       throwIfAborted(signal);
-      for (const ref of run.usedRefs.values()) {
-        if (ref.kind !== 'message') return { status: 'changed' as const };
-        const resolved = await resolveKnowledgeMessage(tx, projectId, ref, { signal });
-        if (!resolved) return { status: 'changed' as const };
-      }
-      return { status: 'current' as const };
+      const current = await checkKnowledgeModelSourcesCurrent(tx, projectId, run.usedRefs.values(), signal);
+      return current ? { status: 'current' as const } : { status: 'changed' as const };
     },
   );
 

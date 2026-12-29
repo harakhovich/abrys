@@ -1,0 +1,344 @@
+import type { SqlDriver } from '../db/sqlDriver';
+import { ulid } from '../domain/ulid';
+import { resolveKnowledgeMessage } from './sources';
+import { createKnowledgeSourceCatalog, type KnowledgeSourceCatalog, type KnowledgeCatalogSource } from './sourceCatalog';
+import { knowledgeSourceRefKey } from './sourceState';
+import type {
+  KnowledgeCard,
+  KnowledgeCompactConnection,
+  KnowledgeConnection,
+  KnowledgeDiscussionView,
+  KnowledgeEngineBudgets,
+  KnowledgeEngineReads,
+  KnowledgeOverviewCard,
+  KnowledgePage,
+  KnowledgePageRequest,
+  KnowledgeSourceExcerpt,
+  KnowledgeSourceHandle,
+  KnowledgeSourceRef,
+} from './types';
+
+/**
+ * Internal model snapshot readers for Knowledge V1.
+ *
+ * One run owns one source catalog and one set of budgets.
+ * The caller supplies a project scoped snapshot of cards
+ * and connections. Reads resolve stored message references
+ * against the current project. Reads expose handles only.
+ * They never expose stored source locators.
+ *
+ * A discussion view requires every source of the discussion.
+ * A connection view requires every stored source on both
+ * sides. A view with missing evidence is omitted.
+ */
+
+const MAX_PAGE_SIZE = 32;
+
+export type KnowledgeModelSnapshot = Readonly<{
+  cards: readonly KnowledgeCard[];
+  connections: readonly KnowledgeConnection[];
+}>;
+
+export type KnowledgeModelRun = {
+  catalog: KnowledgeSourceCatalog;
+  handleRef: Map<string, KnowledgeSourceRef>;
+  seenIds: Set<string>;
+  usedRefs: Map<string, KnowledgeSourceRef>;
+  calls: number;
+  textChars: number;
+};
+
+export type KnowledgeModelReadsInput = Readonly<{
+  db: SqlDriver;
+  projectId: string;
+  signal?: AbortSignal;
+  budgets: KnowledgeEngineBudgets;
+  snapshot: KnowledgeModelSnapshot;
+  run: KnowledgeModelRun;
+}>;
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  signal?.throwIfAborted();
+}
+
+function copySourceRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
+  if (ref.kind === 'message') {
+    return {
+      kind: 'message',
+      chatId: ref.chatId,
+      threadId: ref.threadId,
+      messageId: ref.messageId,
+      version: ref.version,
+      ...(ref.span ? { span: { start: ref.span.start, end: ref.span.end } } : {}),
+    };
+  }
+  return {
+    kind: 'passage',
+    materialId: ref.materialId,
+    version: ref.version,
+    page: ref.page,
+    span: { start: ref.span.start, end: ref.span.end },
+  };
+}
+
+export function createKnowledgeModelRun(): KnowledgeModelRun {
+  return {
+    catalog: createKnowledgeSourceCatalog(`run-${ulid()}`),
+    handleRef: new Map(),
+    seenIds: new Set(),
+    usedRefs: new Map(),
+    calls: 0,
+    textChars: 0,
+  };
+}
+
+export function registerKnowledgeModelSource(run: KnowledgeModelRun, source: KnowledgeCatalogSource): KnowledgeSourceHandle {
+  const handle = run.catalog.register(source);
+  run.handleRef.set(handle, copySourceRef(source.ref));
+  return handle;
+}
+
+export function markKnowledgeModelSourceUsed(run: KnowledgeModelRun, ref: KnowledgeSourceRef): void {
+  run.usedRefs.set(knowledgeSourceRefKey(ref), copySourceRef(ref));
+}
+
+function overviewCards(cards: readonly KnowledgeCard[]): KnowledgeOverviewCard[] {
+  const childCounts = new Map<string, number>();
+  for (const card of cards) {
+    if (card.parentId !== null) childCounts.set(card.parentId, (childCounts.get(card.parentId) ?? 0) + 1);
+  }
+  return cards.map((card) => ({
+    id: card.id,
+    parentId: card.parentId,
+    title: card.title,
+    description: card.description,
+    childCount: childCounts.get(card.id) ?? 0,
+  }));
+}
+
+function compactConnection(connection: KnowledgeConnection): KnowledgeCompactConnection {
+  return {
+    id: connection.id,
+    fromId: connection.fromId,
+    toId: connection.toId,
+    directed: connection.directed,
+    label: connection.label,
+    explanation: connection.explanation,
+    origin: connection.origin,
+    revision: connection.revision,
+  };
+}
+
+function parseCursor(cursor: string | undefined): number | null {
+  if (cursor === undefined) return 0;
+  if (!/^\d+$/.test(cursor)) return null;
+  const offset = Number(cursor);
+  return Number.isSafeInteger(offset) ? offset : null;
+}
+
+function pageLimit(limit: number): number {
+  if (!Number.isFinite(limit)) return MAX_PAGE_SIZE;
+  return Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(limit)));
+}
+
+function spendCall(run: KnowledgeModelRun, budgets: KnowledgeEngineBudgets): boolean {
+  if (run.calls >= budgets.maxReadCalls) return false;
+  run.calls += 1;
+  return true;
+}
+
+function spendText(run: KnowledgeModelRun, budgets: KnowledgeEngineBudgets, length: number): boolean {
+  if (run.textChars + length > budgets.maxReadTextChars) return false;
+  run.textChars += length;
+  return true;
+}
+
+function paginate<T>(
+  run: KnowledgeModelRun,
+  budgets: KnowledgeEngineBudgets,
+  signal: AbortSignal | undefined,
+  request: KnowledgePageRequest,
+  items: readonly T[],
+  textCost: (item: T) => number,
+): KnowledgePage<T> {
+  throwIfAborted(signal);
+  const offset = parseCursor(request.cursor);
+  if (offset === null || offset >= items.length) return { items: [], nextCursor: null };
+  if (!spendCall(run, budgets)) return { items: [], nextCursor: null };
+  const limit = pageLimit(request.limit);
+  const pageItems = items.slice(offset, offset + limit);
+  const cost = pageItems.reduce((total, item) => total + textCost(item), 0);
+  if (!spendText(run, budgets, cost)) return { items: [], nextCursor: null };
+  return {
+    items: pageItems,
+    nextCursor: offset + limit < items.length ? String(offset + limit) : null,
+  };
+}
+
+export async function resolveKnowledgeModelSource(
+  db: SqlDriver,
+  projectId: string,
+  signal: AbortSignal | undefined,
+  run: KnowledgeModelRun,
+  ref: KnowledgeSourceRef,
+): Promise<KnowledgeSourceHandle | null> {
+  if (ref.kind !== 'message') return null;
+  const resolved = await resolveKnowledgeMessage(db, projectId, ref, { signal });
+  if (!resolved) return null;
+  return registerKnowledgeModelSource(run, resolved);
+}
+
+export async function checkKnowledgeModelSourcesCurrent(
+  db: SqlDriver,
+  projectId: string,
+  refs: Iterable<KnowledgeSourceRef>,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  for (const ref of refs) {
+    if (ref.kind !== 'message') return false;
+    const resolved = await resolveKnowledgeMessage(db, projectId, ref, { signal });
+    if (!resolved) return false;
+  }
+  return true;
+}
+
+export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): KnowledgeEngineReads {
+  const { db, projectId, signal, budgets, snapshot, run } = input;
+  const overviewOf = overviewCards(snapshot.cards);
+  const cardById = new Map(snapshot.cards.map((card) => [card.id, card]));
+  const connectionById = new Map(snapshot.connections.map((connection) => [connection.id, connection]));
+  const overviewText = (card: KnowledgeOverviewCard): number => card.title.length + card.description.length;
+
+  return {
+    async overview(request) {
+      const page = paginate(run, budgets, signal, request, overviewOf, overviewText);
+      for (const item of page.items) run.seenIds.add(item.id);
+      return page;
+    },
+
+    async card(id) {
+      throwIfAborted(signal);
+      if (!spendCall(run, budgets)) return null;
+      const found = cardById.get(id);
+      if (!found) return null;
+      const cost = found.title.length + found.description.length + found.aliases.reduce((sum, alias) => sum + alias.length, 0);
+      if (!spendText(run, budgets, cost)) return null;
+      run.seenIds.add(found.id);
+      return {
+        id: found.id,
+        parentId: found.parentId,
+        title: found.title,
+        description: found.description,
+        aliases: [...found.aliases],
+        revision: found.revision,
+      };
+    },
+
+    async children(id, request) {
+      const page = paginate(
+        run,
+        budgets,
+        signal,
+        request,
+        overviewOf.filter((card) => card.parentId === id),
+        overviewText,
+      );
+      for (const item of page.items) run.seenIds.add(item.id);
+      return page;
+    },
+
+    async connections(id, request) {
+      const compact = snapshot.connections
+        .filter((connection) => connection.fromId === id || connection.toId === id)
+        .map(compactConnection);
+      const page = paginate(run, budgets, signal, request, compact, (item) => item.label.length + item.explanation.length);
+      for (const item of page.items) {
+        run.seenIds.add(item.id);
+        run.seenIds.add(item.fromId);
+        run.seenIds.add(item.toId);
+      }
+      return page;
+    },
+
+    async connection(id) {
+      throwIfAborted(signal);
+      if (!spendCall(run, budgets)) return null;
+      const found = connectionById.get(id);
+      if (!found) return null;
+      if (!spendText(run, budgets, found.label.length + found.explanation.length)) return null;
+      const fromHandles: KnowledgeSourceHandle[] = [];
+      for (const ref of found.fromSources) {
+        const handle = await resolveKnowledgeModelSource(db, projectId, signal, run, ref);
+        if (!handle) return null;
+        fromHandles.push(handle);
+      }
+      const toHandles: KnowledgeSourceHandle[] = [];
+      for (const ref of found.toSources) {
+        const handle = await resolveKnowledgeModelSource(db, projectId, signal, run, ref);
+        if (!handle) return null;
+        toHandles.push(handle);
+      }
+      run.seenIds.add(found.id);
+      run.seenIds.add(found.fromId);
+      run.seenIds.add(found.toId);
+      return { ...compactConnection(found), fromSourceHandles: fromHandles, toSourceHandles: toHandles };
+    },
+
+    async discussions(id, request) {
+      throwIfAborted(signal);
+      const card = cardById.get(id);
+      if (!card) return { items: [], nextCursor: null };
+      const offset = parseCursor(request.cursor);
+      if (offset === null || offset >= card.discussions.length) return { items: [], nextCursor: null };
+      if (!spendCall(run, budgets)) return { items: [], nextCursor: null };
+      const limit = pageLimit(request.limit);
+      const rawPage = card.discussions.slice(offset, offset + limit);
+      const views: KnowledgeDiscussionView[] = [];
+      for (const discussion of rawPage) {
+        if (discussion.sources.length === 0) continue;
+        const handles: KnowledgeSourceHandle[] = [];
+        let complete = true;
+        for (const ref of discussion.sources) {
+          const handle = await resolveKnowledgeModelSource(db, projectId, signal, run, ref);
+          if (!handle) {
+            complete = false;
+            break;
+          }
+          handles.push(handle);
+        }
+        if (complete) views.push({ summary: discussion.summary, sourceHandles: handles });
+      }
+      const cost = views.reduce((total, view) => total + view.summary.length, 0);
+      if (!spendText(run, budgets, cost)) return { items: [], nextCursor: null };
+      run.seenIds.add(id);
+      return {
+        items: views,
+        nextCursor: offset + limit < card.discussions.length ? String(offset + limit) : null,
+      };
+    },
+
+    async search(query, request) {
+      const needle = query.trim().toLowerCase();
+      const matches = (needle
+        ? snapshot.cards.filter((card) => card.title.toLowerCase().includes(needle)
+          || card.description.toLowerCase().includes(needle)
+          || card.aliases.some((alias) => alias.toLowerCase().includes(needle)))
+        : snapshot.cards)
+        .map((card) => overviewOf.find((item) => item.id === card.id)!);
+      const page = paginate(run, budgets, signal, request, matches, overviewText);
+      for (const item of page.items) run.seenIds.add(item.id);
+      return page;
+    },
+
+    async source(handle) {
+      throwIfAborted(signal);
+      if (!spendCall(run, budgets)) return null;
+      const excerpt: KnowledgeSourceExcerpt | null = run.catalog.excerpt(handle);
+      if (!excerpt) return null;
+      if (!spendText(run, budgets, excerpt.text.length)) return null;
+      const ref = run.handleRef.get(handle);
+      if (ref) markKnowledgeModelSourceUsed(run, ref);
+      return excerpt;
+    },
+  };
+}
