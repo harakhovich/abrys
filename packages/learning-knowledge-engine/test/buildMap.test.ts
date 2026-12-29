@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test';
+import { estimateTokens } from '@abrys/core';
 import type {
   KnowledgeBuildMapInput,
   KnowledgeCompletionRequest,
+  KnowledgeDiscussionView,
+  KnowledgeEngineBudgets,
   KnowledgeEngineContext,
   KnowledgeGraphPatch,
   KnowledgeOverviewCard,
+  KnowledgeSourceExcerpt,
 } from '@abrys/core';
 import { buildMap } from '../src/buildMap';
 import { buildMap as buildMapFromIndex } from '../src/index';
@@ -85,8 +89,74 @@ function batchWithLanguages() {
   return sampleBatchSources.map((source) => ({ ...source, language: 'en' }));
 }
 
-function makeCtx(responses: readonly string[], overview: readonly KnowledgeOverviewCard[] = []) {
+function batchCOnly() {
+  return sampleBatchSources.filter((source) => source.handle === 'c1').map((source) => ({
+    ...source,
+    language: 'en' as const,
+  }));
+}
+
+function crossStreamPatch(): KnowledgeGraphPatch {
+  return {
+    createCards: [
+      {
+        tempId: 'new1',
+        parent: { kind: 'existing', id: 'people' },
+        title: 'Timing of managerial intervention',
+        description: 'When the manager intervened in a performance issue.',
+        aliases: [],
+        discussion: {
+          summary: 'The manager considered the intervention late. The outcome remains unknown.',
+          sources: [{ handle: 'c1' }],
+        },
+      },
+    ],
+    updateCards: [],
+    createConnections: [
+      {
+        from: { kind: 'existing', id: 'performance' },
+        to: { kind: 'temporary', id: 'new1' },
+        directed: false,
+        label: 'One incident, two interview questions',
+        explanation:
+          'The employee example concerns performance expectations. The leadership example concerns when the manager intervened.',
+        origin: 'inference',
+        fromSources: [{ handle: 'a1' }],
+        toSources: [{ handle: 'c1' }],
+      },
+    ],
+    updateConnections: [],
+  };
+}
+
+const priorPerformanceDiscussions: readonly KnowledgeDiscussionView[] = [
+  {
+    summary: 'The junior engineer had twelve months of tenure and missed the feature flag.',
+    sourceHandles: ['a1'],
+  },
+];
+
+const priorASource: KnowledgeSourceExcerpt = {
+  handle: 'a1',
+  text: sampleBranchAText,
+  role: 'user',
+  language: 'en',
+};
+
+type MakeCtxOptions = Readonly<{
+  discussions?: Readonly<Record<string, readonly KnowledgeDiscussionView[]>>;
+  sources?: Readonly<Record<string, KnowledgeSourceExcerpt | null>>;
+  budgets?: Partial<KnowledgeEngineBudgets>;
+}>;
+
+function makeCtx(
+  responses: readonly string[],
+  overview: readonly KnowledgeOverviewCard[] = [],
+  options: MakeCtxOptions = {},
+) {
   const requests: KnowledgeCompletionRequest[] = [];
+  const discussionCalls: string[] = [];
+  const sourceCalls: string[] = [];
   let overviewCalls = 0;
   const ctx: KnowledgeEngineContext = {
     reads: {
@@ -98,8 +168,14 @@ function makeCtx(responses: readonly string[], overview: readonly KnowledgeOverv
       children: async () => ({ items: [], nextCursor: null }),
       connections: async () => ({ items: [], nextCursor: null }),
       connection: async () => null,
-      discussions: async () => ({ items: [], nextCursor: null }),
-      source: async () => null,
+      discussions: async (id) => {
+        discussionCalls.push(id);
+        return { items: options.discussions?.[id] ?? [], nextCursor: null };
+      },
+      source: async (handle) => {
+        sourceCalls.push(handle);
+        return options.sources?.[handle] ?? null;
+      },
       search: async () => ({ items: [], nextCursor: null }),
     },
     complete: async (request) => {
@@ -108,12 +184,20 @@ function makeCtx(responses: readonly string[], overview: readonly KnowledgeOverv
       if (response === undefined) throw new Error('No scripted response.');
       return response;
     },
-    budgets: { inputTokens: 10000, outputTokens: 512, maxReadCalls: 5, maxReadTextChars: 20000 },
+    budgets: {
+      inputTokens: 10000,
+      outputTokens: 512,
+      maxReadCalls: 5,
+      maxReadTextChars: 20000,
+      ...options.budgets,
+    },
   };
   return {
     ctx,
     requests,
     overviewCalls: () => overviewCalls,
+    discussionCalls,
+    sourceCalls,
   };
 }
 
@@ -351,4 +435,219 @@ test('real T07 application accepts the buildMap patch and rejects a foreign hand
     resolveSource,
   });
   expect(rejected.status).toBe('invalid-output');
+});
+
+test('buildMap reopens A through reads for a C-only batch and apply accepts the link', async () => {
+  const { ctx, requests, discussionCalls, sourceCalls } = makeCtx(
+    [JSON.stringify(crossStreamPatch())],
+    [overviewPeople, overviewPerformance],
+    {
+      discussions: { performance: priorPerformanceDiscussions },
+      sources: { a1: priorASource },
+      budgets: { maxReadCalls: 10 },
+    },
+  );
+  const result = await buildMap(ctx, input({ batch: batchCOnly() }));
+  expect(result).toEqual(crossStreamPatch());
+  expect(requests).toHaveLength(1);
+  expect(discussionCalls).toContain('performance');
+  expect(sourceCalls).toEqual(['a1']);
+  const request = requests[0]!;
+  expect(request.input).toContain(sampleBranchCText);
+  expect(request.input).toContain(sampleBranchAText);
+  expect(request.input).toContain('"handle": "a1"');
+  expect(request.input).toContain('"cardId": "performance"');
+  expect(request.input).toContain('"usage": "context"');
+  expect(request.input).not.toContain(sampleBranchBText);
+  expect(request.system).not.toContain(sampleBranchAText);
+  const peopleCard: KnowledgeCard = {
+    id: 'people',
+    parentId: null,
+    title: 'People',
+    description: 'People topics.',
+    aliases: [],
+    discussions: [{ summary: 'People overview.', sources: [sampleBranchARef] }],
+    revision: 1,
+  };
+  const performanceCard: KnowledgeCard = {
+    id: 'performance',
+    parentId: 'people',
+    title: 'Performance',
+    description: 'Performance topics.',
+    aliases: [],
+    discussions: [{ summary: 'The junior engineer missed the feature flag.', sources: [sampleBranchARef] }],
+    revision: 2,
+  };
+  const resolveSource = (selection: { handle: string }): KnowledgeSourceRef | null => {
+    switch (selection.handle) {
+      case 'a1':
+        return sampleBranchARef;
+      case 'c1':
+        return sampleBranchCRef;
+      default:
+        return null;
+    }
+  };
+  const applied = applyKnowledgePatch({
+    patch: result,
+    currentCards: [peopleCard, performanceCard],
+    currentConnections: [],
+    seenIds: new Set(['people', 'performance']),
+    newCardIds: ['card-intervention'],
+    newConnectionIds: ['conn-intervention'],
+    resolveSource,
+  });
+  expect(applied.status).toBe('ok');
+  if (applied.status === 'ok') {
+    expect(applied.changedConnections[0]).toMatchObject({
+      fromId: 'performance',
+      toId: 'card-intervention',
+      fromSources: [sampleBranchARef],
+      toSources: [sampleBranchCRef],
+    });
+  }
+});
+
+test('buildMap prefers overview cards whose words appear in new dialogue', async () => {
+  const batch = batchCOnly().map((source) => ({
+    ...source,
+    text: `${source.text} Performance review.`,
+  }));
+  const { ctx, requests, discussionCalls, sourceCalls } = makeCtx(
+    [JSON.stringify(crossStreamPatch())],
+    [overviewPeople, overviewPerformance],
+    {
+      discussions: { performance: priorPerformanceDiscussions },
+      sources: { a1: priorASource },
+      budgets: { maxReadCalls: 3 },
+    },
+  );
+  const result = await buildMap(ctx, input({ batch }));
+  expect(result).toEqual(crossStreamPatch());
+  expect(requests).toHaveLength(1);
+  expect(discussionCalls).toEqual(['performance']);
+  expect(sourceCalls).toEqual(['a1']);
+});
+
+test('buildMap omits prior evidence that would exceed the input token budget', async () => {
+  const cOnlyPatch = { ...crossStreamPatch(), createConnections: [] };
+  const probe = makeCtx([JSON.stringify(cOnlyPatch)], [overviewPeople, overviewPerformance], {
+    budgets: { maxReadCalls: 1 },
+  });
+  await buildMap(probe.ctx, input({ batch: batchCOnly() }));
+  const baseRequest = probe.requests[0]!;
+  const inputTokens = estimateTokens(`${baseRequest.system}\n${baseRequest.input}`);
+  const { ctx, requests, sourceCalls } = makeCtx(
+    [JSON.stringify(crossStreamPatch())],
+    [overviewPeople, overviewPerformance],
+    {
+      discussions: { performance: priorPerformanceDiscussions },
+      sources: { a1: priorASource },
+      budgets: { maxReadCalls: 10, inputTokens },
+    },
+  );
+  await expect(buildMap(ctx, input({ batch: batchCOnly() }))).rejects.toThrow(
+    'Invalid knowledge graph patch.',
+  );
+  expect(requests).toHaveLength(1);
+  expect(sourceCalls).toEqual(['a1']);
+  expect(requests[0]!.input).not.toContain(sampleBranchAText);
+});
+
+test('buildMap aborts after a read that aborts the signal', async () => {
+  const controller = new AbortController();
+  const base = makeCtx([JSON.stringify(crossStreamPatch())], [overviewPeople, overviewPerformance], {
+    discussions: { performance: priorPerformanceDiscussions },
+    sources: { a1: priorASource },
+    budgets: { maxReadCalls: 10 },
+  });
+  const ctx: KnowledgeEngineContext = {
+    ...base.ctx,
+    signal: controller.signal,
+    reads: {
+      ...base.ctx.reads,
+      discussions: async () => {
+        controller.abort();
+        return { items: priorPerformanceDiscussions, nextCursor: null };
+      },
+    },
+  };
+  await expect(buildMap(ctx, input({ batch: batchCOnly() }))).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(base.requests).toHaveLength(0);
+});
+
+test('buildMap counts the overview call in the shared read budget', async () => {
+  const { ctx, requests, discussionCalls, sourceCalls } = makeCtx(
+    [JSON.stringify(crossStreamPatch())],
+    [overviewPeople, overviewPerformance],
+    {
+      discussions: { performance: priorPerformanceDiscussions },
+      sources: { a1: priorASource },
+      budgets: { maxReadCalls: 1 },
+    },
+  );
+  await expect(buildMap(ctx, input({ batch: batchCOnly() }))).rejects.toThrow(
+    'Invalid knowledge graph patch.',
+  );
+  expect(requests).toHaveLength(1);
+  expect(discussionCalls).toEqual([]);
+  expect(sourceCalls).toEqual([]);
+});
+
+test('buildMap skips prior evidence over the read text budget without slicing it', async () => {
+  const cOnlyPatch = { ...crossStreamPatch(), createConnections: [] };
+  const { ctx, requests, discussionCalls, sourceCalls } = makeCtx(
+    [JSON.stringify(cOnlyPatch)],
+    [overviewPeople, overviewPerformance],
+    {
+      discussions: { performance: priorPerformanceDiscussions },
+      sources: { a1: priorASource },
+      budgets: { maxReadCalls: 10, maxReadTextChars: 20 },
+    },
+  );
+  const result = await buildMap(ctx, input({ batch: batchCOnly() }));
+  expect(discussionCalls).toContain('performance');
+  expect(sourceCalls).toEqual([]);
+  expect(requests[0]!.input).not.toContain(sampleBranchAText);
+  expect(requests[0]!.input).not.toContain('"handle": "a1"');
+  expect(requests[0]!.input).not.toContain(priorPerformanceDiscussions[0]!.summary.slice(0, 20));
+  expect(requests[0]!.input).toContain(sampleBranchCText);
+  expect(result).toEqual(cOnlyPatch);
+});
+
+test('buildMap rejects context-only discussions and unpresented updateConnections', async () => {
+  const contextOnlyDiscussion = {
+    ...crossStreamPatch(),
+    createCards: [
+      {
+        ...crossStreamPatch().createCards[0]!,
+        discussion: { summary: 'Only prior evidence.', sources: [{ handle: 'a1' }] },
+      },
+    ],
+  };
+  const first = makeCtx([JSON.stringify(contextOnlyDiscussion)], [overviewPeople, overviewPerformance], {
+    discussions: { performance: priorPerformanceDiscussions },
+    sources: { a1: priorASource },
+    budgets: { maxReadCalls: 10 },
+  });
+  await expect(buildMap(first.ctx, input({ batch: batchCOnly() }))).rejects.toThrow(
+    'Invalid knowledge graph patch.',
+  );
+  expect(first.requests).toHaveLength(1);
+
+  const withUpdateConnection = {
+    ...crossStreamPatch(),
+    updateConnections: [{ id: 'conn-1', label: 'Changed label.' }],
+  };
+  const second = makeCtx([JSON.stringify(withUpdateConnection)], [overviewPeople, overviewPerformance], {
+    discussions: { performance: priorPerformanceDiscussions },
+    sources: { a1: priorASource },
+    budgets: { maxReadCalls: 10 },
+  });
+  await expect(buildMap(second.ctx, input({ batch: batchCOnly() }))).rejects.toThrow(
+    'Invalid knowledge graph patch.',
+  );
+  expect(second.requests).toHaveLength(1);
 });

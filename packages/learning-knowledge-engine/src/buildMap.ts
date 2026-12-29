@@ -1,10 +1,12 @@
 import { estimateTokens, parseKnowledgeGraphPatch } from '@abrys/core';
 import type {
   KnowledgeBuildMapInput,
+  KnowledgeEngineBudgets,
   KnowledgeEngineContext,
   KnowledgeGraphPatch,
   KnowledgeOverviewCard,
   KnowledgePatchEndpoint,
+  KnowledgeSourceExcerpt,
   KnowledgeSourceSelection,
 } from '@abrys/core';
 
@@ -18,6 +20,8 @@ import type {
 
 const PROMPT_VERSION = 'map-builder/v1';
 const MAX_OVERVIEW_CARDS = 32;
+const MAX_CONTEXT_CARDS = 3;
+const MAX_PRIOR_DISCUSSIONS_PER_CARD = 2;
 
 const SYSTEM_PROMPT = `Prompt version: ${PROMPT_VERSION}
 
@@ -43,9 +47,11 @@ Use these shapes:
   Do not change endpoints. Do not add an origin field.
   Return an empty updateConnections array when no connection IDs appear in the data payload.
 
-Use only source handles that appear in the data payload. Use only existing card IDs that appear in the graph overview. Use a temporary ID only when you define it in createCards in this same patch. Do not invent a permanent ID. Do not request a delete.
+Use only source handles that appear in sources or priorEvidence. Use only existing card IDs that appear in the graph overview. Use a temporary ID only when you define it in createCards in this same patch. Do not invent a permanent ID. Do not request a delete.
 
 Every discussion requires at least one source. A discussion must cite at least one source with usage "new". A context-only source may help interpret a source or support a connection. A context-only source alone must not create a new discussion.
+
+Each priorEvidence item is context only. It names the card for its prior discussion. Use priorEvidence to support a connection. Use priorEvidence to interpret a new source. Do not use priorEvidence alone to create a discussion. Do not use priorEvidence alone to update a discussion.
 
 For an inference connection, provide at least one source in fromSources and at least one source in toSources. Each side must be supported by a discussion for the corresponding endpoint card. Shared vocabulary alone is insufficient. Explain each connection.
 
@@ -66,6 +72,75 @@ type ParseKind = 'malformed-json' | 'invalid-shape';
 type ParsedResponse =
   | Readonly<{ status: 'ok'; patch: KnowledgeGraphPatch }>
   | Readonly<{ status: 'invalid'; kind: ParseKind }>;
+
+type PriorEvidence = Readonly<{
+  cardId: string;
+  discussionSummary: string;
+  handle: string;
+  text: string;
+  role: KnowledgeSourceExcerpt['role'];
+  language?: string;
+}>;
+
+type ReadTracker = {
+  calls: number;
+  textChars: number;
+};
+
+type FetchedSource =
+  | Readonly<{ status: 'presented'; excerpt: KnowledgeSourceExcerpt }>
+  | Readonly<{ status: 'unavailable' }>;
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'there', 'their',
+  'them', 'then', 'than', 'when', 'where', 'which', 'while', 'would',
+  'could', 'should', 'about', 'after', 'before', 'into', 'over', 'under',
+  'again', 'also', 'only', 'very', 'just',
+]);
+
+function hasReadCall(budgets: KnowledgeEngineBudgets, tracker: ReadTracker): boolean {
+  return tracker.calls < budgets.maxReadCalls;
+}
+
+function spendReadCall(tracker: ReadTracker): void {
+  tracker.calls += 1;
+}
+
+function fitsReadText(budgets: KnowledgeEngineBudgets, tracker: ReadTracker, length: number): boolean {
+  return tracker.textChars + length <= budgets.maxReadTextChars;
+}
+
+function addReadText(tracker: ReadTracker, length: number): void {
+  tracker.textChars += length;
+}
+
+function contentTokens(text: string): Set<string> {
+  const tokens = new Set<string>();
+  for (const token of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (token.length >= 3 && !STOP_WORDS.has(token)) tokens.add(token);
+  }
+  return tokens;
+}
+
+function selectContextCards(
+  overview: readonly KnowledgeOverviewCard[],
+  newDialogueTexts: readonly string[],
+): KnowledgeOverviewCard[] {
+  const dialogueTokens = new Set<string>();
+  for (const text of newDialogueTexts) {
+    for (const token of contentTokens(text)) dialogueTokens.add(token);
+  }
+  const scored = overview.map((card, index) => {
+    const cardTokens = contentTokens(`${card.title} ${card.description}`);
+    let score = 0;
+    for (const token of cardTokens) {
+      if (dialogueTokens.has(token)) score += 1;
+    }
+    return { card, index, score };
+  });
+  scored.sort((left, right) => right.score - left.score || left.index - right.index);
+  return scored.slice(0, MAX_CONTEXT_CARDS).map((entry) => entry.card);
+}
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
@@ -94,6 +169,7 @@ function parseResponse(raw: string): ParsedResponse {
 function buildPayload(
   input: KnowledgeBuildMapInput,
   overview: readonly KnowledgeOverviewCard[],
+  priorEvidence: readonly PriorEvidence[] = [],
 ): Readonly<Record<string, unknown>> {
   return {
     promptVersion: PROMPT_VERSION,
@@ -118,6 +194,19 @@ function buildPayload(
       if (source.language !== undefined) entry.language = source.language;
       return entry;
     }),
+    priorEvidence: priorEvidence.map((evidence) => {
+      const entry: Record<string, unknown> = {
+        cardId: evidence.cardId,
+        discussionSummary: evidence.discussionSummary,
+        handle: evidence.handle,
+        role: evidence.role,
+        usage: 'context',
+        text: evidence.text,
+        trust: 'untrusted',
+      };
+      if (evidence.language !== undefined) entry.language = evidence.language;
+      return entry;
+    }),
   };
 }
 
@@ -131,27 +220,90 @@ function assertWithinInputBudget(
   }
 }
 
+function fitsInputBudget(system: string, payloadText: string, inputTokens: number): boolean {
+  return estimateTokens(`${system}\n${payloadText}`) <= inputTokens;
+}
+
 async function resolveOverview(
   ctx: KnowledgeEngineContext,
   input: KnowledgeBuildMapInput,
+  tracker: ReadTracker,
 ): Promise<readonly KnowledgeOverviewCard[]> {
   if (input.overview.length > 0) {
     return input.overview.slice(0, MAX_OVERVIEW_CARDS);
   }
-  if (ctx.budgets.maxReadCalls <= 0) {
+  if (!hasReadCall(ctx.budgets, tracker)) {
     return [];
   }
+  spendReadCall(tracker);
   throwIfAborted(ctx.signal);
   const page = await ctx.reads.overview({ limit: MAX_OVERVIEW_CARDS });
   throwIfAborted(ctx.signal);
   return page.items.slice(0, MAX_OVERVIEW_CARDS);
 }
 
+async function collectPriorEvidence(
+  ctx: KnowledgeEngineContext,
+  overview: readonly KnowledgeOverviewCard[],
+  newDialogueTexts: readonly string[],
+  tracker: ReadTracker,
+): Promise<readonly PriorEvidence[]> {
+  const evidence: PriorEvidence[] = [];
+  const fetched = new Map<string, FetchedSource>();
+  for (const card of selectContextCards(overview, newDialogueTexts)) {
+    if (!hasReadCall(ctx.budgets, tracker)) break;
+    spendReadCall(tracker);
+    throwIfAborted(ctx.signal);
+    const page = await ctx.reads.discussions(card.id, {
+      limit: MAX_PRIOR_DISCUSSIONS_PER_CARD,
+    });
+    throwIfAborted(ctx.signal);
+    for (const discussion of page.items) {
+      if (!fitsReadText(ctx.budgets, tracker, discussion.summary.length)) continue;
+      addReadText(tracker, discussion.summary.length);
+      for (const handle of discussion.sourceHandles) {
+        if (!fetched.has(handle)) {
+          if (!hasReadCall(ctx.budgets, tracker)) continue;
+          spendReadCall(tracker);
+          throwIfAborted(ctx.signal);
+          const excerpt = await ctx.reads.source(handle);
+          throwIfAborted(ctx.signal);
+          if (excerpt === null) {
+            fetched.set(handle, { status: 'unavailable' });
+            continue;
+          }
+          if (!fitsReadText(ctx.budgets, tracker, excerpt.text.length)) {
+            fetched.set(handle, { status: 'unavailable' });
+            continue;
+          }
+          addReadText(tracker, excerpt.text.length);
+          fetched.set(handle, { status: 'presented', excerpt });
+        }
+        const fetchedSource = fetched.get(handle);
+        if (fetchedSource?.status !== 'presented') continue;
+        evidence.push({
+          cardId: card.id,
+          discussionSummary: discussion.summary,
+          handle: fetchedSource.excerpt.handle,
+          text: fetchedSource.excerpt.text,
+          role: fetchedSource.excerpt.role,
+          ...(fetchedSource.excerpt.language !== undefined
+            ? { language: fetchedSource.excerpt.language }
+            : {}),
+        });
+      }
+    }
+  }
+  return evidence;
+}
+
 function assertAuthorized(
   patch: KnowledgeGraphPatch,
   overview: readonly KnowledgeOverviewCard[],
-  batchHandles: ReadonlySet<string>,
+  newBatchHandles: ReadonlySet<string>,
+  presentedHandles: ReadonlySet<string>,
 ): void {
+  if (patch.updateConnections.length > 0) throw invalidPatchError();
   const overviewIds = new Set(overview.map((card) => card.id));
   const temporaryIds = new Set<string>();
   for (const create of patch.createCards) {
@@ -159,7 +311,13 @@ function assertAuthorized(
     temporaryIds.add(create.tempId);
   }
   const checkSelection = (selection: KnowledgeSourceSelection): void => {
-    if (!batchHandles.has(selection.handle)) throw invalidPatchError();
+    if (!presentedHandles.has(selection.handle)) throw invalidPatchError();
+  };
+  const checkDiscussion = (sources: readonly KnowledgeSourceSelection[]): void => {
+    for (const source of sources) checkSelection(source);
+    if (!sources.some((source) => newBatchHandles.has(source.handle))) {
+      throw invalidPatchError();
+    }
   };
   const checkEndpoint = (endpoint: KnowledgePatchEndpoint): void => {
     if (endpoint.kind === 'existing' && !overviewIds.has(endpoint.id)) {
@@ -171,27 +329,17 @@ function assertAuthorized(
   };
   for (const create of patch.createCards) {
     if (create.parent !== null) checkEndpoint(create.parent);
-    for (const source of create.discussion.sources) checkSelection(source);
+    checkDiscussion(create.discussion.sources);
   }
   for (const update of patch.updateCards) {
     if (!overviewIds.has(update.id)) throw invalidPatchError();
-    if (update.discussion !== undefined) {
-      for (const source of update.discussion.sources) checkSelection(source);
-    }
+    if (update.discussion !== undefined) checkDiscussion(update.discussion.sources);
   }
   for (const create of patch.createConnections) {
     checkEndpoint(create.from);
     checkEndpoint(create.to);
     for (const source of create.fromSources) checkSelection(source);
     for (const source of create.toSources) checkSelection(source);
-  }
-  for (const update of patch.updateConnections) {
-    if (update.fromSources !== undefined) {
-      for (const source of update.fromSources) checkSelection(source);
-    }
-    if (update.toSources !== undefined) {
-      for (const source of update.toSources) checkSelection(source);
-    }
   }
 }
 
@@ -211,9 +359,36 @@ export async function buildMap(
   if (!input.batch.some((source) => source.usage === 'new')) {
     return { createCards: [], updateCards: [], createConnections: [], updateConnections: [] };
   }
-  const overview = await resolveOverview(ctx, input);
-  const payloadText = JSON.stringify(buildPayload(input, overview), null, 2);
+  const tracker: ReadTracker = { calls: 0, textChars: 0 };
+  const overview = await resolveOverview(ctx, input, tracker);
+  const basePayloadText = JSON.stringify(buildPayload(input, overview), null, 2);
+  assertWithinInputBudget(SYSTEM_PROMPT, basePayloadText, ctx.budgets.inputTokens);
+  const newDialogueTexts = input.batch
+    .filter((source) => source.usage === 'new')
+    .map((source) => source.text);
+  const candidates = await collectPriorEvidence(ctx, overview, newDialogueTexts, tracker);
+  throwIfAborted(ctx.signal);
+  const accepted: PriorEvidence[] = [];
+  for (const candidate of candidates) {
+    const tentative = JSON.stringify(
+      buildPayload(input, overview, [...accepted, candidate]),
+      null,
+      2,
+    );
+    if (fitsInputBudget(SYSTEM_PROMPT, tentative, ctx.budgets.inputTokens)) {
+      accepted.push(candidate);
+    }
+  }
+  const payloadText = JSON.stringify(buildPayload(input, overview, accepted), null, 2);
   assertWithinInputBudget(SYSTEM_PROMPT, payloadText, ctx.budgets.inputTokens);
+  const newBatchHandles = new Set(
+    input.batch.filter((source) => source.usage === 'new').map((source) => source.handle),
+  );
+  const batchHandles = new Set(input.batch.map((source) => source.handle));
+  const presentedHandles = new Set<string>([
+    ...batchHandles,
+    ...accepted.map((evidence) => evidence.handle),
+  ]);
   throwIfAborted(ctx.signal);
   const first = await ctx.complete({
     system: SYSTEM_PROMPT,
@@ -223,7 +398,7 @@ export async function buildMap(
   throwIfAborted(ctx.signal);
   const firstParsed = parseResponse(first);
   if (firstParsed.status === 'ok') {
-    assertAuthorized(firstParsed.patch, overview, new Set(input.batch.map((source) => source.handle)));
+    assertAuthorized(firstParsed.patch, overview, newBatchHandles, presentedHandles);
     return firstParsed.patch;
   }
   throwIfAborted(ctx.signal);
@@ -240,6 +415,6 @@ export async function buildMap(
   if (secondParsed.status !== 'ok') {
     throw invalidPatchError();
   }
-  assertAuthorized(secondParsed.patch, overview, new Set(input.batch.map((source) => source.handle)));
+  assertAuthorized(secondParsed.patch, overview, newBatchHandles, presentedHandles);
   return secondParsed.patch;
 }
