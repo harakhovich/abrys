@@ -1,0 +1,642 @@
+import { expect, test } from 'bun:test';
+import { createProject, moveChat } from '../../src';
+import type { SqlDriver } from '../../src/db/sqlDriver';
+import { createChat } from '../../src/db/repos/chatsRepo';
+import { insertMessage, updateMessage } from '../../src/db/repos/messagesRepo';
+import type { MessageRole } from '../../src/domain/types';
+import type {
+  KnowledgeBuildMapInput,
+  KnowledgeEngine,
+  KnowledgeEngineBudgets,
+  KnowledgeEngineContext,
+  KnowledgeGraphPatch,
+} from '../../src/knowledge/types';
+import {
+  updateKnowledgeMap,
+  type KnowledgeBuildMapFunction,
+  type KnowledgeMapUpdateProgress,
+} from '../../src/knowledge/updateKnowledgeMap';
+import { listChatKnowledgeSources } from '../../src/knowledge/sources';
+import {
+  getKnowledgeGraphState,
+  getKnowledgeStreamCheckpoint,
+  listKnowledgeCards,
+  listKnowledgeConnections,
+  writeKnowledgeCard,
+  writeKnowledgeGraphState,
+} from '../../src/knowledge/storage';
+import { testCtx, testDb } from '../helpers';
+
+const NOW = '2026-01-01T00:00:00.000Z';
+
+const BUDGETS: KnowledgeEngineBudgets = {
+  inputTokens: 10000,
+  outputTokens: 256,
+  maxReadCalls: 20,
+  maxReadTextChars: 100000,
+};
+
+async function addMessage(
+  db: SqlDriver,
+  input: { id: string; threadId: string; parentId?: string | null; role: MessageRole; content: string },
+) {
+  return insertMessage(db, {
+    id: input.id,
+    threadId: input.threadId,
+    parentId: input.parentId ?? null,
+    role: input.role,
+    content: input.content,
+    now: NOW,
+  });
+}
+
+type FakeHandler = (
+  ctx: KnowledgeEngineContext,
+  input: KnowledgeBuildMapInput,
+) => Promise<KnowledgeGraphPatch> | KnowledgeGraphPatch;
+
+function trackedFake(handler: FakeHandler): { buildMap: KnowledgeBuildMapFunction; calls: KnowledgeBuildMapInput[] } {
+  const calls: KnowledgeBuildMapInput[] = [];
+  const buildMap: KnowledgeBuildMapFunction = async (ctx, input) => {
+    calls.push(input);
+    return handler(ctx, input);
+  };
+  return { buildMap, calls };
+}
+
+function firstNewHandle(input: KnowledgeBuildMapInput): string {
+  const found = input.batch.find((source) => source.usage === 'new');
+  if (!found) throw new Error('Batch has no new source.');
+  return found.handle;
+}
+
+function cardPatch(input: KnowledgeBuildMapInput, title = 'Topic', handles?: readonly string[]): KnowledgeGraphPatch {
+  return {
+    createCards: [
+      {
+        tempId: 't1',
+        parent: null,
+        title,
+        description: `${title} description.`,
+        aliases: [],
+        discussion: {
+          summary: `Discussion of ${title}.`,
+          sources: (handles ?? [firstNewHandle(input)]).map((handle) => ({ handle })),
+        },
+      },
+    ],
+    updateCards: [],
+    createConnections: [],
+    updateConnections: [],
+  };
+}
+
+const EMPTY_PATCH: KnowledgeGraphPatch = {
+  createCards: [],
+  updateCards: [],
+  createConnections: [],
+  updateConnections: [],
+};
+
+const unusedComplete = async (): Promise<string> => 'unused';
+
+async function setupChat(db: SqlDriver, projectId: string): Promise<{ chatId: string; threadId: string }> {
+  const chat = await createChat(db, { projectId, title: 'Chat', now: NOW });
+  return { chatId: chat.id, threadId: chat.mainThreadId! };
+}
+
+test('first run creates a card, advances the checkpoint, and reports progress after commit', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'First' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'What is a group?' });
+  await addMessage(db, { id: 'a', threadId, parentId: 'q', role: 'assistant', content: 'A group has an identity element.' });
+
+  const fake = trackedFake((_ctx, input) => cardPatch(input, 'Groups'));
+  const progress: KnowledgeMapUpdateProgress[] = [];
+  const cardsAtProgress: number[] = [];
+  const result = await updateKnowledgeMap({
+    db,
+    engine: fake.buildMap,
+    complete: unusedComplete,
+    budgets: BUDGETS,
+    projectId: project.id,
+    onProgress: async (event) => {
+      progress.push(event);
+      cardsAtProgress.push((await listKnowledgeCards(db, project.id)).length);
+    },
+  });
+
+  expect(result).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+  expect(fake.calls).toHaveLength(1);
+  expect(fake.calls[0]!.batch.map((source) => [source.usage, source.text])).toEqual([
+    ['new', 'What is a group?'],
+    ['new', 'A group has an identity element.'],
+  ]);
+  expect(progress).toEqual([{ streamKey: threadId, graphRevision: 1, streamRevision: 1 }]);
+  expect(cardsAtProgress).toEqual([1]);
+  const cards = await listKnowledgeCards(db, project.id);
+  expect(cards).toHaveLength(1);
+  const sources = await listChatKnowledgeSources(db, project.id);
+  expect(cards[0]!.discussions[0]!.sources[0]).toEqual(sources[0]!.ref);
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({
+    revision: 1,
+    sourceVersions: Object.fromEntries(sources.map((source) => [source.sourceKey, source.ref.version])),
+  });
+});
+
+test('append processes only the new source and a repeat call makes no engine call', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Append' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'What is a group?' });
+  const fake = trackedFake((_ctx, input) => cardPatch(input, `Topic ${fake.calls.length}`));
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+
+  await addMessage(db, { id: 'r', threadId, parentId: 'q', role: 'user', content: 'What is a ring?' });
+  const second = await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  });
+  expect(second).toEqual({ status: 'committed', batches: 1, graphRevision: 2 });
+  expect(fake.calls).toHaveLength(2);
+  expect(fake.calls[1]!.batch.map((source) => [source.usage, source.text])).toEqual([
+    ['context', 'What is a group?'],
+    ['new', 'What is a ring?'],
+  ]);
+  expect((await listKnowledgeCards(db, project.id)).map((card) => card.title)).toEqual(['Topic 1', 'Topic 2']);
+  expect((await getKnowledgeStreamCheckpoint(db, project.id, threadId)).revision).toBe(2);
+
+  const third = await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  });
+  expect(third).toEqual({ status: 'up-to-date' });
+  expect(fake.calls).toHaveLength(2);
+});
+
+test('a valid empty patch advances the checkpoint without a graph revision', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Empty' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Hello.' });
+  const fake = trackedFake(() => EMPTY_PATCH);
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 0 });
+  expect(await getKnowledgeGraphState(db, project.id)).toEqual({ revision: 0 });
+  expect((await getKnowledgeStreamCheckpoint(db, project.id, threadId)).revision).toBe(1);
+  expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'up-to-date' });
+  expect(fake.calls).toHaveLength(1);
+});
+
+test('one call processes two pending streams in deterministic order', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Two streams' });
+  const first = await setupChat(db, project.id);
+  const second = await setupChat(db, project.id);
+  await addMessage(db, { id: 'one', threadId: first.threadId, role: 'user', content: 'First stream question.' });
+  await addMessage(db, { id: 'two', threadId: second.threadId, role: 'user', content: 'Second stream question.' });
+  const fake = trackedFake((_ctx, input) => cardPatch(input, input.batch[0]!.text));
+  const progress: KnowledgeMapUpdateProgress[] = [];
+
+  const result = await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+    onProgress: (event) => { progress.push(event); },
+  });
+
+  expect(result).toEqual({ status: 'committed', batches: 2, graphRevision: 2 });
+  expect(fake.calls).toHaveLength(2);
+  const streamOrder = [...new Set((await listChatKnowledgeSources(db, project.id)).map((source) => source.streamKey))];
+  expect(progress.map((event) => event.streamKey)).toEqual(streamOrder);
+  expect(progress.map((event) => event.streamKey).sort()).toEqual([first.threadId, second.threadId].sort());
+  expect((await getKnowledgeStreamCheckpoint(db, project.id, first.threadId)).revision).toBe(1);
+  expect((await getKnowledgeStreamCheckpoint(db, project.id, second.threadId)).revision).toBe(1);
+});
+
+test('simultaneous opens share one run and the first caller owns cancellation', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Shared' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Shared question.' });
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const first = trackedFake(async (_ctx, input) => {
+    await gate;
+    return cardPatch(input, 'Shared topic');
+  });
+  const second = trackedFake(() => { throw new Error('Second engine must not run.'); });
+  const firstSignal = new AbortController();
+  const secondSignal = new AbortController();
+
+  const firstPromise = updateKnowledgeMap({
+    db, engine: first.buildMap, complete: unusedComplete, budgets: BUDGETS,
+    projectId: project.id, signal: firstSignal.signal,
+  });
+  const secondPromise = updateKnowledgeMap({
+    db, engine: second.buildMap, complete: unusedComplete, budgets: BUDGETS,
+    projectId: project.id, signal: secondSignal.signal,
+  });
+  secondSignal.abort();
+  release();
+  const [firstResult, secondResult] = await Promise.all([firstPromise, secondPromise]);
+
+  expect(firstResult).toBe(secondResult);
+  expect(firstResult).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+  expect(first.calls).toHaveLength(1);
+  expect(second.calls).toHaveLength(0);
+
+  // The entry is removed after success, so a later call runs again.
+  const later = trackedFake(() => EMPTY_PATCH);
+  expect(await updateKnowledgeMap({
+    db, engine: later.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'up-to-date' });
+  expect(later.calls).toHaveLength(0);
+});
+
+test('cancellation during completion commits nothing and a later call can run', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Cancel' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Cancel question.' });
+
+  const controller = new AbortController();
+  const fake = trackedFake(async (engineCtx, input) => {
+    await engineCtx.complete({ system: 'system', input: 'input', maxOutputTokens: 1 });
+    return cardPatch(input, 'Cancelled topic');
+  });
+  const result = await updateKnowledgeMap({
+    db,
+    engine: fake.buildMap,
+    complete: async () => {
+      controller.abort();
+      return '{}';
+    },
+    budgets: BUDGETS,
+    projectId: project.id,
+    signal: controller.signal,
+  });
+
+  expect(result).toEqual({
+    status: 'error',
+    error: { code: 'cancelled', message: 'Knowledge map update was cancelled.', retryable: true },
+  });
+  expect(fake.calls).toHaveLength(1);
+  expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
+
+  const retry = trackedFake((_ctx, input) => cardPatch(input, 'Recovered topic'));
+  expect(await updateKnowledgeMap({
+    db, engine: retry.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+});
+
+test('a pre-aborted signal makes no engine call', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Pre-aborted' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Pre-aborted question.' });
+  const controller = new AbortController();
+  controller.abort();
+  const fake = trackedFake((_ctx, input) => cardPatch(input));
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS,
+    projectId: project.id, signal: controller.signal,
+  })).toEqual({
+    status: 'error',
+    error: { code: 'cancelled', message: 'Knowledge map update was cancelled.', retryable: true },
+  });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test('a source moved during completion is not committed for the old project', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Moved from' });
+  const other = await createProject(ctx, { title: 'Moved to' });
+  const { chatId, threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Moved question.' });
+  const fake = trackedFake(async (_ctx, input) => {
+    await moveChat(ctx, chatId, other.id);
+    return cardPatch(input, 'Moved topic');
+  });
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'up-to-date' });
+  expect(fake.calls).toHaveLength(1);
+  expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
+});
+
+test('a source deleted during completion is rebuilt without the deleted source', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Deleted' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Deleted question.' });
+  await addMessage(db, { id: 'a', threadId, parentId: 'q', role: 'assistant', content: 'Surviving answer.' });
+  let first = true;
+  const fake = trackedFake(async (_ctx, input) => {
+    if (first) {
+      first = false;
+      await updateMessage(db, 'q', { deletedAt: NOW });
+    }
+    return cardPatch(input, 'Surviving topic');
+  });
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+  expect(fake.calls).toHaveLength(2);
+  const checkpoint = await getKnowledgeStreamCheckpoint(db, project.id, threadId);
+  expect(Object.keys(checkpoint.sourceVersions)).toEqual(['a']);
+  const cards = await listKnowledgeCards(db, project.id);
+  expect(cards).toHaveLength(1);
+  expect(cards[0]!.discussions[0]!.sources.map((source) => (source.kind === 'message' ? source.messageId : source.materialId))).toEqual(['a']);
+});
+
+test('a failed checkpoint transaction rolls back and the entry is removed', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Rollback' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Rollback question.' });
+  const fake = trackedFake((_ctx, input) => cardPatch(input, 'Rollback topic'));
+
+  const failing: SqlDriver = {
+    execute: (sql, params) => db.execute(sql, params),
+    select: <T>(sql: string, params?: never) => db.select<T>(sql, params as never),
+    transaction: async (fn) => db.transaction(async (tx) => {
+      const wrapped: SqlDriver = {
+        execute: (sql, params) => (sql.includes('knowledge_state')
+          ? Promise.reject(new Error('injected state failure'))
+          : tx.execute(sql, params)),
+        select: <T>(sql: string, params?: never) => tx.select<T>(sql, params as never),
+        transaction: (inner) => tx.transaction(inner),
+      };
+      return fn(wrapped);
+    }),
+  };
+
+  await expect(updateKnowledgeMap({
+    db: failing, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).rejects.toThrow('injected state failure');
+  expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+  expect(await getKnowledgeGraphState(db, project.id)).toEqual({ revision: 0 });
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+});
+
+test('a progress failure after commit resumes without duplicate work', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Resume' });
+  await setupChat(db, project.id).then(async ({ threadId }) => {
+    await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Resume question.' });
+  });
+  const fake = trackedFake((_ctx, input) => cardPatch(input, 'Resume topic'));
+
+  await expect(updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+    onProgress: () => { throw new Error('progress listener failed'); },
+  })).rejects.toThrow('progress listener failed');
+  expect((await listKnowledgeCards(db, project.id)).map((card) => card.title)).toEqual(['Resume topic']);
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'up-to-date' });
+  expect(fake.calls).toHaveLength(1);
+});
+
+test('an unauthorized proposal returns invalid-output without retry or commit', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Invalid' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Invalid question.' });
+  const fake = trackedFake((_ctx, input) => cardPatch(input, 'Invalid topic', ['unknown-handle']));
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({
+    status: 'error',
+    error: { code: 'invalid-output', message: 'Invalid knowledge graph patch.', retryable: true },
+  });
+  expect(fake.calls).toHaveLength(1);
+  expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
+});
+
+test('a model failure returns unavailable without retry', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Model failure' });
+  await setupChat(db, project.id).then(async ({ threadId }) => {
+    await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Failure question.' });
+  });
+  const fake = trackedFake(() => { throw new Error('model boom'); });
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({
+    status: 'error',
+    error: { code: 'unavailable', message: 'Knowledge model is unavailable.', retryable: true },
+  });
+  expect(fake.calls).toHaveLength(1);
+  expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+});
+
+test('a whole KnowledgeEngine object is accepted', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Engine object' });
+  await setupChat(db, project.id).then(async ({ threadId }) => {
+    await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Engine object question.' });
+  });
+  const engine: KnowledgeEngine = {
+    buildMap: async (_ctx, input) => cardPatch(input, 'Object topic'),
+    generateSummary: async () => { throw new Error('unused'); },
+    generateNotes: async () => { throw new Error('unused'); },
+    buildChatContext: async () => { throw new Error('unused'); },
+  };
+
+  expect(await updateKnowledgeMap({
+    db, engine, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+  expect((await listKnowledgeCards(db, project.id)).map((card) => card.title)).toEqual(['Object topic']);
+});
+
+test('discussions reopen prior sources through scoped reads and the run catalog', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Reopen' });
+  const firstChat = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId: firstChat.threadId, role: 'user', content: 'Group identity question.' });
+  const first = trackedFake((_ctx, input) => cardPatch(input, 'Groups'));
+  expect(await updateKnowledgeMap({
+    db, engine: first.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+
+  const secondChat = await setupChat(db, project.id);
+  await addMessage(db, { id: 'r', threadId: secondChat.threadId, role: 'user', content: 'Ring question.' });
+  const reopenedTexts: string[] = [];
+  const second = trackedFake(async (engineCtx, input) => {
+    const overview = await engineCtx.reads.overview({ limit: 10 });
+    const cardId = overview.items[0]!.id;
+    const discussions = await engineCtx.reads.discussions(cardId, { limit: 10 });
+    const handle = discussions.items[0]!.sourceHandles[0]!;
+    const excerpt = await engineCtx.reads.source(handle);
+    if (excerpt) reopenedTexts.push(excerpt.text);
+    return cardPatch(input, 'Rings', [firstNewHandle(input), handle]);
+  });
+
+  expect(await updateKnowledgeMap({
+    db, engine: second.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 2 });
+  expect(reopenedTexts).toEqual(['Group identity question.']);
+  const rings = (await listKnowledgeCards(db, project.id)).find((card) => card.title === 'Rings')!;
+  expect(rings.discussions[0]!.sources.map((source) => (source.kind === 'message' ? source.messageId : source.materialId)).sort()).toEqual(['q', 'r']);
+  expect(await listKnowledgeConnections(db, project.id)).toEqual([]);
+});
+
+async function externalCard(db: SqlDriver, projectId: string, id: string, revision: number): Promise<void> {
+  await db.transaction(async (tx) => {
+    await writeKnowledgeCard(tx, projectId, {
+      id,
+      parentId: null,
+      title: `External ${id}`,
+      description: 'Written by another run.',
+      aliases: [],
+      discussions: [],
+      revision,
+    });
+    await writeKnowledgeGraphState(tx, projectId, { revision });
+  });
+}
+
+test('a graph revision conflict rebuilds from a fresh snapshot and retries once', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Conflict retry' });
+  await setupChat(db, project.id).then(async ({ threadId }) => {
+    await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Conflict question.' });
+  });
+  let first = true;
+  const fake = trackedFake(async (_ctx, input) => {
+    if (first) {
+      first = false;
+      await externalCard(db, project.id, 'external-1', 1);
+    }
+    return cardPatch(input, 'Retried topic');
+  });
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 2 });
+  expect(fake.calls).toHaveLength(2);
+  expect((await listKnowledgeCards(db, project.id)).map((card) => card.title).sort())
+    .toEqual(['External external-1', 'Retried topic']);
+});
+
+test('conflicts are retried at most twice and then return a conflict result', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Conflict exhausted' });
+  await setupChat(db, project.id).then(async ({ threadId }) => {
+    await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Exhausted question.' });
+  });
+  let bumps = 0;
+  const fake = trackedFake(async (_ctx, input) => {
+    bumps += 1;
+    await externalCard(db, project.id, `external-${bumps}`, bumps);
+    return cardPatch(input, 'Never committed');
+  });
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({
+    status: 'error',
+    error: { code: 'conflict', message: 'Knowledge map changed during update.', retryable: true },
+  });
+  expect(fake.calls).toHaveLength(3);
+  expect((await listKnowledgeCards(db, project.id)).every((card) => card.title !== 'Never committed')).toBe(true);
+});
+
+test('an empty project makes no engine call', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Empty project' });
+  const fake = trackedFake((_ctx, input) => cardPatch(input));
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'up-to-date' });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test('an engine that throws an invalid patch error is not retried', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Thrown invalid' });
+  await setupChat(db, project.id).then(async ({ threadId }) => {
+    await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Thrown question.' });
+  });
+  const fake = trackedFake(() => { throw new Error('Invalid knowledge graph patch.'); });
+
+  expect(await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({
+    status: 'error',
+    error: { code: 'invalid-output', message: 'Invalid knowledge graph patch.', retryable: true },
+  });
+  expect(fake.calls).toHaveLength(1);
+});
+
+test('read call budget hides the overview from the engine', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Read budget' });
+  const firstChat = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId: firstChat.threadId, role: 'user', content: 'Budget question.' });
+  const first = trackedFake((_ctx, input) => cardPatch(input, 'Budget topic'));
+  await updateKnowledgeMap({
+    db, engine: first.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  });
+
+  const secondChat = await setupChat(db, project.id);
+  await addMessage(db, { id: 'r', threadId: secondChat.threadId, role: 'user', content: 'Budget follow-up.' });
+  const observed: string[][] = [];
+  const second = trackedFake(async (engineCtx) => {
+    const page = await engineCtx.reads.overview({ limit: 10 });
+    observed.push(page.items.map((item) => item.id));
+    return EMPTY_PATCH;
+  });
+
+  expect(await updateKnowledgeMap({
+    db,
+    engine: second.buildMap,
+    complete: unusedComplete,
+    budgets: { ...BUDGETS, maxReadCalls: 0 },
+    projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+  expect(observed).toEqual([[]]);
+});

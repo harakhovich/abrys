@@ -251,3 +251,10 @@ export type {
   KnowledgeUpdateConnection,
 } from './knowledge/types';
 export { parseKnowledgeGraphPatch } from './knowledge/validation';
+export {
+  updateKnowledgeMap,
+  type KnowledgeBuildMapFunction,
+  type KnowledgeMapUpdateInput,
+  type KnowledgeMapUpdateProgress,
+  type KnowledgeMapUpdateResult,
+} from './knowledge/updateKnowledgeMap';
