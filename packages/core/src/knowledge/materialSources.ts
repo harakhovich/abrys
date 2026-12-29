@@ -114,7 +114,8 @@ export async function knowledgePageFingerprint(
   ])));
 }
 
-type ScopedPageRow = Readonly<{
+/** One current page row for one project and one material. */
+export type KnowledgeScopedPageRow = Readonly<{
   blobSha256: string;
   text: string;
 }>;
@@ -126,15 +127,20 @@ type ScopedPageRow = Readonly<{
  * An empty result means the page is missing. A database
  * error propagates to the caller.
  */
-async function readScopedPage(
+/**
+ * Read one current page for one project. Exported so
+ * the T19a scope builder verifies a page with the same
+ * project, generated-note, and blob checks.
+ */
+export async function readScopedPage(
   db: SqlDriver,
   projectId: string,
   materialId: string,
   page: number,
   options?: KnowledgeSourceOptions,
-): Promise<ScopedPageRow | null> {
+): Promise<KnowledgeScopedPageRow | null> {
   options?.signal?.throwIfAborted();
-  const rows = await db.select<ScopedPageRow>(
+  const rows = await db.select<KnowledgeScopedPageRow>(
     `SELECT m.blob_sha256 AS blobSha256, p.text AS text
      FROM pages p
      JOIN materials m ON m.id = p.material_id

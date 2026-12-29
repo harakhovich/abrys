@@ -236,6 +236,9 @@ export type {
   KnowledgeGenerateNotesResult,
   KnowledgeGenerateSummaryInput,
   KnowledgeGraphPatch,
+  KnowledgeMaterialSavedSelection,
+  KnowledgeMaterialScopeState,
+  KnowledgeMaterialSelectionKind,
   KnowledgeModelCompletion,
   KnowledgeNote,
   KnowledgeNotesPlanItem,
@@ -264,6 +267,21 @@ export {
   type KnowledgeMapUpdateProgress,
   type KnowledgeMapUpdateResult,
 } from './knowledge/updateKnowledgeMap';
+export {
+  buildKnowledgeMaterialReadPolicy,
+  getKnowledgeMaterialScope,
+  saveKnowledgeMaterialSelections,
+  setKnowledgeMaterialPageLimit,
+  type KnowledgeMaterialPageLimitResult,
+  type KnowledgeMaterialPolicyBuildResult,
+  type KnowledgeMaterialPolicyInput,
+  type KnowledgeMaterialScopeErrorReason,
+  type KnowledgeMaterialScopeOptions,
+  type KnowledgeMaterialScopeReadResult,
+  type KnowledgeMaterialSelectionInput,
+  type KnowledgeMaterialSelectionSourceInput,
+  type KnowledgeMaterialSelectionsSaveResult,
+} from './knowledge/materialScope';
 export {
   reconcileKnowledgeProject,
   type KnowledgeReconcileProjectInput,

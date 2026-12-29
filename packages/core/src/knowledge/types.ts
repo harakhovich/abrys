@@ -459,6 +459,41 @@ export type KnowledgeChatContextResult = Readonly<{
 /** The selected engine function that builds chat context for one origin. */
 export type KnowledgeBuildChatContextFunction = KnowledgeEngine['buildChatContext'];
 
+/** How a saved material selection was obtained. */
+export type KnowledgeMaterialSelectionKind = 'selection' | 'anchor';
+
+/**
+ * One saved material selection.
+ *
+ * The text and span name one exact passage. The version
+ * names the page fingerprint at verification time. A
+ * later build rechecks the current page before it
+ * reuses this selection.
+ */
+export type KnowledgeMaterialSavedSelection = Readonly<{
+  kind: KnowledgeMaterialSelectionKind;
+  page: number;
+  span: KnowledgeSpan;
+  text: string;
+  version: string;
+}>;
+
+/**
+ * Persisted read scope for one material in one project.
+ *
+ * maxPage is the largest page that a read policy may
+ * read. policyRevision changes only when maxPage
+ * changes. Saved selections stay stored when maxPage
+ * narrows. A build reads a saved selection only when
+ * its page is within maxPage.
+ */
+export type KnowledgeMaterialScopeState = Readonly<{
+  materialId: string;
+  maxPage: number;
+  policyRevision: number;
+  selections: readonly KnowledgeMaterialSavedSelection[];
+}>;
+
 /** The engine contract. It has exactly four named function properties. */
 export type KnowledgeEngine = Readonly<{
   buildMap: (ctx: KnowledgeEngineContext, input: KnowledgeBuildMapInput) => Promise<KnowledgeGraphPatch>;

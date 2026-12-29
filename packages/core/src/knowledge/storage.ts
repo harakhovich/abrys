@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import type { SqlDriver } from '../db/sqlDriver';
-import type { KnowledgeCard, KnowledgeConnection, KnowledgeNote, KnowledgeScope } from './types';
+import type {
+  KnowledgeCard,
+  KnowledgeConnection,
+  KnowledgeMaterialSavedSelection,
+  KnowledgeMaterialScopeState,
+  KnowledgeNote,
+  KnowledgeScope,
+} from './types';
 
 /**
  * Internal Knowledge V1 storage.
@@ -37,6 +44,7 @@ export type KnowledgeStreamCheckpoint = Readonly<{
 
 const GRAPH_STATE_KEY = 'graph';
 const STREAM_STATE_PREFIX = 'stream/';
+const MATERIAL_SCOPE_STATE_PREFIX = 'material-scope/';
 
 const nonEmpty = z.string().min(1);
 const text = z.string();
@@ -205,6 +213,32 @@ const streamCheckpointInputSchema = streamCheckpointContentSchema
   .extend({ revision: stateRevision })
   .strict();
 
+const materialSavedSelectionSchema = z
+  .object({
+    kind: z.enum(['selection', 'anchor']),
+    page: z.number().int().safe().min(1),
+    span: spanSchema,
+    text: z.string().min(1),
+    version: nonEmpty,
+  })
+  .strict()
+  .refine((selection) => selection.span.end > selection.span.start);
+
+const materialScopeContentSchema = z
+  .object({
+    maxPage: z.number().int().safe().min(1),
+    selections: z.array(materialSavedSelectionSchema),
+  })
+  .strict();
+
+const materialScopePayloadSchema = materialScopeContentSchema
+  .extend({ schemaVersion: z.literal(1) })
+  .strict();
+
+const materialScopeInputSchema = materialScopeContentSchema
+  .extend({ materialId: nonEmpty, policyRevision: revision })
+  .strict();
+
 type CardRow = {
   id: unknown;
   parent_id: unknown;
@@ -275,6 +309,21 @@ function scopeKey(scope: KnowledgeScope): string {
 function streamStateKey(streamKey: string): string {
   if (streamKey.length === 0) throw new Error('Stream key must not be empty.');
   return `${STREAM_STATE_PREFIX}${streamKey}`;
+}
+
+function materialScopeStateKey(materialId: string): string {
+  if (materialId.length === 0) throw new Error('Material ID must not be empty.');
+  return `${MATERIAL_SCOPE_STATE_PREFIX}${materialId}`;
+}
+
+function materialSelectionKey(selection: KnowledgeMaterialSavedSelection): string {
+  return JSON.stringify([
+    selection.page,
+    selection.span.start,
+    selection.span.end,
+    selection.text,
+    selection.version,
+  ]);
 }
 
 function decodeCardRow(row: CardRow): KnowledgeCard {
@@ -460,6 +509,33 @@ export async function getKnowledgeStreamCheckpoint(
   };
 }
 
+/**
+ * Read the persisted material scope for one project.
+ * A missing row returns null. The row revision is the
+ * policy revision. The state key names the material.
+ */
+export async function getKnowledgeMaterialScopeState(
+  db: SqlDriver,
+  projectId: string,
+  materialId: string,
+): Promise<KnowledgeMaterialScopeState | null> {
+  const rows = await db.select<StateRow>(
+    'SELECT revision, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
+    [projectId, materialScopeStateKey(materialId)],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const { schemaVersion: _schemaVersion, ...content } = parsePayload(
+    row.payload_json,
+    materialScopePayloadSchema,
+  );
+  return {
+    materialId,
+    policyRevision: requireColumnRevision(row.revision, 1),
+    ...content,
+  };
+}
+
 export async function writeKnowledgeCard(tx: SqlDriver, projectId: string, card: KnowledgeCard): Promise<void> {
   const { id, parentId, revision, ...content } = parseInput(cardInputSchema, card, 'Invalid knowledge card.');
   const payload = JSON.stringify({ schemaVersion: 1, ...content });
@@ -559,6 +635,39 @@ export async function writeKnowledgeStreamCheckpoint(
        payload_json = excluded.payload_json
      WHERE project_id = $5 AND state_key = $6`,
     [projectId, key, revision, JSON.stringify({ schemaVersion: 1, ...content }), projectId, key],
+  );
+}
+
+/**
+ * Write one persisted material scope in one project.
+ * The state material ID must match the key material ID.
+ * Duplicate saved selections are rejected. The row
+ * revision is the policy revision.
+ */
+export async function writeKnowledgeMaterialScopeState(
+  tx: SqlDriver,
+  projectId: string,
+  materialId: string,
+  state: KnowledgeMaterialScopeState,
+): Promise<void> {
+  const parsed = parseInput(materialScopeInputSchema, state, 'Invalid knowledge material scope state.');
+  if (parsed.materialId !== materialId) throw new Error('Knowledge material scope state material ID mismatch.');
+  const seen = new Set<string>();
+  for (const selection of parsed.selections) {
+    const key = materialSelectionKey(selection);
+    if (seen.has(key)) throw new Error('Knowledge material scope has a duplicate selection.');
+    seen.add(key);
+  }
+  const { materialId: _materialId, policyRevision, ...content } = parsed;
+  const key = materialScopeStateKey(materialId);
+  await tx.execute(
+    `INSERT INTO knowledge_state (project_id, state_key, revision, payload_json)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (project_id, state_key) DO UPDATE SET
+       revision = excluded.revision,
+       payload_json = excluded.payload_json
+     WHERE project_id = $5 AND state_key = $6`,
+    [projectId, key, policyRevision, JSON.stringify({ schemaVersion: 1, ...content }), projectId, key],
   );
 }
 
