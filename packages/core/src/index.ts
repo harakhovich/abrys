@@ -282,6 +282,21 @@ export {
   type KnowledgeNoteStatus,
 } from './knowledge/knowledgeNotes';
 export {
+  getKnowledgeCard,
+  getKnowledgeChildren,
+  getKnowledgeConnections,
+  getKnowledgeDiscussions,
+  getKnowledgeMapOverview,
+  getKnowledgeSourcePreview,
+  searchKnowledgeCards,
+  type KnowledgeNavigationCard,
+  type KnowledgeNavigationCardFreshness,
+  type KnowledgeNavigationConnection,
+  type KnowledgeNavigationConnectionDirection,
+  type KnowledgeNavigationOptions,
+  type KnowledgeSourcePreview,
+} from './knowledge/navigation';
+export {
   planKnowledgeNotePublication,
   publishKnowledgeNote,
   type KnowledgeNotePlanDisposition,
