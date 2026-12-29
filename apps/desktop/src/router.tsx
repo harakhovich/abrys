@@ -24,6 +24,15 @@ const KnowledgeMapFixturePageLazy = knowledgeMapFixtureEnabled
       })),
     )
   : null;
+const knowledgeNotesFixtureEnabled =
+  import.meta.env.VITE_MOCK === '1' && import.meta.env.VITE_KNOWLEDGE_MAP_FIXTURE === '1';
+const KnowledgeNotesFixturePageLazy = knowledgeNotesFixtureEnabled
+  ? lazy(() =>
+      import('./components/knowledge/KnowledgeNotesFixturePage').then((module) => ({
+        default: module.KnowledgeNotesFixturePage,
+      })),
+    )
+  : null;
 
 const rootRoute = createRootRoute({ component: Shell });
 
@@ -149,6 +158,21 @@ const knowledgeMapFixtureRoute = knowledgeMapFixtureEnabled && KnowledgeMapFixtu
     })
   : null;
 
+const knowledgeNotesFixtureRoute = knowledgeNotesFixtureEnabled && KnowledgeNotesFixturePageLazy
+  ? createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/knowledge-notes-fixture',
+      component: function KnowledgeNotesFixtureRoute() {
+        const { t } = useSession();
+        return (
+          <Suspense fallback={<p role="status">{t('knowledgeNotes.loading')}</p>}>
+            <KnowledgeNotesFixturePageLazy />
+          </Suspense>
+        );
+      },
+    })
+  : null;
+
 const routeTree = rootRoute.addChildren([
   readerRoute,
   indexRoute,
@@ -159,6 +183,7 @@ const routeTree = rootRoute.addChildren([
   projectRoute,
   artifactRoute,
   ...(knowledgeMapFixtureRoute ? [knowledgeMapFixtureRoute] : []),
+  ...(knowledgeNotesFixtureRoute ? [knowledgeNotesFixtureRoute] : []),
 ]);
 
 export const router = createRouter({ routeTree });

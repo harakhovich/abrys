@@ -124,6 +124,20 @@ app-boundary props accept a source resolver and an open handler. A
 future product route wires those props to scoped core reads and to the
 existing chat and reader routes.
 
+## Knowledge notes reader in the fixture (T18)
+
+The notes reader is shown only through a development fixture
+route at `/knowledge-notes-fixture`. The route uses the same
+build-time gate as the map fixture. A normal build emits no
+notes fixture route, no fixture chunk and no visible link.
+The reusable reader accepts a `KnowledgeNote` DTO, a scope,
+freshness, and injected source and refresh actions. It reads
+no database and calls no engine. Citation keys resolve only
+inside the section that contains the link. The fixture holds
+project and card notes in memory, simulates refresh success
+and failure, and keeps the previous note visible on failure.
+No production notes route or generation change is added.
+
 ## TeX fences
 
 Completed `tex` and `latex` blocks get a "Formulas / Source" switch. Only explicit `$…$`, `$$…$$`, `\(…\)`, and `\[…\]` regions are extracted; preamble and comments are not compiled. KaTeX runs with `trust:false`. The full source is kept for viewing and copying. LaTeX-to-PDF compilation, custom packages, and code execution are out of scope.
