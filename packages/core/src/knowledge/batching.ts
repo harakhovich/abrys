@@ -169,15 +169,13 @@ function fittingSelection(
 }
 
 function prefixLengthForBudget(remainingText: string, remainingBudget: number): number {
-  let length = 0;
+  let prefix = '';
   for (const codePoint of remainingText) {
-    const nextLength = length + codePoint.length;
-    // countTokens(text) is Math.ceil(text.length / 3.5).
-    // Use the same length rule here so the split fits.
-    if (Math.ceil(nextLength / 3.5) > remainingBudget) break;
-    length = nextLength;
+    const nextPrefix = prefix + codePoint;
+    if (countTokens(nextPrefix) > remainingBudget) break;
+    prefix = nextPrefix;
   }
-  return length;
+  return prefix.length;
 }
 
 function standaloneSelection(
