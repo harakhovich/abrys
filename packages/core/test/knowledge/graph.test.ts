@@ -38,6 +38,72 @@ const refANarrow: KnowledgeSourceRef = {
   version: 'version-a',
   span: { start: 0, end: 10 },
 };
+const refADisjoint: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-a',
+  threadId: 'thread-a',
+  messageId: 'message-a-1',
+  version: 'version-a',
+  span: { start: 50, end: 60 },
+};
+const refAFull: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-a',
+  threadId: 'thread-a',
+  messageId: 'message-a-1',
+  version: 'version-a',
+};
+const refBNarrow: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-b',
+  threadId: 'thread-b',
+  messageId: 'message-b-1',
+  version: 'version-b',
+  span: { start: 0, end: 5 },
+};
+const refAOtherVersion: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-a',
+  threadId: 'thread-a',
+  messageId: 'message-a-1',
+  version: 'version-a2',
+  span: { start: 0, end: 10 },
+};
+const passageRef: KnowledgeSourceRef = {
+  kind: 'passage',
+  materialId: 'mat-1',
+  version: 'v1',
+  page: 1,
+  span: { start: 0, end: 20 },
+};
+const passageDisjoint: KnowledgeSourceRef = {
+  kind: 'passage',
+  materialId: 'mat-1',
+  version: 'v1',
+  page: 1,
+  span: { start: 30, end: 40 },
+};
+const passageOverlap: KnowledgeSourceRef = {
+  kind: 'passage',
+  materialId: 'mat-1',
+  version: 'v1',
+  page: 1,
+  span: { start: 10, end: 25 },
+};
+const passageOtherPage: KnowledgeSourceRef = {
+  kind: 'passage',
+  materialId: 'mat-1',
+  version: 'v1',
+  page: 2,
+  span: { start: 0, end: 10 },
+};
+const passageOtherVersion: KnowledgeSourceRef = {
+  kind: 'passage',
+  materialId: 'mat-1',
+  version: 'v2',
+  page: 1,
+  span: { start: 0, end: 10 },
+};
 
 function resolveSource(selection: { handle: string }): KnowledgeSourceRef | null {
   switch (selection.handle) {
@@ -49,6 +115,24 @@ function resolveSource(selection: { handle: string }): KnowledgeSourceRef | null
       return refC;
     case 'a-narrow':
       return refANarrow;
+    case 'a-disjoint':
+      return refADisjoint;
+    case 'a-full':
+      return refAFull;
+    case 'b-narrow':
+      return refBNarrow;
+    case 'a-other-version':
+      return refAOtherVersion;
+    case 'p1':
+      return passageRef;
+    case 'p-disjoint':
+      return passageDisjoint;
+    case 'p-overlap':
+      return passageOverlap;
+    case 'p-other-page':
+      return passageOtherPage;
+    case 'p-other-version':
+      return passageOtherVersion;
     default:
       return null;
   }
@@ -621,4 +705,277 @@ test('applyKnowledgePatch validates inference proof for updated connection sourc
   });
   expect(narrow.status).toBe('ok');
   if (narrow.status === 'ok') expect(narrow.changedConnections[0]?.revision).toBe(2);
+});
+
+test('applyKnowledgePatch rejects a forbidden parentId field on an otherwise-valid update', () => {
+  expectInvalid(
+    apply({
+      patch: {
+        ...workedPatch(),
+        updateCards: [{ id: 'performance', title: 'Performance', parentId: 'people' }],
+      },
+      newCardIds: ['card-intervention'],
+      newConnectionIds: ['conn-intervention'],
+    }),
+  );
+});
+
+test('applyKnowledgePatch returns no change for SQL-style DTO key order', () => {
+  // decodeCardRow / decodeConnectionRow put revision last, after payload fields.
+  const sqlStylePerformance: KnowledgeCard = {
+    id: 'performance',
+    parentId: 'people',
+    title: 'Performance',
+    description: 'Performance topics.',
+    aliases: ['performance issues'],
+    discussions: [{ summary: 'The junior engineer missed the feature flag.', sources: [refA] }],
+    summary: {
+      markdown: '# Performance',
+      openQuestions: [],
+      generatedFromRevision: 2,
+      sources: [refA],
+    },
+    revision: 2,
+  };
+  const cardResult = apply({
+    patch: {
+      ...emptyPatch(),
+      updateCards: [
+        {
+          id: 'performance',
+          title: 'Performance',
+          description: 'Performance topics.',
+          aliases: ['performance issues'],
+          discussion: { summary: 'The junior engineer missed the feature flag.', sources: [{ handle: 'a1' }] },
+        },
+      ],
+    },
+    currentCards: [peopleCard(), sqlStylePerformance],
+  });
+  expect(cardResult).toEqual({ status: 'ok', changedCards: [], changedConnections: [] });
+
+  const sqlStyleLink: KnowledgeConnection = {
+    id: 'link',
+    fromId: 'performance',
+    toId: 'people',
+    directed: false,
+    label: 'Link',
+    explanation: 'Link explanation.',
+    origin: 'discussion',
+    fromSources: [refA],
+    toSources: [refB],
+    revision: 2,
+  };
+  const connectionResult = apply({
+    patch: {
+      ...emptyPatch(),
+      updateConnections: [{ id: 'link', label: 'Link', explanation: 'Link explanation.' }],
+    },
+    currentConnections: [sqlStyleLink],
+    seenIds: new Set(['people', 'performance', 'link']),
+  });
+  expect(connectionResult).toEqual({ status: 'ok', changedCards: [], changedConnections: [] });
+});
+
+test('applyKnowledgePatch inference proof requires span containment on the same locator and version', () => {
+  // A disjoint span on the same message is not proof.
+  expectInvalid(
+    apply({
+      patch: {
+        ...workedPatch(),
+        createConnections: [{ ...workedPatch().createConnections[0]!, fromSources: [{ handle: 'a-disjoint' }] }],
+      },
+      newCardIds: ['card-intervention'],
+      newConnectionIds: ['conn-intervention'],
+    }),
+  );
+  // Every source on a side must be proven, not only one of them.
+  expectInvalid(
+    apply({
+      patch: {
+        ...workedPatch(),
+        createConnections: [
+          { ...workedPatch().createConnections[0]!, fromSources: [{ handle: 'a-narrow' }, { handle: 'c1' }] },
+        ],
+      },
+      newCardIds: ['card-intervention'],
+      newConnectionIds: ['conn-intervention'],
+    }),
+  );
+  // A full-message source is not contained in a partial authorized span.
+  expectInvalid(
+    apply({
+      patch: {
+        ...workedPatch(),
+        createConnections: [{ ...workedPatch().createConnections[0]!, fromSources: [{ handle: 'a-full' }] }],
+      },
+      newCardIds: ['card-intervention'],
+      newConnectionIds: ['conn-intervention'],
+    }),
+  );
+  // A full-message authorized source contains a narrow source.
+  const fullAuthorized = apply({
+    patch: {
+      ...workedPatch(),
+      createConnections: [{ ...workedPatch().createConnections[0]!, toSources: [{ handle: 'b-narrow' }] }],
+    },
+    newCardIds: ['card-intervention'],
+    newConnectionIds: ['conn-intervention'],
+  });
+  expect(fullAuthorized.status).toBe('ok');
+  if (fullAuthorized.status === 'ok') expect(fullAuthorized.changedConnections[0]?.toSources).toEqual([refBNarrow]);
+
+  const alpha = peopleCard({ id: 'alpha', title: 'Alpha', discussions: [{ summary: 'Alpha passage.', sources: [passageRef] }] });
+  const beta = peopleCard({ id: 'beta', title: 'Beta', parentId: null, discussions: [{ summary: 'Beta account.', sources: [refB] }] });
+  const passageBase = { currentCards: [alpha, beta], seenIds: new Set(['alpha', 'beta']), newConnectionIds: ['link'] };
+  const passageCreate = (fromHandle: string) => ({
+    from: { kind: 'existing' as const, id: 'alpha' },
+    to: { kind: 'existing' as const, id: 'beta' },
+    directed: false,
+    label: 'Passage link',
+    explanation: 'Passage evidence.',
+    origin: 'inference' as const,
+    fromSources: [{ handle: fromHandle }],
+    toSources: [{ handle: 'b1' }],
+  });
+  // A disjoint span on the same page is not proof.
+  expectInvalid(apply({ ...passageBase, patch: { ...emptyPatch(), createConnections: [passageCreate('p-disjoint')] } }));
+  // A partially overlapping span that extends past the authorized span is not contained.
+  expectInvalid(apply({ ...passageBase, patch: { ...emptyPatch(), createConnections: [passageCreate('p-overlap')] } }));
+  // A different page or version is a different locator.
+  expectInvalid(apply({ ...passageBase, patch: { ...emptyPatch(), createConnections: [passageCreate('p-other-page')] } }));
+  expectInvalid(apply({ ...passageBase, patch: { ...emptyPatch(), createConnections: [passageCreate('p-other-version')] } }));
+  const exact = apply({ ...passageBase, patch: { ...emptyPatch(), createConnections: [passageCreate('p1')] } });
+  expect(exact.status).toBe('ok');
+});
+
+test('applyKnowledgePatch checks inference proof for every changed inferred connection', () => {
+  const peopleWithB = peopleCard({ discussions: [{ summary: 'People account.', sources: [refB] }] });
+  const base = {
+    currentCards: [peopleWithB, performanceCard()],
+    seenIds: new Set(['people', 'performance', 'link']),
+  };
+  const unproven: KnowledgeConnection = {
+    id: 'link',
+    fromId: 'performance',
+    toId: 'people',
+    directed: false,
+    label: 'Link',
+    explanation: 'Link explanation.',
+    origin: 'inference',
+    fromSources: [refC],
+    toSources: [refB],
+    revision: 1,
+  };
+  // A label-only update still changes the connection, so proof is rechecked.
+  expectInvalid(
+    apply({ ...base, currentConnections: [unproven], patch: { ...emptyPatch(), updateConnections: [{ id: 'link', label: 'New label' }] } }),
+  );
+  const proven: KnowledgeConnection = { ...unproven, fromSources: [refA] };
+  const relabelled = apply({
+    ...base,
+    currentConnections: [proven],
+    patch: { ...emptyPatch(), updateConnections: [{ id: 'link', label: 'New label' }] },
+  });
+  expect(relabelled.status).toBe('ok');
+  if (relabelled.status === 'ok') expect(relabelled.changedConnections[0]?.revision).toBe(2);
+});
+
+test('applyKnowledgePatch requires evidence on at least one side for non-inferred creates', () => {
+  const create = (fromSources: { handle: string }[], toSources: { handle: string }[]) => ({
+    from: { kind: 'existing' as const, id: 'performance' },
+    to: { kind: 'existing' as const, id: 'people' },
+    directed: false,
+    label: 'Evidence link',
+    explanation: 'Evidence.',
+    origin: 'discussion' as const,
+    fromSources,
+    toSources,
+  });
+  expectInvalid(
+    apply({ patch: { ...emptyPatch(), createConnections: [create([], [])] }, newConnectionIds: ['link'] }),
+  );
+  const oneSide = apply({
+    patch: { ...emptyPatch(), createConnections: [create([{ handle: 'a1' }], [])] },
+    newConnectionIds: ['link'],
+  });
+  expect(oneSide.status).toBe('ok');
+});
+
+test('applyKnowledgePatch merges discussions only on overlapping spans of the same locator', () => {
+  const withDiscussions = (sources: KnowledgeSourceRef[], summary = 'Old account.') =>
+    performanceCard({ discussions: [{ summary, sources }] });
+  const update = (handle: string) => ({
+    id: 'performance',
+    discussion: { summary: 'Revised account.', sources: [{ handle }] },
+  });
+
+  // Disjoint spans on the same message stay separate accounts.
+  const disjoint = apply({
+    patch: { ...emptyPatch(), updateCards: [update('a-disjoint')] },
+    currentCards: [peopleCard(), withDiscussions([refA])],
+  });
+  expect(disjoint.status).toBe('ok');
+  if (disjoint.status === 'ok') {
+    expect(disjoint.changedCards[0]?.discussions).toEqual([
+      { summary: 'Old account.', sources: [refA] },
+      { summary: 'Revised account.', sources: [refADisjoint] },
+    ]);
+  }
+  // Disjoint spans on the same passage page stay separate accounts.
+  const disjointPage = apply({
+    patch: { ...emptyPatch(), updateCards: [update('p-disjoint')] },
+    currentCards: [peopleCard(), withDiscussions([passageRef])],
+  });
+  expect(disjointPage.status).toBe('ok');
+  if (disjointPage.status === 'ok') expect(disjointPage.changedCards[0]?.discussions).toHaveLength(2);
+  // Overlapping passage spans merge.
+  const overlapping = apply({
+    patch: { ...emptyPatch(), updateCards: [update('p-overlap')] },
+    currentCards: [peopleCard(), withDiscussions([passageRef])],
+  });
+  expect(overlapping.status).toBe('ok');
+  if (overlapping.status === 'ok') {
+    expect(overlapping.changedCards[0]?.discussions).toEqual([
+      { summary: 'Revised account.', sources: [passageRef, passageOverlap] },
+    ]);
+  }
+  // A full-message incoming source overlaps a spanned existing source.
+  const fullMessage = apply({
+    patch: { ...emptyPatch(), updateCards: [update('a-full')] },
+    currentCards: [peopleCard(), withDiscussions([refANarrow])],
+  });
+  expect(fullMessage.status).toBe('ok');
+  if (fullMessage.status === 'ok') {
+    expect(fullMessage.changedCards[0]?.discussions).toEqual([
+      { summary: 'Revised account.', sources: [refANarrow, refAFull] },
+    ]);
+  }
+});
+
+test('applyKnowledgePatch does not merge discussions across versions or pages', () => {
+  const withDiscussions = (sources: KnowledgeSourceRef[]) =>
+    performanceCard({ discussions: [{ summary: 'Old account.', sources }] });
+  const update = (handle: string) => ({
+    id: 'performance',
+    discussion: { summary: 'Revised account.', sources: [{ handle }] },
+  });
+  const otherVersion = apply({
+    patch: { ...emptyPatch(), updateCards: [update('a-other-version')] },
+    currentCards: [peopleCard(), withDiscussions([refA])],
+  });
+  expect(otherVersion.status).toBe('ok');
+  if (otherVersion.status === 'ok') expect(otherVersion.changedCards[0]?.discussions).toHaveLength(2);
+  const otherPage = apply({
+    patch: { ...emptyPatch(), updateCards: [update('p-other-page')] },
+    currentCards: [peopleCard(), withDiscussions([passageRef])],
+  });
+  expect(otherPage.status).toBe('ok');
+  if (otherPage.status === 'ok') expect(otherPage.changedCards[0]?.discussions).toHaveLength(2);
+  const otherPassageVersion = apply({
+    patch: { ...emptyPatch(), updateCards: [update('p-other-version')] },
+    currentCards: [peopleCard(), withDiscussions([passageRef])],
+  });
+  expect(otherPassageVersion.status).toBe('ok');
+  if (otherPassageVersion.status === 'ok') expect(otherPassageVersion.changedCards[0]?.discussions).toHaveLength(2);
 });

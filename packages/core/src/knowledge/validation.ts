@@ -136,5 +136,5 @@ export function parseKnowledgeGraphPatch(value: unknown): KnowledgeGraphPatchPar
       },
     };
   }
-  return { status: 'ok', patch: parsed.data as KnowledgeGraphPatch };
+  return { status: 'ok', patch: parsed.data };
 }
