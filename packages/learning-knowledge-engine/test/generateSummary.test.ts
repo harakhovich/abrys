@@ -212,6 +212,35 @@ test('generateSummary fetches a distinct handle once and omits unsupported accou
   expect(payload.evidence.map((evidence) => evidence.handle)).toEqual(['a1', 'b1']);
 });
 
+test('generateSummary omits a partially supported discussion summary but keeps its excerpts', async () => {
+  const input: KnowledgeGenerateSummaryInput = {
+    cardId: 'performance',
+    title: 'Performance',
+    discussions: [
+      { summary: 'Fully supported account.', sources: [{ handle: 'a1' }] },
+      {
+        summary: 'Partial account summary must not appear.',
+        sources: [{ handle: 'b1' }, { handle: 'c1' }],
+      },
+    ],
+  };
+  const { ctx, requests, sourceCalls } = makeCtx([JSON.stringify(firstHandleDraft())], {
+    budgets: { maxReadCalls: 2 },
+  });
+  const result = await generateSummary(ctx, input);
+  expect(result).toEqual(firstHandleDraft());
+  expect(sourceCalls).toEqual(['a1', 'b1']);
+  expect(requests).toHaveLength(1);
+  const payload = parsePayload(requests[0]!);
+  expect(payload.coverage).toBe('incomplete');
+  expect(payload.discussions.map((discussion) => discussion.index)).toEqual([0]);
+  expect(payload.discussions[0]!.summary).toBe('Fully supported account.');
+  expect(payload.discussions[0]!.handles).toEqual(['a1']);
+  expect(payload.evidence.map((evidence) => evidence.handle)).toEqual(['a1', 'b1']);
+  expect(requests[0]!.input).toContain(sampleBranchBText);
+  expect(requests[0]!.input).not.toContain('Partial account summary must not appear.');
+});
+
 test('generateSummary makes no completion when no source is accessible', async () => {
   const unavailable = makeCtx([], { sources: { a1: null, b1: null, q1: null, c1: null } });
   await expect(generateSummary(unavailable.ctx, summaryInput())).rejects.toThrow(
@@ -269,6 +298,35 @@ test('generateSummary does not repair an ambiguous or missing quote', async () =
     'Invalid knowledge summary.',
   );
   expect(missing.requests).toHaveLength(1);
+});
+
+test('generateSummary does not repair an overlapping ambiguous quote', async () => {
+  const input: KnowledgeGenerateSummaryInput = {
+    cardId: 'performance',
+    title: 'Performance',
+    discussions: [{ summary: 'Overlapping wording.', sources: [{ handle: 'overlap1' }] }],
+  };
+  const { ctx, requests } = makeCtx(
+    [
+      JSON.stringify({
+        markdown: 'Overlapping wording.',
+        openQuestions: [],
+        sources: [{ handle: 'overlap1', quote: 'aa' }],
+      }),
+    ],
+    {
+      sources: {
+        overlap1: { handle: 'overlap1', text: 'aaa', role: 'user' },
+      },
+    },
+  );
+  await expect(generateSummary(ctx, input)).rejects.toThrow('Invalid knowledge summary.');
+  expect(requests).toHaveLength(1);
+  const payload = parsePayload(requests[0]!);
+  expect(payload.coverage).toBe('complete');
+  expect(payload.evidence.map((evidence) => evidence.handle)).toEqual(['overlap1']);
+  expect(payload.evidence[0]!.text).toBe('aaa');
+  expect(requests[0]!.input).toContain('"handle": "overlap1"');
 });
 
 test('generateSummary refuses input over the token budget before a completion', async () => {

@@ -146,8 +146,10 @@ function parseResponse(raw: string): ParsedResponse {
   };
 }
 
-function countOccurrences(text: string, quote: string): number {
-  return text.split(quote).length - 1;
+function hasExactlyOneOccurrence(text: string, quote: string): boolean {
+  const first = text.indexOf(quote);
+  if (first === -1) return false;
+  return text.indexOf(quote, first + 1) === -1;
 }
 
 function assertPresented(
@@ -159,7 +161,7 @@ function assertPresented(
     if (excerpt === undefined) throw invalidSummaryError();
     if (
       selection.quote !== undefined &&
-      countOccurrences(excerpt.text, selection.quote) !== 1
+      !hasExactlyOneOccurrence(excerpt.text, selection.quote)
     ) {
       throw invalidSummaryError();
     }
@@ -210,11 +212,11 @@ function buildPayload(
   input.discussions.forEach((discussion, index) => {
     const handles: string[] = [];
     for (const source of discussion.sources) {
-      if (acceptedHandles.has(source.handle) && !handles.includes(source.handle)) {
+      if (!handles.includes(source.handle)) {
         handles.push(source.handle);
       }
     }
-    if (handles.length > 0) {
+    if (handles.length > 0 && handles.every((handle) => acceptedHandles.has(handle))) {
       discussions.push({ index, summary: discussion.summary, handles });
     }
   });
