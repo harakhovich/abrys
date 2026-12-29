@@ -258,3 +258,8 @@ export {
   type KnowledgeMapUpdateProgress,
   type KnowledgeMapUpdateResult,
 } from './knowledge/updateKnowledgeMap';
+export {
+  reconcileKnowledgeProject,
+  type KnowledgeReconcileProjectInput,
+  type KnowledgeReconcileProjectResult,
+} from './knowledge/reconcileProject';

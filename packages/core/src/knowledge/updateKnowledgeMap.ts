@@ -4,6 +4,7 @@ import { getProjectContext } from '../db/repos/projectsRepo';
 import { selectNextKnowledgeBatch, type KnowledgeBatch } from './batching';
 import { applyKnowledgePatch } from './graph';
 import { listChatKnowledgeSources, resolveKnowledgeMessage, type KnowledgeSource } from './sources';
+import { reconcileKnowledgeProject } from './reconcileProject';
 import { createKnowledgeSourceCatalog, type KnowledgeSourceCatalog } from './sourceCatalog';
 import {
   commitKnowledgeBatch,
@@ -514,6 +515,9 @@ async function attemptOnce(
   signal: AbortSignal | undefined,
   onProgress: KnowledgeMapUpdateInput['onProgress'],
 ): Promise<AttemptOutcome> {
+  // Reconcile stored work before every model snapshot, even
+  // when no eligible source remains. A clean run writes nothing.
+  await reconcileKnowledgeProject({ db, projectId, signal });
   const snapshot = await loadSnapshot(db, projectId, signal, textBudgetTokens(budgets));
   if (!snapshot) return { kind: 'no-batch' };
 

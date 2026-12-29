@@ -27,7 +27,9 @@ import type {
  * Superseded means access still permits publication.
  * It marks work stale. Unavailable means access was
  * lost. It purges summaries and note sections.
- * A checkpoint change that only adds source keys is
+ * A dependency removed by an earlier sweep is stale
+ * when every citation stays accessible. It is not
+ * purged again. A checkpoint change that only adds source keys is
  * an ordinary append. It invalidates no work.
  */
 
@@ -328,8 +330,11 @@ export function buildKnowledgeReconcilePlan(
       const seenRefs = new Set<string>();
       let purged = false;
       let stale = false;
+      let missingDependency = false;
+      let citationsAccessible = Object.keys(section.citations).length > 0;
       for (const ref of Object.values(section.citations)) {
         const classification = classify(ref);
+        if (classification.status !== 'current') citationsAccessible = false;
         if (classification.status === 'current') continue;
         const key = knowledgeSourceRefKey(ref);
         if (!seenRefs.has(key)) {
@@ -343,7 +348,7 @@ export function buildKnowledgeReconcilePlan(
       for (const cardId of Object.keys(section.cards)) {
         if (!cardById.has(cardId)) {
           addReason(reasons, 'dependency-missing');
-          purged = true;
+          missingDependency = true;
           continue;
         }
         const state = cardState.get(cardId);
@@ -359,7 +364,7 @@ export function buildKnowledgeReconcilePlan(
       for (const connectionId of Object.keys(section.connections)) {
         if (!connectionById.has(connectionId)) {
           addReason(reasons, 'dependency-missing');
-          purged = true;
+          missingDependency = true;
           continue;
         }
         const state = connectionState.get(connectionId);
@@ -372,6 +377,13 @@ export function buildKnowledgeReconcilePlan(
           stale = true;
         }
       }
+      // A dependency removed by an earlier sweep is stale, not
+      // purged, when at least one citation remains and every
+      // citation stays accessible. A later sweep must not purge
+      // a publication kept for correction. With no accessible
+      // citation, a missing dependency still purges the section.
+      if (missingDependency && !purged && !stale && citationsAccessible) stale = true;
+      if (missingDependency && !purged && !stale) purged = true;
       if (purged)
         purgedSections.push({ scope: copyScope(note.scope), sectionId: section.id, reasons, refs });
       else if (stale)

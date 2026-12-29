@@ -370,6 +370,67 @@ export async function listKnowledgeConnections(
   return rows.map(decodeConnectionRow);
 }
 
+function parseScopeKey(scopeKey: unknown): KnowledgeScope {
+  if (scopeKey === 'project') return { kind: 'project' };
+  if (typeof scopeKey === 'string' && scopeKey.startsWith('card/') && scopeKey.length > 5) {
+    return { kind: 'card', cardId: scopeKey.slice(5) };
+  }
+  corrupt();
+}
+
+export async function listKnowledgeNotes(db: SqlDriver, projectId: string): Promise<readonly KnowledgeNote[]> {
+  const rows = await db.select<NoteRow>(
+    'SELECT scope_key, publication_revision, payload_json FROM knowledge_notes WHERE project_id = $1 ORDER BY scope_key ASC',
+    [projectId],
+  );
+  return rows.map((row) => decodeNoteRow(row, parseScopeKey(row.scope_key)));
+}
+
+export type KnowledgeStoredStreamCheckpoint = Readonly<{
+  streamKey: string;
+  revision: number;
+  sourceVersions: Readonly<Record<string, string>>;
+}>;
+
+export async function listKnowledgeStreamCheckpoints(
+  db: SqlDriver,
+  projectId: string,
+): Promise<readonly KnowledgeStoredStreamCheckpoint[]> {
+  const rows = await db.select<{ state_key: string; revision: unknown; payload_json: unknown }>(
+    `SELECT state_key, revision, payload_json FROM knowledge_state
+     WHERE project_id = $1 AND state_key LIKE 'stream/%' ORDER BY state_key ASC`,
+    [projectId],
+  );
+  const checkpoints: KnowledgeStoredStreamCheckpoint[] = [];
+  for (const row of rows) {
+    if (typeof row.state_key !== 'string' || !row.state_key.startsWith(`${STREAM_STATE_PREFIX}`) || row.state_key.length <= STREAM_STATE_PREFIX.length) {
+      corrupt();
+    }
+    const { schemaVersion: _schemaVersion, ...content } = parsePayload(row.payload_json, streamCheckpointPayloadSchema);
+    checkpoints.push({
+      streamKey: row.state_key.slice(STREAM_STATE_PREFIX.length),
+      revision: requireColumnRevision(row.revision, 0),
+      ...content,
+    });
+  }
+  return checkpoints;
+}
+
+export async function deleteKnowledgeCard(tx: SqlDriver, projectId: string, id: string): Promise<void> {
+  await tx.execute('DELETE FROM knowledge_cards WHERE project_id = $1 AND id = $2', [projectId, id]);
+}
+
+export async function deleteKnowledgeConnection(tx: SqlDriver, projectId: string, id: string): Promise<void> {
+  await tx.execute('DELETE FROM knowledge_connections WHERE project_id = $1 AND id = $2', [projectId, id]);
+}
+
+export async function deleteKnowledgeNote(tx: SqlDriver, projectId: string, scope: KnowledgeScope): Promise<void> {
+  await tx.execute(
+    'DELETE FROM knowledge_notes WHERE project_id = $1 AND scope_key = $2',
+    [projectId, scopeKey(scope)],
+  );
+}
+
 export async function getKnowledgeGraphState(db: SqlDriver, projectId: string): Promise<KnowledgeGraphState> {
   const rows = await db.select<StateRow>(
     'SELECT revision, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key = $2',

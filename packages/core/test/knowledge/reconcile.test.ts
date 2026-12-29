@@ -332,6 +332,34 @@ test('duplicate classified refs use the worst status', () => {
   expect(result.invalidatedDiscussions[0]?.reasons).toEqual(['source-unavailable']);
 });
 
+test('a removed dependency with accessible citations is stale, not purged again', () => {
+  const currentRef = messageRef('m1');
+  const result = plan({
+    cards: [],
+    connections: [],
+    notes: [note('s1', {}, { 'removed-edge': 1 }, { c1: currentRef })],
+    classifiedRefs: [classified(currentRef, 'current', 'current')],
+  });
+  expect(result.staleSections).toEqual([
+    {
+      scope: { kind: 'project' },
+      sectionId: 's1',
+      reasons: ['dependency-missing'],
+      refs: [],
+    },
+  ]);
+  expect(result.purgedSections).toEqual([]);
+
+  const purged = plan({
+    cards: [],
+    connections: [],
+    notes: [note('s1', {}, { 'removed-edge': 1 })],
+    classifiedRefs: [],
+  });
+  expect(purged.staleSections).toEqual([]);
+  expect(purged.purgedSections.map((entry) => entry.sectionId)).toEqual(['s1']);
+});
+
 test('empty input returns an empty plan and frozen inputs are not mutated', () => {
   expect(plan({ cards: [], connections: [], notes: [], classifiedRefs: [] })).toEqual({
     invalidatedDiscussions: [],

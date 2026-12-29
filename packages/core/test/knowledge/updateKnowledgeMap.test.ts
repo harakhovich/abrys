@@ -17,6 +17,7 @@ import {
   type KnowledgeMapUpdateProgress,
 } from '../../src/knowledge/updateKnowledgeMap';
 import { listChatKnowledgeSources } from '../../src/knowledge/sources';
+import { reconcileKnowledgeProject } from '../../src/knowledge/reconcileProject';
 import {
   getKnowledgeGraphState,
   getKnowledgeStreamCheckpoint,
@@ -693,8 +694,15 @@ test('snapshot reads share one transaction and model completion runs outside it'
     expect(inTx.some(isGraphState)).toBe(true);
     expect(inTx.some(isStreamCheckpoint)).toBe(true);
   }
-  // Source enumeration stays outside every transaction.
-  expect(tracking.selects.filter((seen) => seen.sql.includes('ORDER BY t.created_at')).every((seen) => seen.txId === null)).toBe(true);
+  // Source enumeration stays outside the snapshot transaction.
+  // Reconciliation enumerates inside its own earlier transaction,
+  // then the snapshot enumerates again outside any transaction.
+  const enumerations = tracking.selects.filter((seen) => seen.sql.includes('ORDER BY t.created_at'));
+  expect(enumerations.some((seen) => seen.txId === null)).toBe(true);
+  expect(enumerations.some((seen) => seen.txId !== null)).toBe(true);
+  for (const txId of snapshotTxIds) {
+    expect(tracking.selects.filter((seen) => seen.txId === txId && seen.sql.includes('ORDER BY t.created_at'))).toEqual([]);
+  }
 });
 
 test('read call budget hides the overview from the engine', async () => {
@@ -725,4 +733,74 @@ test('read call budget hides the overview from the engine', async () => {
     projectId: project.id,
   })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
   expect(observed).toEqual([[]]);
+});
+
+test('map update reconciles even when no eligible source remains', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'No eligible' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Only question.' });
+  const first = trackedFake((_ctx, input) => cardPatch(input, 'Only topic'));
+  expect(await updateKnowledgeMap({
+    db, engine: first.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+
+  await updateMessage(db, 'q', { deletedAt: NOW });
+  const second = trackedFake(() => { throw new Error('Engine must not run.'); });
+  expect(await updateKnowledgeMap({
+    db, engine: second.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'up-to-date' });
+  expect(second.calls).toHaveLength(0);
+  expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+  expect(await getKnowledgeGraphState(db, project.id)).toEqual({ revision: 2 });
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({
+    revision: 2, sourceVersions: {},
+  });
+});
+
+test('a late completion cannot commit after reconcile advances the graph revision', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Late completion' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Original question.' });
+  const first = trackedFake((_ctx, input) => cardPatch(input, 'First topic'));
+  expect(await updateKnowledgeMap({
+    db, engine: first.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
+  await addMessage(db, { id: 'r', threadId, parentId: 'q', role: 'user', content: 'Follow-up question.' });
+
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+  let calls = 0;
+  const fake = trackedFake(async (_ctx, input) => {
+    calls += 1;
+    if (calls === 1) {
+      started();
+      await gate;
+    }
+    return cardPatch(input, 'Retried topic');
+  });
+  const pending = updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  });
+  await startedPromise;
+  await updateMessage(db, 'q', { content: 'Edited question.' });
+  const reconciled = await reconcileKnowledgeProject({ db, projectId: project.id });
+  expect(reconciled.graphRevision).toBe(2);
+  expect((await listKnowledgeCards(db, project.id))[0]?.discussions).toEqual([]);
+  release();
+
+  expect(await pending).toEqual({ status: 'committed', batches: 1, graphRevision: 3 });
+  expect(fake.calls).toHaveLength(2);
+  const cards = await listKnowledgeCards(db, project.id);
+  expect(cards).toHaveLength(2);
+  expect(cards.filter((card) => card.discussions.length === 0)).toHaveLength(1);
+  expect(cards.filter((card) => card.discussions.length === 1)[0]?.discussions[0]?.sources[0])
+    .toMatchObject({ messageId: 'q' });
+  expect(Object.keys((await getKnowledgeStreamCheckpoint(db, project.id, threadId)).sourceVersions).sort())
+    .toEqual(['q', 'r']);
 });
