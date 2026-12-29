@@ -295,6 +295,7 @@ test('a citation quote resolves to the exact approved span', async () => {
     const page = await ctx.reads.discussions('card-1', { limit: 10 });
     const handle = page.items[0]?.sourceHandles[1];
     if (!handle) throw new Error('No second discussion handle.');
+    expect(await ctx.reads.source(handle)).not.toBeNull();
     return {
       mode: 'complete',
       sections: [
@@ -467,6 +468,104 @@ test('getter withholds a section whose citation lost access and keeps an accessi
   expect(superseded.staleSectionIds).toContain(groupsSection.id);
   expect(superseded.note?.sections).toEqual([groupsSection]);
   expect(await getKnowledgeNote(s.db, s.projectId, { kind: 'project' })).toEqual(initial.note);
+});
+
+test('getter withholds a section when an uncited dependency source loses access', async () => {
+  const s = await setup();
+  await writeCards(s.db, s.projectId, [
+    card('card-1', 'Groups', [{ summary: 'Discussion of groups.', sources: [s.qRef, s.aRef] }]),
+    card('card-2', 'Rings', [{ summary: 'Discussion of rings.', sources: [s.rRef] }]),
+  ]);
+  const fake = trackedGenerate(async (ctx) => {
+    const groupHandle = await discussionHandle(ctx, 'card-1');
+    const ringHandle = await discussionHandle(ctx, 'card-2');
+    return {
+      mode: 'complete',
+      sections: [
+        sectionDraft('groups', 'Groups', 'Groups text. [Source](#knowledge-source-c1)', ['card-1'], [], { c1: { handle: groupHandle } }),
+        sectionDraft('rings', 'Rings', 'Rings text. [Source](#knowledge-source-c1)', ['card-2'], [], { c1: { handle: ringHandle } }),
+      ],
+    };
+  });
+  const initial = await refresh(s, fake.generateNotes, { kind: 'project' });
+  expect(initial.status).toBe('refreshed');
+  if (initial.status !== 'refreshed') return;
+  const groupsSection = initial.note.sections[0];
+  const ringsSection = initial.note.sections[1];
+  if (!groupsSection || !ringsSection) throw new Error('Initial note is incomplete.');
+  expect(groupsSection.citations.c1).toMatchObject({ kind: 'message', messageId: 'q' });
+
+  await updateMessage(s.db, 'a', { deletedAt: NOW });
+  const lost = await getKnowledgeNotes(s.db, s.projectId, { kind: 'project' });
+  expect(lost.status).toBe('stale');
+  if (lost.status !== 'stale') return;
+  expect(lost.staleSectionIds).toEqual([groupsSection.id]);
+  expect(lost.note?.sections).toEqual([ringsSection]);
+
+  await updateMessage(s.db, 'a', { deletedAt: null });
+  await updateMessage(s.db, 'a', { content: 'A group has an identity element, updated.' });
+  const superseded = await getKnowledgeNotes(s.db, s.projectId, { kind: 'project' });
+  expect(superseded.status).toBe('stale');
+  if (superseded.status !== 'stale') return;
+  expect(superseded.staleSectionIds).toEqual([groupsSection.id]);
+  expect(superseded.note?.sections).toEqual([groupsSection, ringsSection]);
+  expect(await getKnowledgeNote(s.db, s.projectId, { kind: 'project' })).toEqual(initial.note);
+});
+
+test('refresh stops before generation when a candidate source loses access', async () => {
+  const s = await setup();
+  await writeCard(s.db, s.projectId, card('card-1', 'Groups', [{ summary: 'Discussion of groups.', sources: [s.qRef, s.aRef] }]));
+  const first = trackedGenerate(async (ctx) => {
+    const handle = await discussionHandle(ctx, 'card-1');
+    return {
+      mode: 'complete',
+      sections: [sectionDraft('groups', 'Groups', 'Groups text. [Source](#knowledge-source-c1)', ['card-1'], [], { c1: { handle } })],
+    };
+  });
+  const initial = await refresh(s, first.generateNotes, { kind: 'project' });
+  expect(initial.status).toBe('refreshed');
+  if (initial.status !== 'refreshed') return;
+
+  await updateMessage(s.db, 'a', { deletedAt: NOW });
+  const second = trackedGenerate(async () => {
+    throw new Error('Generation must not run.');
+  });
+  const result = await refresh(s, second.generateNotes, { kind: 'project' });
+  expect(result).toEqual({
+    status: 'error',
+    error: { code: 'source-unavailable', message: 'Knowledge map reconciliation is required before notes refresh.', retryable: false },
+  });
+  expect(second.calls).toHaveLength(0);
+  expect(await getKnowledgeNote(s.db, s.projectId, { kind: 'project' })).toEqual(initial.note);
+});
+
+test('a quote citation with an unopened handle does not publish', async () => {
+  const s = await setup();
+  await writeCard(s.db, s.projectId, card('card-1', 'Groups', [{ summary: 'Discussion of groups.', sources: [s.qRef, s.aRef] }]));
+  const fake = trackedGenerate(async (ctx) => {
+    const page = await ctx.reads.discussions('card-1', { limit: 10 });
+    const handle = page.items[0]?.sourceHandles[1];
+    if (!handle) throw new Error('No second discussion handle.');
+    return {
+      mode: 'complete',
+      sections: [
+        sectionDraft(
+          'groups',
+          'Groups',
+          'A group has an identity element. [Source](#knowledge-source-c1)',
+          ['card-1'],
+          [],
+          { c1: { handle, quote: 'identity element' } },
+        ),
+      ],
+    };
+  });
+  const result = await refresh(s, fake.generateNotes, { kind: 'project' });
+  expect(result).toEqual({
+    status: 'error',
+    error: { code: 'invalid-output', message: 'Invalid knowledge note section.', retryable: true },
+  });
+  expect(await getKnowledgeNote(s.db, s.projectId, { kind: 'project' })).toBeNull();
 });
 
 test('a failure in the final section leaves the previous publication untouched', async () => {

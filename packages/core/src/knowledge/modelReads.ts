@@ -16,6 +16,7 @@ import type {
   KnowledgeSourceExcerpt,
   KnowledgeSourceHandle,
   KnowledgeSourceRef,
+  KnowledgeSourceSelection,
 } from './types';
 
 /**
@@ -100,6 +101,27 @@ export function registerKnowledgeModelSource(run: KnowledgeModelRun, source: Kno
 
 export function markKnowledgeModelSourceUsed(run: KnowledgeModelRun, ref: KnowledgeSourceRef): void {
   run.usedRefs.set(knowledgeSourceRefKey(ref), copySourceRef(ref));
+}
+
+/**
+ * Resolve one draft selection for a run.
+ * A quote resolves only when the handle was opened
+ * through reads.source in this run. handleRef names the
+ * ref for the handle. usedRefs names the refs that
+ * reads.source opened. A handle that was only listed
+ * through discussions or a connection stays unopened.
+ * A selection without a quote resolves from the catalog.
+ */
+export function resolveKnowledgeModelSelection(
+  run: KnowledgeModelRun,
+  selection: KnowledgeSourceSelection,
+): KnowledgeSourceRef | null {
+  if (selection.quote !== undefined) {
+    const ref = run.handleRef.get(selection.handle);
+    if (ref === undefined) return null;
+    if (!run.usedRefs.has(knowledgeSourceRefKey(ref))) return null;
+  }
+  return run.catalog.resolve(selection);
 }
 
 function overviewCards(cards: readonly KnowledgeCard[]): KnowledgeOverviewCard[] {
