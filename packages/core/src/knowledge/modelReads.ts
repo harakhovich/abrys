@@ -43,7 +43,7 @@ export type KnowledgeModelSnapshot = Readonly<{
 export type KnowledgeModelRun = {
   catalog: KnowledgeSourceCatalog;
   handleRef: Map<string, KnowledgeSourceRef>;
-  seenIds: Set<string>;
+  presentedGraphIds: Set<string>;
   usedRefs: Map<string, KnowledgeSourceRef>;
   calls: number;
   textChars: number;
@@ -86,7 +86,7 @@ export function createKnowledgeModelRun(): KnowledgeModelRun {
   return {
     catalog: createKnowledgeSourceCatalog(`run-${ulid()}`),
     handleRef: new Map(),
-    seenIds: new Set(),
+    presentedGraphIds: new Set(),
     usedRefs: new Map(),
     calls: 0,
     textChars: 0,
@@ -234,7 +234,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
   return {
     async overview(request) {
       const page = paginate(run, budgets, signal, request, overviewOf, overviewText);
-      for (const item of page.items) run.seenIds.add(item.id);
+      for (const item of page.items) run.presentedGraphIds.add(item.id);
       return page;
     },
 
@@ -245,7 +245,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
       if (!found) return null;
       const cost = found.title.length + found.description.length + found.aliases.reduce((sum, alias) => sum + alias.length, 0);
       if (!spendText(run, budgets, cost)) return null;
-      run.seenIds.add(found.id);
+      run.presentedGraphIds.add(found.id);
       return {
         id: found.id,
         parentId: found.parentId,
@@ -265,7 +265,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
         overviewOf.filter((card) => card.parentId === id),
         overviewText,
       );
-      for (const item of page.items) run.seenIds.add(item.id);
+      for (const item of page.items) run.presentedGraphIds.add(item.id);
       return page;
     },
 
@@ -275,9 +275,9 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
         .map(compactConnection);
       const page = paginate(run, budgets, signal, request, compact, (item) => item.label.length + item.explanation.length);
       for (const item of page.items) {
-        run.seenIds.add(item.id);
-        run.seenIds.add(item.fromId);
-        run.seenIds.add(item.toId);
+        run.presentedGraphIds.add(item.id);
+        run.presentedGraphIds.add(item.fromId);
+        run.presentedGraphIds.add(item.toId);
       }
       return page;
     },
@@ -300,9 +300,9 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
         if (!handle) return null;
         toHandles.push(handle);
       }
-      run.seenIds.add(found.id);
-      run.seenIds.add(found.fromId);
-      run.seenIds.add(found.toId);
+      run.presentedGraphIds.add(found.id);
+      run.presentedGraphIds.add(found.fromId);
+      run.presentedGraphIds.add(found.toId);
       return { ...compactConnection(found), fromSourceHandles: fromHandles, toSourceHandles: toHandles };
     },
 
@@ -332,7 +332,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
       }
       const cost = views.reduce((total, view) => total + view.summary.length, 0);
       if (!spendText(run, budgets, cost)) return { items: [], nextCursor: null };
-      run.seenIds.add(id);
+      run.presentedGraphIds.add(id);
       return {
         items: views,
         nextCursor: offset + limit < card.discussions.length ? String(offset + limit) : null,
@@ -352,7 +352,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
           return overview ? [overview] : [];
         });
       const page = paginate(run, budgets, signal, request, matches, overviewText);
-      for (const item of page.items) run.seenIds.add(item.id);
+      for (const item of page.items) run.presentedGraphIds.add(item.id);
       return page;
     },
 

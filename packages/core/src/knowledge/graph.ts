@@ -18,7 +18,7 @@ import { parseKnowledgeGraphPatch } from './validation';
  * bounded set of IDs the run may mention, preallocated
  * permanent IDs in model creation order, and a pure
  * source resolver. Core owns ID allocation. Core owns
- * the seen IDs scope. A failure returns no partial
+ * the presented graph IDs scope. A failure returns no partial
  * result. Inputs are never mutated.
  *
  * The patch arrives as unknown data. parseKnowledgeGraphPatch
@@ -34,7 +34,7 @@ export type KnowledgeApplyPatchInput = Readonly<{
   patch: unknown;
   currentCards: readonly KnowledgeCard[];
   currentConnections: readonly KnowledgeConnection[];
-  seenIds: ReadonlySet<string>;
+  presentedGraphIds: ReadonlySet<string>;
   newCardIds: readonly string[];
   newConnectionIds: readonly string[];
   resolveSource: KnowledgeSourceResolver;
@@ -298,12 +298,12 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
   const patch: KnowledgeGraphPatch = parsed.patch;
   const currentCards = input.currentCards;
   const currentConnections = input.currentConnections;
-  const seenIds = input.seenIds;
+  const presentedGraphIds = input.presentedGraphIds;
   const newCardIds = input.newCardIds;
   const newConnectionIds = input.newConnectionIds;
   const resolveSource = input.resolveSource;
   if (!Array.isArray(currentCards) || !Array.isArray(currentConnections)) return invalid();
-  if (!(seenIds instanceof Set)) return invalid();
+  if (!(presentedGraphIds instanceof Set)) return invalid();
   if (!Array.isArray(newCardIds) || !Array.isArray(newConnectionIds)) return invalid();
   if (typeof resolveSource !== 'function') return invalid();
 
@@ -324,13 +324,13 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
   const updateCardIds = new Set<string>();
   for (const update of patch.updateCards) {
     if (updateCardIds.has(update.id)) return invalid();
-    if (!seenIds.has(update.id) || !currentCardById.has(update.id)) return invalid();
+    if (!presentedGraphIds.has(update.id) || !currentCardById.has(update.id)) return invalid();
     updateCardIds.add(update.id);
   }
   const updateConnectionIds = new Set<string>();
   for (const update of patch.updateConnections) {
     if (updateConnectionIds.has(update.id)) return invalid();
-    if (!seenIds.has(update.id) || !currentConnectionById.has(update.id)) return invalid();
+    if (!presentedGraphIds.has(update.id) || !currentConnectionById.has(update.id)) return invalid();
     updateConnectionIds.add(update.id);
   }
   if ([...updateCardIds].some((id) => updateConnectionIds.has(id))) return invalid();
@@ -342,7 +342,7 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
     if (
       currentCardById.has(create.tempId) ||
       currentConnectionById.has(create.tempId) ||
-      seenIds.has(create.tempId) ||
+      presentedGraphIds.has(create.tempId) ||
       updateCardIds.has(create.tempId)
     ) {
       return invalid();
@@ -359,7 +359,7 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
     const seen = new Set<string>();
     for (const id of ids) {
       if (!isNonBlank(id) || seen.has(id)) return false;
-      if (currentCardById.has(id) || currentConnectionById.has(id) || seenIds.has(id) || temporaryIds.has(id)) {
+      if (currentCardById.has(id) || currentConnectionById.has(id) || presentedGraphIds.has(id) || temporaryIds.has(id)) {
         return false;
       }
       seen.add(id);
@@ -398,7 +398,7 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
 
   const resolveEndpoint = (endpoint: KnowledgePatchEndpoint): string | null => {
     if (endpoint.kind === 'existing') {
-      return seenIds.has(endpoint.id) && currentCardById.has(endpoint.id) ? endpoint.id : null;
+      return presentedGraphIds.has(endpoint.id) && currentCardById.has(endpoint.id) ? endpoint.id : null;
     }
     if (endpoint.kind === 'temporary') {
       return temporaryCardId.has(endpoint.id) ? temporaryCardId.get(endpoint.id)! : null;

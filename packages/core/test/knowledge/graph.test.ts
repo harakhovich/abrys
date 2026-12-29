@@ -179,7 +179,7 @@ function apply(overrides: Partial<KnowledgeApplyPatchInput> = {}) {
     patch: emptyPatch(),
     currentCards: [peopleCard(), performanceCard()],
     currentConnections: [],
-    seenIds: new Set(['people', 'performance']),
+    presentedGraphIds: new Set(['people', 'performance']),
     newCardIds: [],
     newConnectionIds: [],
     resolveSource,
@@ -369,7 +369,7 @@ test('applyKnowledgePatch returns empty results for empty and replayed patches',
     patch: { ...emptyPatch(), updateCards: workedPatch().updateCards },
     currentCards: replayCards,
     currentConnections: first.changedConnections,
-    seenIds: new Set(['people', 'performance', 'card-intervention', 'conn-intervention']),
+    presentedGraphIds: new Set(['people', 'performance', 'card-intervention', 'conn-intervention']),
   });
   expect(replay).toEqual({ status: 'ok', changedCards: [], changedConnections: [] });
 });
@@ -406,7 +406,7 @@ test('applyKnowledgePatch rejects unknown, foreign, and stale source handles', (
     apply({
       patch: { ...emptyPatch(), updateCards: [{ id: 'foreign', title: 'Changed' }] },
       currentCards: [peopleCard(), performanceCard(), foreign],
-      seenIds: new Set(['people', 'performance']),
+      presentedGraphIds: new Set(['people', 'performance']),
     }),
   );
 });
@@ -507,7 +507,7 @@ test('applyKnowledgePatch allows a valid conceptual cycle', () => {
       ],
     },
     currentCards: [alpha, beta],
-    seenIds: new Set(['alpha', 'beta']),
+    presentedGraphIds: new Set(['alpha', 'beta']),
     newConnectionIds: ['link-ab', 'link-ba'],
   });
   expect(result.status).toBe('ok');
@@ -578,7 +578,7 @@ test('applyKnowledgePatch rejects duplicate conceptual links by normalized label
         ],
       },
       currentConnections: [existing],
-      seenIds: new Set(['people', 'performance', 'existing-link']),
+      presentedGraphIds: new Set(['people', 'performance', 'existing-link']),
       newConnectionIds: ['duplicate-link'],
     }),
   );
@@ -616,7 +616,7 @@ test('applyKnowledgePatch bumps substantive card and connection revisions only',
   const relabelled = apply({
     patch: { ...emptyPatch(), updateConnections: [{ id: 'link', label: 'New label' }] },
     currentConnections: [existing],
-    seenIds: new Set(['people', 'performance', 'link']),
+    presentedGraphIds: new Set(['people', 'performance', 'link']),
   });
   expect(relabelled.status).toBe('ok');
   if (relabelled.status === 'ok') expect(relabelled.changedConnections[0]?.revision).toBe(3);
@@ -691,7 +691,7 @@ test('applyKnowledgePatch validates inference proof for updated connection sourc
   const base = {
     currentCards: [peopleWithB, performanceCard()],
     currentConnections: [existing],
-    seenIds: new Set(['people', 'performance', 'link']),
+    presentedGraphIds: new Set(['people', 'performance', 'link']),
   };
   expectInvalid(
     apply({
@@ -772,7 +772,7 @@ test('applyKnowledgePatch returns no change for SQL-style DTO key order', () => 
       updateConnections: [{ id: 'link', label: 'Link', explanation: 'Link explanation.' }],
     },
     currentConnections: [sqlStyleLink],
-    seenIds: new Set(['people', 'performance', 'link']),
+    presentedGraphIds: new Set(['people', 'performance', 'link']),
   });
   expect(connectionResult).toEqual({ status: 'ok', changedCards: [], changedConnections: [] });
 });
@@ -827,7 +827,7 @@ test('applyKnowledgePatch inference proof requires span containment on the same 
 
   const alpha = peopleCard({ id: 'alpha', title: 'Alpha', discussions: [{ summary: 'Alpha passage.', sources: [passageRef] }] });
   const beta = peopleCard({ id: 'beta', title: 'Beta', parentId: null, discussions: [{ summary: 'Beta account.', sources: [refB] }] });
-  const passageBase = { currentCards: [alpha, beta], seenIds: new Set(['alpha', 'beta']), newConnectionIds: ['link'] };
+  const passageBase = { currentCards: [alpha, beta], presentedGraphIds: new Set(['alpha', 'beta']), newConnectionIds: ['link'] };
   const passageCreate = (fromHandle: string) => ({
     from: { kind: 'existing' as const, id: 'alpha' },
     to: { kind: 'existing' as const, id: 'beta' },
@@ -853,7 +853,7 @@ test('applyKnowledgePatch checks inference proof for every changed inferred conn
   const peopleWithB = peopleCard({ discussions: [{ summary: 'People account.', sources: [refB] }] });
   const base = {
     currentCards: [peopleWithB, performanceCard()],
-    seenIds: new Set(['people', 'performance', 'link']),
+    presentedGraphIds: new Set(['people', 'performance', 'link']),
   };
   const unproven: KnowledgeConnection = {
     id: 'link',

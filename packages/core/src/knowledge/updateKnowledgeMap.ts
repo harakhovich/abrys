@@ -298,7 +298,7 @@ async function attemptOnce(
     patch,
     currentCards: snapshot.cards,
     currentConnections: snapshot.connections,
-    seenIds: run.seenIds,
+    presentedGraphIds: run.presentedGraphIds,
     newCardIds,
     newConnectionIds,
     resolveSource: (selection) => {
