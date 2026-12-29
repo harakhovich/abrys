@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./buildMap": "./src/buildMap.ts",
-    "./generateSummary": "./src/generateSummary.ts"
+    "./generateSummary": "./src/generateSummary.ts",
+    "./generateNotes": "./src/generateNotes.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit",
