@@ -264,7 +264,7 @@ function copySummary(summary: KnowledgeSummary): KnowledgeSummary {
   };
 }
 
-async function loadVisibleGraph(
+export async function loadVisibleGraph(
   db: SqlDriver,
   projectId: string,
   signal: AbortSignal | undefined,

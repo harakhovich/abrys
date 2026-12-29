@@ -55,7 +55,17 @@ export async function moveChat(ctx: CoreCtx, chatId: string, projectId: string |
     const project = await getProject(ctx.db, projectId);
     if (!project || project.archived) throw new Error('project not found');
   }
-  await ctx.db.execute('UPDATE chats SET project_id = $2, updated_at = $3 WHERE id = $1', [chatId, projectId, iso(ctx)]);
+  // A move to another project clears the Knowledge origin.
+  // A move to the same project keeps it. One statement keeps
+  // the project change and the origin clear atomic.
+  await ctx.db.transaction(async (tx) => {
+    await tx.execute(
+      `UPDATE chats SET project_id = $2,
+         knowledge_origin_json = CASE WHEN $2 IS NOT $3 THEN NULL ELSE knowledge_origin_json END,
+         updated_at = $4 WHERE id = $1`,
+      [chatId, projectId, chat.projectId, iso(ctx)],
+    );
+  });
   const moved = await getChat(ctx.db, chatId);
   if (!moved) throw new Error('chat not found');
   return moved;

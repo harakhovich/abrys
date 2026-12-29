@@ -408,6 +408,31 @@ export type KnowledgeChatContextOrigin =
   | Readonly<{ kind: 'card'; cardId: string }>
   | Readonly<{ kind: 'connection'; connectionId: string }>;
 
+/** A durable chat origin. It names one card or one connection in one project. */
+export type KnowledgeChatOrigin = KnowledgeChatContextOrigin;
+
+export type StartKnowledgeDiscussionInput = Readonly<{
+  projectId: string;
+  origin: KnowledgeChatOrigin;
+  title?: string;
+  signal?: AbortSignal;
+}>;
+
+/** The ordinary chat and main thread created by a Knowledge discussion. */
+export type StartKnowledgeDiscussionResult = Readonly<{
+  chatId: string;
+  mainThreadId: string;
+}>;
+
+export type KnowledgeChatOriginReadOptions = Readonly<{
+  signal?: AbortSignal;
+}>;
+
+export type KnowledgeChatOriginReadResult =
+  | Readonly<{ status: 'none' }>
+  | Readonly<{ status: 'available'; origin: KnowledgeChatOrigin }>
+  | Readonly<{ status: 'unavailable' }>;
+
 export type KnowledgeBuildChatContextInput = Readonly<{
   origin: KnowledgeChatContextOrigin;
   question: string;

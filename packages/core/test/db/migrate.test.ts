@@ -66,7 +66,7 @@ test('migrations apply to an empty database and are idempotent', async () => {
   await migrate(db, steps);
   const versions = await db.select<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
   expect(versions.map((v) => v.version)).toEqual(steps.map((s) => s.version));
-  expect(versions.at(-1)?.version).toBe(17);
+  expect(versions.at(-1)?.version).toBe(18);
   expect(await db.select("SELECT name FROM sqlite_master WHERE name IN ('concept_maps','concepts','concept_edges','concept_sources','thread_concepts')")).toEqual([]);
   expect((await db.select<{ name: string }>('PRAGMA table_info(chats)')).some((c) => c.name === 'concept_id')).toBe(false);
   const profileCols = await db.select<{ name: string }>('PRAGMA table_info(learner_profile)');
@@ -279,7 +279,7 @@ test('knowledge v1 upgrade from a populated v16 database creates empty stores an
   await migrate(db, steps);
   await migrate(db, steps);
 
-  expect(await db.select<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').then((rows) => rows.at(-1))).toEqual({ version: 17 });
+  expect(await db.select<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').then((rows) => rows.at(-1))).toEqual({ version: 18 });
   const tables = await db.select<{ name: string }>(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('knowledge_cards','knowledge_connections','knowledge_notes','knowledge_state') ORDER BY name",
   );
@@ -391,4 +391,44 @@ test('knowledge v1 deletes connections with their cards and all stores with thei
     expect(await db.select<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)).toEqual([{ n: 0 }]);
   }
   expect(await db.select('PRAGMA foreign_key_check')).toEqual([]);
+});
+
+test('chat knowledge origin migration adds a nullable column to fresh and populated databases', async () => {
+  const db = bunSqliteDriver(':memory:');
+  const steps = await loadMigrations();
+  await migrate(db, steps.filter((step) => step.version <= 17));
+  const now = '2026-01-01T00:00:00.000Z';
+  await db.execute("INSERT INTO projects(id,title,created_at,updated_at) VALUES('p','project',$1,$1)", [now]);
+  await db.execute("INSERT INTO chats(id,project_id,title,last_activity_at,created_at,updated_at) VALUES('c','p','Chat',$1,$1,$1)", [now]);
+  await db.execute("INSERT INTO threads(id,chat_id,kind,created_at,updated_at) VALUES('t','c','main',$1,$1)", [now]);
+  await db.execute("INSERT INTO messages(id,thread_id,role,content,created_at) VALUES('m1','t','user','Define a group.',$1)", [now]);
+
+  await migrate(db, steps);
+  await migrate(db, steps);
+
+  expect(await db.select<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version').then((rows) => rows.at(-1))).toEqual({ version: 18 });
+  expect((await db.select<{ name: string }>('PRAGMA table_info(chats)')).some((column) => column.name === 'knowledge_origin_json')).toBe(true);
+  expect(await db.select<{ knowledge_origin_json: string | null }>('SELECT knowledge_origin_json FROM chats WHERE id = \'c\'')).toEqual([
+    { knowledge_origin_json: null },
+  ]);
+  expect(await db.select<{ content: string }>('SELECT content FROM messages')).toEqual([{ content: 'Define a group.' }]);
+  expect(await db.select('PRAGMA foreign_key_check')).toEqual([]);
+
+  await expect(db.execute("UPDATE chats SET knowledge_origin_json = 'not-json' WHERE id = 'c'")).rejects.toThrow();
+  await expect(db.execute("UPDATE chats SET knowledge_origin_json = '[]' WHERE id = 'c'")).rejects.toThrow();
+  await db.execute(
+    "UPDATE chats SET knowledge_origin_json = '{\"schemaVersion\":1,\"kind\":\"card\",\"cardId\":\"card-1\"}' WHERE id = 'c'",
+  );
+  expect(await db.select<{ knowledge_origin_json: string | null }>('SELECT knowledge_origin_json FROM chats WHERE id = \'c\'')).toEqual([
+    { knowledge_origin_json: '{"schemaVersion":1,"kind":"card","cardId":"card-1"}' },
+  ]);
+  await db.execute("UPDATE chats SET knowledge_origin_json = NULL WHERE id = 'c'");
+
+  const fresh = bunSqliteDriver(':memory:');
+  await migrate(fresh, steps);
+  expect((await fresh.select<{ name: string }>('PRAGMA table_info(chats)')).some((column) => column.name === 'knowledge_origin_json')).toBe(true);
+  await fresh.execute("INSERT INTO chats(id,title,last_activity_at,created_at,updated_at) VALUES('fresh','Fresh',$1,$1,$1)", [now]);
+  expect(await fresh.select<{ knowledge_origin_json: string | null }>('SELECT knowledge_origin_json FROM chats WHERE id = \'fresh\'')).toEqual([
+    { knowledge_origin_json: null },
+  ]);
 });

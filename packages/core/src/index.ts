@@ -209,6 +209,11 @@ export type {
   KnowledgeCard,
   KnowledgeCardMetadata,
   KnowledgeChatContextOrigin,
+  KnowledgeChatOrigin,
+  KnowledgeChatOriginReadOptions,
+  KnowledgeChatOriginReadResult,
+  StartKnowledgeDiscussionInput,
+  StartKnowledgeDiscussionResult,
   KnowledgeChatContextResult,
   KnowledgeCompactConnection,
   KnowledgeCompletionRequest,
@@ -281,6 +286,7 @@ export {
   type KnowledgeNotesRefreshResult,
   type KnowledgeNoteStatus,
 } from './knowledge/knowledgeNotes';
+export { getKnowledgeChatOrigin, startKnowledgeDiscussion } from './knowledge/chatOrigin';
 export {
   getKnowledgeCard,
   getKnowledgeChildren,

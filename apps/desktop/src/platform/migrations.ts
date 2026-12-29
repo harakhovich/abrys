@@ -1,3 +1,4 @@
+import chatKnowledgeOrigin from '../../../../packages/core/migrations/0018_chat_knowledge_origin.sql?raw';
 import knowledgeV1 from '../../../../packages/core/migrations/0017_knowledge_v1.sql?raw';
 import removeKnowledgeMap from '../../../../packages/core/migrations/0016_remove_knowledge_map.sql?raw';
 import projectContextEnabled from '../../../../packages/core/migrations/0015_project_context_enabled.sql?raw';
@@ -35,4 +36,5 @@ export const browserMigrations: MigrationStep[] = [
   { version: 15, sql: projectContextEnabled },
   { version: 16, sql: removeKnowledgeMap },
   { version: 17, sql: knowledgeV1 },
+  { version: 18, sql: chatKnowledgeOrigin },
 ];
