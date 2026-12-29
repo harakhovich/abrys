@@ -23,6 +23,11 @@ import {
   writeKnowledgeConnection,
 } from '../../src/knowledge/storage';
 import { testCtx, testDb } from '../helpers';
+import {
+  knowledgeSourceRefKey,
+  type KnowledgeSourceStateStatus,
+} from '../../src/knowledge/sourceState';
+import { projectKnowledgeVisibility } from '../../src/knowledge/visibility';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 
@@ -457,7 +462,7 @@ test('source preview returns exact text for a span and a full message, scoped to
   });
 });
 
-test('lost and superseded sources hide source text, discussions, summaries, and affected connections', async () => {
+test('lost sources hide the whole card and affected connections before any refresh', async () => {
   const s = await setup();
   await updateMessage(s.db, 'lost', { deletedAt: NOW });
   await updateMessage(s.db, 'editme', { content: 'Changed editme text.' });
@@ -471,21 +476,334 @@ test('lost and superseded sources hide source text, discussions, summaries, and 
   const lostPreview = await getKnowledgeSourcePreview(s.db, s.projectId, s.lostRef);
   expect('text' in lostPreview).toBe(false);
 
-  const card = await getKnowledgeCard(s.db, s.projectId, 'lost-card');
-  expect(card?.freshness).toBe('stale');
-  expect(card?.discussions.map((discussion) => discussion.summary)).toEqual(['Good discussion.']);
-  expect(card?.summary).toBeUndefined();
-  const discussions = await getKnowledgeDiscussions(s.db, s.projectId, 'lost-card', { limit: 10 });
-  expect(discussions.items.map((discussion) => discussion.summary)).toEqual(['Good discussion.']);
+  // One unavailable discussion source hides the whole card,
+  // including its current discussion and its title. Reads
+  // enforce this without a reconcile refresh.
+  expect(await getKnowledgeCard(s.db, s.projectId, 'lost-card')).toBeNull();
+  expect(
+    await getKnowledgeDiscussions(s.db, s.projectId, 'lost-card', { limit: 10 }),
+  ).toEqual({ items: [], nextCursor: null });
+  expect(await getKnowledgeChildren(s.db, s.projectId, 'lost-card', { limit: 10 })).toEqual({
+    items: [],
+    nextCursor: null,
+  });
+  expect(await getKnowledgeConnections(s.db, s.projectId, 'lost-card', { limit: 10 })).toEqual({
+    items: [],
+    nextCursor: null,
+  });
+  expect(
+    (await searchKnowledgeCards(s.db, s.projectId, 'Lost card', { limit: 10 })).items,
+  ).toEqual([]);
+  const overview = await getKnowledgeMapOverview(s.db, s.projectId, { limit: 32 });
+  expect(overview.items.some((item) => item.id === 'lost-card')).toBe(false);
+  if (!overview.nextCursor) throw new Error('Overview first page has no cursor.');
+  const overviewSecond = await getKnowledgeMapOverview(s.db, s.projectId, {
+    limit: 32,
+    cursor: overview.nextCursor,
+  });
+  expect(overviewSecond.items.map((item) => item.id)).toEqual(['card-32', 'card-33', 'card-34']);
 
   const fromZero = await getKnowledgeConnections(s.db, s.projectId, 'card-00', { limit: 32 });
   expect(fromZero.items.map((item) => item.id)).toEqual(['link-a', 'link-b', 'self-1']);
   const fromTwo = await getKnowledgeConnections(s.db, s.projectId, 'card-02', { limit: 32 });
   expect(fromTwo.items.map((item) => item.id)).toEqual(['link-c', 'link-d']);
+  expect(JSON.stringify(fromZero)).not.toContain('Lost card');
 
   const stored = await storageGetKnowledgeCard(s.db, s.projectId, 'lost-card');
   expect(stored?.discussions).toHaveLength(2);
   expect(stored?.summary?.markdown).toBe('Lost summary text that must hide.');
+});
+
+type HiddenVisibilitySetup = {
+  db: SqlDriver;
+  projectId: string;
+};
+
+async function setupHiddenVisibility(): Promise<HiddenVisibilitySetup> {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Hidden visibility' });
+  const chat = await createChat(db, { projectId: project.id, title: 'Chat', now: NOW });
+  if (!chat.mainThreadId) throw new Error('Chat has no main thread.');
+  const threadId = chat.mainThreadId;
+  await addMessage(db, { id: 'good', threadId, role: 'user', content: 'Good discussion text.' });
+  await addMessage(db, {
+    id: 'good-2',
+    threadId,
+    parentId: 'good',
+    role: 'assistant',
+    content: 'Good second discussion text.',
+  });
+  await addMessage(db, {
+    id: 'lost',
+    threadId,
+    parentId: 'good-2',
+    role: 'user',
+    content: 'Hidden discussion text.',
+  });
+  await addMessage(db, {
+    id: 'editme',
+    threadId,
+    parentId: 'lost',
+    role: 'user',
+    content: 'Original superseded text.',
+  });
+  const goodRef = await refFor(db, project.id, 'good');
+  const good2Ref = await refFor(db, project.id, 'good-2');
+  const lostRef = await refFor(db, project.id, 'lost');
+  const editRef = await refFor(db, project.id, 'editme');
+  const cards: KnowledgeCard[] = [
+    {
+      id: 'visible-root',
+      parentId: null,
+      title: 'Visible root',
+      description: 'Visible root description.',
+      aliases: [],
+      discussions: [{ summary: 'Visible root discussion.', sources: [goodRef] }],
+      revision: 1,
+    },
+    {
+      id: 'hidden-parent',
+      parentId: 'visible-root',
+      title: 'Hidden title secret-hidden-marker',
+      description: 'Hidden description secret-hidden-marker.',
+      aliases: ['secret-hidden-alias'],
+      discussions: [{ summary: 'Hidden discussion.', sources: [lostRef] }],
+      summary: {
+        markdown: 'Hidden summary secret-hidden-marker.',
+        openQuestions: [],
+        generatedFromRevision: 1,
+        sources: [lostRef],
+      },
+      revision: 1,
+    },
+    {
+      id: 'visible-child',
+      parentId: 'hidden-parent',
+      title: 'Visible child',
+      description: 'Visible child description.',
+      aliases: [],
+      discussions: [{ summary: 'Visible child discussion.', sources: [goodRef] }],
+      revision: 1,
+    },
+    {
+      id: 'visible-neighbor',
+      parentId: null,
+      title: 'Visible neighbor',
+      description: 'Visible neighbor description.',
+      aliases: [],
+      discussions: [{ summary: 'Visible neighbor discussion.', sources: [good2Ref] }],
+      revision: 1,
+    },
+    {
+      id: 'summary-only',
+      parentId: null,
+      title: 'Summary only',
+      description: 'Summary only description.',
+      aliases: [],
+      discussions: [{ summary: 'Summary only discussion.', sources: [goodRef] }],
+      summary: {
+        markdown: 'Summary only text that must hide.',
+        openQuestions: [],
+        generatedFromRevision: 1,
+        sources: [lostRef],
+      },
+      revision: 1,
+    },
+    {
+      id: 'superseded-only',
+      parentId: null,
+      title: 'Superseded only',
+      description: 'Superseded only description.',
+      aliases: [],
+      discussions: [{ summary: 'Superseded only discussion.', sources: [editRef] }],
+      revision: 1,
+    },
+    {
+      id: 'unrelated',
+      parentId: null,
+      title: 'Unrelated topic',
+      description: 'Unrelated topic description.',
+      aliases: [],
+      discussions: [{ summary: 'Unrelated discussion.', sources: [goodRef] }],
+      revision: 1,
+    },
+  ];
+  await writeCards(db, project.id, cards);
+  const link = (
+    id: string,
+    fromId: string,
+    toId: string,
+    fromSources: readonly KnowledgeSourceRef[],
+    toSources: readonly KnowledgeSourceRef[],
+  ): KnowledgeConnection => ({
+    id,
+    fromId,
+    toId,
+    directed: true,
+    label: 'relates',
+    explanation: 'The cards relate.',
+    origin: 'discussion',
+    fromSources,
+    toSources,
+    revision: 1,
+  });
+  await writeConnections(db, project.id, [
+    link('hidden-neighbor-link', 'hidden-parent', 'visible-neighbor', [goodRef], [good2Ref]),
+    link('root-neighbor-link', 'visible-root', 'visible-neighbor', [goodRef], [good2Ref]),
+    link('hidden-child-link', 'hidden-parent', 'visible-child', [goodRef], [goodRef]),
+  ]);
+  return { db, projectId: project.id };
+}
+
+test('hidden parent is reparented away and no read exposes its marker', async () => {
+  const s = await setupHiddenVisibility();
+  const before = await getKnowledgeChildren(s.db, s.projectId, 'visible-root', { limit: 10 });
+  expect(before.items.map((item) => item.id)).toEqual(['hidden-parent']);
+  await updateMessage(s.db, 'lost', { deletedAt: NOW });
+  await updateMessage(s.db, 'editme', { content: 'Changed superseded text.' });
+
+  const overview = await getKnowledgeMapOverview(s.db, s.projectId, { limit: 32 });
+  expect(overview.items.map((item) => item.id)).toEqual([
+    'summary-only',
+    'superseded-only',
+    'unrelated',
+    'visible-neighbor',
+    'visible-root',
+  ]);
+  const root = overview.items.find((item) => item.id === 'visible-root');
+  if (!root) throw new Error('Overview has no visible root.');
+  expect(root.childCount).toBe(1);
+  expect(JSON.stringify(overview)).not.toContain('secret-hidden');
+
+  const children = await getKnowledgeChildren(s.db, s.projectId, 'visible-root', { limit: 10 });
+  expect(children.items.map((item) => item.id)).toEqual(['visible-child']);
+  expect(children.items[0]?.parentId).toBe('visible-root');
+  expect(await getKnowledgeChildren(s.db, s.projectId, 'hidden-parent', { limit: 10 })).toEqual({
+    items: [],
+    nextCursor: null,
+  });
+
+  expect(await getKnowledgeCard(s.db, s.projectId, 'hidden-parent')).toBeNull();
+  const child = await getKnowledgeCard(s.db, s.projectId, 'visible-child');
+  expect(child?.parentId).toBe('visible-root');
+  expect(child?.freshness).toBe('fresh');
+  expect(await getKnowledgeDiscussions(s.db, s.projectId, 'hidden-parent', { limit: 10 })).toEqual(
+    { items: [], nextCursor: null },
+  );
+
+  const summaryOnly = await getKnowledgeCard(s.db, s.projectId, 'summary-only');
+  expect(summaryOnly?.freshness).toBe('stale');
+  expect(summaryOnly?.summary).toBeUndefined();
+  expect(summaryOnly?.discussions.map((discussion) => discussion.summary)).toEqual([
+    'Summary only discussion.',
+  ]);
+  const supersededOnly = await getKnowledgeCard(s.db, s.projectId, 'superseded-only');
+  expect(supersededOnly?.freshness).toBe('stale');
+  expect(supersededOnly?.discussions).toHaveLength(1);
+  const unrelated = await getKnowledgeCard(s.db, s.projectId, 'unrelated');
+  expect(unrelated?.title).toBe('Unrelated topic');
+
+  for (const query of ['secret-hidden-marker', 'secret-hidden-alias', 'Hidden title']) {
+    expect((await searchKnowledgeCards(s.db, s.projectId, query, { limit: 10 })).items).toEqual([]);
+  }
+  expect(
+    (await searchKnowledgeCards(s.db, s.projectId, 'Unrelated', { limit: 10 })).items.map(
+      (item) => item.id,
+    ),
+  ).toEqual(['unrelated']);
+  const visibleSearch = await searchKnowledgeCards(s.db, s.projectId, 'Visible', { limit: 10 });
+  expect(visibleSearch.items.map((item) => item.id)).toEqual([
+    'visible-child',
+    'visible-neighbor',
+    'visible-root',
+  ]);
+
+  const neighbor = await getKnowledgeConnections(s.db, s.projectId, 'visible-neighbor', {
+    limit: 10,
+  });
+  expect(neighbor.items.map((item) => item.id)).toEqual(['root-neighbor-link']);
+  expect(neighbor.items[0]?.neighborTitle).toBe('Visible root');
+  expect(JSON.stringify(neighbor)).not.toContain('secret-hidden');
+  expect(await getKnowledgeConnections(s.db, s.projectId, 'hidden-parent', { limit: 10 })).toEqual(
+    { items: [], nextCursor: null },
+  );
+});
+
+test('visibility projection hides unclassifiable discussion sources and reparents chains', () => {
+  const goodRef: KnowledgeSourceRef = {
+    kind: 'message',
+    chatId: 'chat-1',
+    threadId: 'thread-1',
+    messageId: 'good',
+    version: 'v1',
+  };
+  const passageRef: KnowledgeSourceRef = {
+    kind: 'passage',
+    materialId: 'mat-1',
+    version: 'v1',
+    page: 1,
+    span: { start: 0, end: 3 },
+  };
+  const cards: KnowledgeCard[] = [
+    {
+      id: 'root',
+      parentId: null,
+      title: 'Root',
+      description: 'Root description.',
+      aliases: [],
+      discussions: [{ summary: 'Root discussion.', sources: [goodRef] }],
+      revision: 1,
+    },
+    {
+      id: 'hidden-middle',
+      parentId: 'root',
+      title: 'Hidden middle',
+      description: 'Hidden middle description.',
+      aliases: [],
+      discussions: [{ summary: 'Hidden discussion.', sources: [passageRef] }],
+      revision: 1,
+    },
+    {
+      id: 'hidden-leaf',
+      parentId: 'hidden-middle',
+      title: 'Hidden leaf',
+      description: 'Hidden leaf description.',
+      aliases: [],
+      discussions: [{ summary: 'Hidden leaf discussion.', sources: [passageRef] }],
+      revision: 1,
+    },
+    {
+      id: 'visible-grandchild',
+      parentId: 'hidden-leaf',
+      title: 'Visible grandchild',
+      description: 'Visible grandchild description.',
+      aliases: [],
+      discussions: [{ summary: 'Visible discussion.', sources: [goodRef] }],
+      revision: 1,
+    },
+    {
+      id: 'no-discussion',
+      parentId: null,
+      title: 'No discussion',
+      description: 'No discussion description.',
+      aliases: [],
+      discussions: [],
+      revision: 1,
+    },
+  ];
+  const statusByKey = new Map<string, KnowledgeSourceStateStatus>([
+    [knowledgeSourceRefKey(goodRef), 'current'],
+  ]);
+  const projected = projectKnowledgeVisibility(cards, [], statusByKey);
+  expect(projected.cards.map((card) => card.id)).toEqual([
+    'root',
+    'visible-grandchild',
+    'no-discussion',
+  ]);
+  expect(projected.cardById.get('visible-grandchild')?.parentId).toBe('root');
+  expect([...projected.hiddenCardIds].sort()).toEqual(['hidden-leaf', 'hidden-middle']);
+  expect(cards[1]?.parentId).toBe('root');
 });
 
 test('reads do not mutate stored knowledge rows', async () => {

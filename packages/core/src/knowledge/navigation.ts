@@ -1,17 +1,14 @@
 import type { SqlDriver } from '../db/sqlDriver';
 import type { MessageRole } from '../domain/types';
-import {
-  classifyKnowledgeMessageRef,
-  classifyKnowledgeMessageRefs,
-  knowledgeSourceRefKey,
-  type KnowledgeSourceStateStatus,
-} from './sourceState';
+import { classifyKnowledgeMessageRef, classifyKnowledgeMessageRefs } from './sourceState';
 import { resolveKnowledgeMessage } from './sources';
+import { listKnowledgeCards, listKnowledgeConnections } from './storage';
 import {
-  getKnowledgeCard as loadKnowledgeCard,
-  listKnowledgeCards,
-  listKnowledgeConnections,
-} from './storage';
+  collectKnowledgeVisibilityRefs,
+  knowledgeVisibilityStatusByKey,
+  projectKnowledgeVisibility,
+  type KnowledgeVisibleGraph,
+} from './visibility';
 import type {
   KnowledgeCard,
   KnowledgeConnection,
@@ -31,16 +28,20 @@ import type {
  * that project. Reads use storage only and write no
  * SQLite rows.
  *
- * Source access follows T10 and T13. A message source
- * that is superseded stays visible. A message source
- * that is unavailable, or has no classification, is
- * withheld. A passage source has no classification in
- * this slice, so it is withheld. A discussion with a
- * withheld source does not reach the caller. A
- * connection with a withheld source on either side
- * does not reach the caller. A card keeps its saved
- * summary only when no discussion or summary source
- * is withheld.
+ * Source access follows T10 and T13 through one
+ * project scoped visibility projection. A message
+ * source that is superseded stays visible and marks
+ * the card stale. A discussion source that is
+ * unavailable, or has no classification, hides the
+ * whole card and every incident connection. A
+ * passage source has no classification in this slice,
+ * so it hides its card. A summary source loss
+ * withholds only the summary. A visible descendant
+ * of a hidden parent is reparented to the nearest
+ * visible ancestor in the projection. No read
+ * exposes a hidden card title, description, alias,
+ * discussion, summary, or neighbor title, and no
+ * read mutates stored rows to enforce this rule.
  *
  * Material source preview returns unavailable until
  * the scoped material adapter in T19 exists.
@@ -103,8 +104,6 @@ export type KnowledgeSourcePreview =
 const MAX_PAGE_SIZE = 32;
 
 type NavigationCursorScope = 'overview' | 'children' | 'connections' | 'discussions' | 'search';
-
-type SourceAccess = 'current' | 'superseded' | 'withheld';
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   signal?.throwIfAborted();
@@ -265,54 +264,27 @@ function copySummary(summary: KnowledgeSummary): KnowledgeSummary {
   };
 }
 
-function sourceAccess(
-  ref: KnowledgeSourceRef,
-  statusByKey: ReadonlyMap<string, KnowledgeSourceStateStatus>,
-): SourceAccess {
-  if (ref.kind !== 'message') return 'withheld';
-  const status = statusByKey.get(knowledgeSourceRefKey(ref));
-  if (status === undefined || status === 'unavailable') return 'withheld';
-  return status;
-}
-
-function hasWithheldSource(
-  refs: readonly KnowledgeSourceRef[],
-  statusByKey: ReadonlyMap<string, KnowledgeSourceStateStatus>,
-): boolean {
-  return refs.some((ref) => sourceAccess(ref, statusByKey) === 'withheld');
-}
-
-function hasSupersededSource(
-  refs: readonly KnowledgeSourceRef[],
-  statusByKey: ReadonlyMap<string, KnowledgeSourceStateStatus>,
-): boolean {
-  return refs.some((ref) => sourceAccess(ref, statusByKey) === 'superseded');
-}
-
-function discussionIsVisible(
-  discussion: KnowledgeDiscussion,
-  statusByKey: ReadonlyMap<string, KnowledgeSourceStateStatus>,
-): boolean {
-  return discussion.sources.length > 0 && !hasWithheldSource(discussion.sources, statusByKey);
-}
-
-async function classifyMessageRefs(
+async function loadVisibleGraph(
   db: SqlDriver,
   projectId: string,
-  refs: readonly KnowledgeSourceRef[],
   signal: AbortSignal | undefined,
-): Promise<ReadonlyMap<string, KnowledgeSourceStateStatus>> {
-  const messageRefs = refs.filter(
-    (ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message',
+): Promise<KnowledgeVisibleGraph> {
+  throwIfAborted(signal);
+  const cards = await listKnowledgeCards(db, projectId);
+  const connections = await listKnowledgeConnections(db, projectId);
+  throwIfAborted(signal);
+  const classified = await classifyKnowledgeMessageRefs(
+    db,
+    projectId,
+    collectKnowledgeVisibilityRefs(cards, connections),
+    { signal },
   );
-  const classified = await classifyKnowledgeMessageRefs(db, projectId, messageRefs, { signal });
-  return new Map(classified.map((entry) => [knowledgeSourceRefKey(entry.ref), entry.status]));
+  throwIfAborted(signal);
+  return projectKnowledgeVisibility(cards, connections, knowledgeVisibilityStatusByKey(classified));
 }
 
 function toNavigationCard(
   card: KnowledgeCard,
-  visibleDiscussions: readonly KnowledgeDiscussion[],
-  includeSummary: boolean,
   freshness: KnowledgeNavigationCardFreshness,
 ): KnowledgeNavigationCard {
   return {
@@ -322,8 +294,8 @@ function toNavigationCard(
     description: card.description,
     aliases: [...card.aliases],
     revision: card.revision,
-    discussions: visibleDiscussions.map(copyDiscussion),
-    ...(includeSummary && card.summary ? { summary: copySummary(card.summary) } : {}),
+    discussions: card.discussions.map(copyDiscussion),
+    ...(card.summary ? { summary: copySummary(card.summary) } : {}),
     freshness,
   };
 }
@@ -382,10 +354,9 @@ export async function getKnowledgeMapOverview(
   requirePageRequest(request);
   const signal = options?.signal;
   throwIfAborted(signal);
-  const cards = await listKnowledgeCards(db, projectId);
-  throwIfAborted(signal);
-  const roots = cards.filter((card) => card.parentId === null);
-  return paginate(projectOverviewCards(cards, roots), request, 'overview', '');
+  const graph = await loadVisibleGraph(db, projectId, signal);
+  const roots = graph.cards.filter((card) => card.parentId === null);
+  return paginate(projectOverviewCards(graph.cards, roots), request, 'overview', '');
 }
 
 export async function getKnowledgeCard(
@@ -399,27 +370,10 @@ export async function getKnowledgeCard(
   requireId(cardId, 'Card ID');
   const signal = options?.signal;
   throwIfAborted(signal);
-  const card = await loadKnowledgeCard(db, projectId, cardId);
-  throwIfAborted(signal);
+  const graph = await loadVisibleGraph(db, projectId, signal);
+  const card = graph.cardById.get(cardId);
   if (!card) return null;
-  const allRefs: KnowledgeSourceRef[] = [
-    ...card.discussions.flatMap((discussion) => discussion.sources),
-    ...(card.summary ? card.summary.sources : []),
-  ];
-  const statusByKey = await classifyMessageRefs(db, projectId, allRefs, signal);
-  throwIfAborted(signal);
-  const visibleDiscussions = card.discussions.filter((discussion) =>
-    discussionIsVisible(discussion, statusByKey),
-  );
-  const includeSummary =
-    card.summary !== undefined &&
-    card.summary.sources.length > 0 &&
-    !hasWithheldSource(allRefs, statusByKey);
-  const freshness: KnowledgeNavigationCardFreshness =
-    hasWithheldSource(allRefs, statusByKey) || hasSupersededSource(allRefs, statusByKey)
-      ? 'stale'
-      : 'fresh';
-  return toNavigationCard(card, visibleDiscussions, includeSummary, freshness);
+  return toNavigationCard(card, graph.freshnessById.get(cardId) ?? 'fresh');
 }
 
 export async function getKnowledgeChildren(
@@ -435,13 +389,12 @@ export async function getKnowledgeChildren(
   requirePageRequest(request);
   const signal = options?.signal;
   throwIfAborted(signal);
-  const cards = await listKnowledgeCards(db, projectId);
-  throwIfAborted(signal);
-  if (!cards.some((card) => card.id === parentId)) {
+  const graph = await loadVisibleGraph(db, projectId, signal);
+  if (!graph.cardById.has(parentId)) {
     return paginate([], request, 'children', parentId);
   }
-  const children = cards.filter((card) => card.parentId === parentId);
-  return paginate(projectOverviewCards(cards, children), request, 'children', parentId);
+  const children = graph.cards.filter((card) => card.parentId === parentId);
+  return paginate(projectOverviewCards(graph.cards, children), request, 'children', parentId);
 }
 
 export async function getKnowledgeConnections(
@@ -457,31 +410,14 @@ export async function getKnowledgeConnections(
   requirePageRequest(request);
   const signal = options?.signal;
   throwIfAborted(signal);
-  const cards = await listKnowledgeCards(db, projectId);
-  const connections = await listKnowledgeConnections(db, projectId);
-  throwIfAborted(signal);
-  const cardById = new Map(cards.map((card) => [card.id, card]));
-  if (!cardById.has(cardId)) return paginate([], request, 'connections', cardId);
-  const adjacent = connections
-    .filter(
-      (connection) =>
-        (connection.fromId === cardId || connection.toId === cardId) &&
-        cardById.has(connection.fromId) &&
-        cardById.has(connection.toId),
-    )
+  const graph = await loadVisibleGraph(db, projectId, signal);
+  if (!graph.cardById.has(cardId)) return paginate([], request, 'connections', cardId);
+  const adjacent = graph.connections
+    .filter((connection) => connection.fromId === cardId || connection.toId === cardId)
     .sort((left, right) => compareIds(left.id, right.id));
-  const statusByKey = await classifyMessageRefs(
-    db,
-    projectId,
-    adjacent.flatMap((connection) => [...connection.fromSources, ...connection.toSources]),
-    signal,
-  );
-  throwIfAborted(signal);
   const visible: KnowledgeNavigationConnection[] = [];
   for (const connection of adjacent) {
-    if (hasWithheldSource([...connection.fromSources, ...connection.toSources], statusByKey))
-      continue;
-    const projected = toNavigationConnection(connection, cardId, cardById);
+    const projected = toNavigationConnection(connection, cardId, graph.cardById);
     if (projected) visible.push(projected);
   }
   return paginate(visible, request, 'connections', cardId);
@@ -500,20 +436,10 @@ export async function getKnowledgeDiscussions(
   requirePageRequest(request);
   const signal = options?.signal;
   throwIfAborted(signal);
-  const card = await loadKnowledgeCard(db, projectId, cardId);
-  throwIfAborted(signal);
+  const graph = await loadVisibleGraph(db, projectId, signal);
+  const card = graph.cardById.get(cardId);
   if (!card) return paginate([], request, 'discussions', cardId);
-  const statusByKey = await classifyMessageRefs(
-    db,
-    projectId,
-    card.discussions.flatMap((discussion) => discussion.sources),
-    signal,
-  );
-  throwIfAborted(signal);
-  const visible = card.discussions.filter((discussion) =>
-    discussionIsVisible(discussion, statusByKey),
-  );
-  return paginate(visible, request, 'discussions', cardId);
+  return paginate(card.discussions.map(copyDiscussion), request, 'discussions', cardId);
 }
 
 export async function getKnowledgeSourcePreview(
@@ -558,10 +484,9 @@ export async function searchKnowledgeCards(
   const signal = options?.signal;
   throwIfAborted(signal);
   const needle = query.trim().toLowerCase();
-  const cards = await listKnowledgeCards(db, projectId);
-  throwIfAborted(signal);
+  const graph = await loadVisibleGraph(db, projectId, signal);
   return paginate(
-    projectOverviewCards(cards, matchingCards(cards, needle)),
+    projectOverviewCards(graph.cards, matchingCards(graph.cards, needle)),
     request,
     'search',
     needle,
