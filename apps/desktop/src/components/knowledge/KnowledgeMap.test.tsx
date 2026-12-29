@@ -6,8 +6,9 @@ import {
   fixtureCardsForProject,
   fixtureConnectionsForProject,
   KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID,
+  resolveFixtureKnowledgeSource,
 } from './knowledgeMapFixture';
-import { KnowledgeMap } from './KnowledgeMap';
+import { KnowledgeMap, type KnowledgeMapSourceOpenRequest } from './KnowledgeMap';
 import { KnowledgeMapFixturePage } from './KnowledgeMapFixturePage';
 import { resetKnowledgeMapViewports } from './knowledgeMapViewState';
 
@@ -80,6 +81,210 @@ describe('KnowledgeMap', () => {
     render(<KnowledgeMap projectId="fixture-empty" cards={[]} connections={[]} />);
     expect(screen.getByTestId('knowledge-map-empty').textContent).toContain('No cards yet.');
     expect(screen.queryByTestId('knowledge-map-canvas')).toBeNull();
+  });
+});
+
+describe('KnowledgeMap inspectors', () => {
+  it('shows a card summary, discussions, and verified sources', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+      />,
+    );
+    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    const inspector = screen.getByTestId('knowledge-selected');
+    expect(inspector.textContent).toContain('Tenure was corrected from twelve months to about nine months.');
+    expect(inspector.textContent).toContain('What was the eventual outcome?');
+    expect(inspector.textContent).toContain('The junior engineer had twelve months of tenure and missed the feature flag.');
+    expect(inspector.textContent).toContain('I asked a colleague to take over the release.');
+    expect(screen.getByTestId('knowledge-source-open-discussion-0-0')).toBeTruthy();
+    expect(screen.getByTestId('knowledge-source-open-discussion-1-0')).toBeTruthy();
+  });
+
+  it('opens a card source with project, chat, thread, message, and span', async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn<(request: KnowledgeMapSourceOpenRequest) => void>();
+    render(
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+        onOpenSource={onOpenSource}
+      />,
+    );
+    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
+    expect(onOpenSource).toHaveBeenCalledTimes(1);
+    const request = onOpenSource.mock.calls[0]?.[0];
+    if (!request) throw new Error('expected an open request');
+    expect(request.projectId).toBe(KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID);
+    expect(request.ref).toMatchObject({
+      kind: 'message',
+      chatId: 'chat-a',
+      threadId: 'thread-a',
+      messageId: 'message-a-1',
+      span: { start: 0, end: 42 },
+    });
+    expect(request.locator).toMatchObject({ kind: 'message', chatId: 'chat-a', threadId: 'thread-a', messageId: 'message-a-1' });
+    expect(request.returnState.selection).toEqual({ kind: 'card', cardId: 'performance' });
+    expect(request.returnState.view).toEqual({ kind: 'focus', cardId: 'performance' });
+  });
+
+  it('shows a connection inspector with origin, direction, explanation, and both endpoint sources', async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn<(request: KnowledgeMapSourceOpenRequest) => void>();
+    render(
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+        onOpenSource={onOpenSource}
+      />,
+    );
+    await user.click(screen.getByTestId('knowledge-connection-item-connection-incident'));
+    const inspector = screen.getByTestId('knowledge-connection-inspector');
+    expect(inspector.textContent).toContain('Inferred by the model');
+    expect(inspector.textContent).toContain('Undirected');
+    expect(inspector.textContent).toContain('One incident raises two interview questions.');
+    expect(inspector.textContent).toContain('The junior engineer had twelve months of tenure and missed the feature flag.');
+    expect(inspector.textContent).toContain('I waited too long to intervene in that same feature flag incident.');
+    await user.click(screen.getByTestId('knowledge-source-open-to-0'));
+    expect(onOpenSource.mock.calls[0]?.[0].locator).toMatchObject({
+      kind: 'message',
+      chatId: 'chat-c',
+      threadId: 'thread-c',
+      messageId: 'message-c-1',
+    });
+    expect(onOpenSource.mock.calls[0]?.[0].returnState.selection).toEqual({
+      kind: 'connection',
+      connectionId: 'connection-incident',
+    });
+  });
+
+  it('shows only the verified from source when the to endpoint has none', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+      />,
+    );
+    await user.click(screen.getByTestId('knowledge-connection-item-connection-release'));
+    expect(screen.getByTestId('knowledge-connection-inspector').textContent).toContain('From a discussion');
+    expect(screen.getByTestId('knowledge-source-open-from-0')).toBeTruthy();
+    expect(screen.queryByTestId('knowledge-source-open-to-0')).toBeNull();
+  });
+
+  it('hides source text and navigation when a locator is unavailable', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+      />,
+    );
+    await user.click(screen.getByTestId('knowledge-list-item-tenure'));
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('A reader discussion about expectations.');
+    expect(screen.queryByTestId('knowledge-source-discussion-0-0')).toBeNull();
+    expect(screen.queryByTestId('knowledge-source-open-discussion-0-0')).toBeNull();
+  });
+
+  it('opens a passage source with material, page, and span', async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn<(request: KnowledgeMapSourceOpenRequest) => void>();
+    render(
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+        onOpenSource={onOpenSource}
+      />,
+    );
+    await user.click(screen.getByTestId('knowledge-list-item-release'));
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain(
+      'The release calendar moved after the feature flag incident.',
+    );
+    await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
+    expect(onOpenSource.mock.calls[0]?.[0].locator).toEqual({
+      kind: 'passage',
+      materialId: 'fixture-material-release',
+      page: 3,
+      span: { start: 0, end: 48 },
+    });
+  });
+
+  it('restores card selection, view, and focus after a remount', async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn<(request: KnowledgeMapSourceOpenRequest) => void>();
+    const element = (
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+        onOpenSource={onOpenSource}
+      />
+    );
+    const first = render(element);
+    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
+    first.unmount();
+    render(element);
+    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
+    expect(screen.getByTestId('knowledge-selected')).toBeTruthy();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-list-item-performance');
+  });
+
+  it('restores connection selection and focus after a remount', async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn<(request: KnowledgeMapSourceOpenRequest) => void>();
+    const element = (
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+        onOpenSource={onOpenSource}
+      />
+    );
+    const first = render(element);
+    await user.click(screen.getByTestId('knowledge-connection-item-connection-incident'));
+    await user.click(screen.getByTestId('knowledge-source-open-from-0'));
+    first.unmount();
+    render(element);
+    expect(screen.getByTestId('knowledge-connection-inspector')).toBeTruthy();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-connection-item-connection-incident');
+  });
+
+  it('closes the inspector with Escape and returns focus to the list item', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeMap
+        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
+        cards={cards}
+        connections={connections}
+        resolveSource={resolveFixtureKnowledgeSource}
+      />,
+    );
+    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    await user.click(screen.getByTestId('knowledge-inspector-close'));
+    expect(screen.queryByTestId('knowledge-selected')).toBeNull();
+    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    screen.getByTestId('knowledge-inspector-close').focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('knowledge-selected')).toBeNull();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-list-item-performance');
   });
 });
 

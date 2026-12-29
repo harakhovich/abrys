@@ -112,6 +112,18 @@ peer React >= 18) is used for the canvas only. Layout, positions and
 viewport state stay in the desktop client. No product map route is added
 in this change.
 
+## Knowledge map inspectors in the fixture (T17)
+
+Card and connection inspectors, source opening, and return state are
+implemented only on the development fixture route. The fixture resolves
+synthetic sources in memory and shows a fixture source view instead of
+navigating to a real chat or reader. The map saves its selection, view,
+and viewport before the source view opens, and restores them on return.
+No production map route, database read, or engine call is added. The
+app-boundary props accept a source resolver and an open handler. A
+future product route wires those props to scoped core reads and to the
+existing chat and reader routes.
+
 ## TeX fences
 
 Completed `tex` and `latex` blocks get a "Formulas / Source" switch. Only explicit `$…$`, `$$…$$`, `\(…\)`, and `\[…\]` regions are extracted; preamble and comments are not compiled. KaTeX runs with `trust:false`. The full source is kept for viewing and copying. LaTeX-to-PDF compilation, custom packages, and code execution are out of scope.

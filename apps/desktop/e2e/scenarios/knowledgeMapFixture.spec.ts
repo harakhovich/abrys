@@ -38,3 +38,42 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   await expect(page.getByTestId('knowledge-map-empty')).toBeVisible();
   await expect(page.getByTestId('knowledge-map-canvas')).toHaveCount(0);
 });
+
+test('fixture inspectors open both connection sources and return to selection and focus', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.goto('/knowledge-map-fixture');
+  await expect(page.getByTestId('knowledge-map-fixture-page')).toBeVisible();
+
+  await page.getByTestId('knowledge-connection-item-connection-incident').click();
+  const inspector = page.getByTestId('knowledge-connection-inspector');
+  await expect(inspector).toContainText('Inferred by the model');
+  await expect(inspector).toContainText('Undirected');
+  await expect(inspector).toContainText('The junior engineer had twelve months of tenure and missed the feature flag.');
+  await expect(inspector).toContainText('I waited too long to intervene in that same feature flag incident.');
+
+  await page.getByTestId('knowledge-fit-view').click();
+  await page.getByTestId('knowledge-zoom-in').click();
+  await page.getByTestId('knowledge-source-open-from-0').click();
+  await expect(page.getByTestId('knowledge-map-fixture-source-page')).toBeVisible();
+  await expect(page.getByTestId('knowledge-map-fixture-source-text')).toContainText('twelve months of tenure');
+  await expect(page.getByTestId('knowledge-map-fixture-source-location')).toContainText('/chats/$chatId chat-a thread-a message-a-1');
+  await expect(page.getByTestId('knowledge-map-fixture-return-state')).toContainText('connection-incident');
+
+  await page.getByTestId('knowledge-map-fixture-return').click();
+  await expect(page.getByTestId('knowledge-connection-inspector')).toBeVisible();
+  await expect(page.getByTestId('knowledge-connection-item-connection-incident')).toBeFocused();
+
+  await page.getByTestId('knowledge-source-open-to-0').click();
+  await expect(page.getByTestId('knowledge-map-fixture-source-text')).toContainText('I waited too long to intervene');
+  await expect(page.getByTestId('knowledge-map-fixture-source-location')).toContainText('/chats/$chatId chat-c thread-c message-c-1');
+  await page.getByTestId('knowledge-map-fixture-return').click();
+  await expect(page.getByTestId('knowledge-connection-item-connection-incident')).toBeFocused();
+
+  await page.getByTestId('knowledge-list-item-release').click();
+  await expect(page.getByTestId('knowledge-selected')).toContainText('The release calendar moved after the feature flag incident.');
+  await page.getByTestId('knowledge-source-open-discussion-0-0').click();
+  await expect(page.getByTestId('knowledge-map-fixture-source-location')).toContainText('/projects/$projectId/read/$materialId fixture-interview fixture-material-release');
+  await page.getByTestId('knowledge-map-fixture-return').click();
+  await expect(page.getByTestId('knowledge-list-item-release')).toBeFocused();
+});

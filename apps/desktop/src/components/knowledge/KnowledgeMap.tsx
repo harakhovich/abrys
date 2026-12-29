@@ -1,4 +1,4 @@
-import type { KnowledgeCard, KnowledgeConnection, KnowledgeConnectionOrigin } from '@abrys/core';
+import type { KnowledgeCard, KnowledgeConnection, KnowledgeConnectionOrigin, KnowledgeSourceRef } from '@abrys/core';
 import {
   Background,
   Handle,
@@ -24,14 +24,42 @@ import {
   type KnowledgeMapPoint,
   type KnowledgeMapView,
 } from './knowledgeMapLayout';
-import { readKnowledgeMapViewport, saveKnowledgeMapViewport } from './knowledgeMapViewState';
+import {
+  isKnowledgeMapCardSelection,
+  isKnowledgeMapConnectionSelection,
+  knowledgeMapCardSelection,
+  knowledgeMapConnectionSelection,
+  knowledgeMapFocusTarget,
+  knowledgeMapFocusTestId,
+  restoreKnowledgeMapReturnState,
+  type KnowledgeMapReturnState,
+  type KnowledgeMapSelection,
+} from './knowledgeMapSelection';
+import {
+  readKnowledgeMapViewport,
+  saveKnowledgeMapReturnState,
+  saveKnowledgeMapViewport,
+  takeKnowledgeMapReturnState,
+} from './knowledgeMapViewState';
+import {
+  type KnowledgeSourceOpenRequest,
+  type KnowledgeSourceResolution,
+} from './knowledgeMapSources';
+import { CardInspector, ConnectionInspector, knowledgeMapOriginLabel } from './KnowledgeMapInspectors';
 import './knowledgeMap.css';
+
+/** One request to open a verified source, with the map state to restore. */
+export type KnowledgeMapSourceOpenRequest = KnowledgeSourceOpenRequest &
+  Readonly<{ returnState: KnowledgeMapReturnState }>;
 
 export type KnowledgeMapProps = Readonly<{
   projectId: string;
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
   onSelectCard?: (cardId: string | null) => void;
+  onSelectConnection?: (connectionId: string | null) => void;
+  resolveSource?: (ref: KnowledgeSourceRef) => KnowledgeSourceResolution;
+  onOpenSource?: (request: KnowledgeMapSourceOpenRequest) => void;
 }>;
 
 type KnowledgeMapNodeData = Readonly<{
@@ -100,10 +128,26 @@ function edgeStyle(origin: KnowledgeConnectionOrigin, selected: boolean): CSSPro
   };
 }
 
-export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: KnowledgeMapProps) {
+export function KnowledgeMap({
+  projectId,
+  cards,
+  connections,
+  onSelectCard,
+  onSelectConnection,
+  resolveSource,
+  onOpenSource,
+}: KnowledgeMapProps) {
   const { t } = useSession();
-  const [view, setView] = useState<KnowledgeMapView>({ kind: 'overview' });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [initialReturn] = useState<KnowledgeMapReturnState | null>(() => {
+    const taken = takeKnowledgeMapReturnState(projectId);
+    return taken ? restoreKnowledgeMapReturnState(projectId, cards, connections, taken) : null;
+  });
+  const [view, setView] = useState<KnowledgeMapView>(() => initialReturn?.view ?? { kind: 'overview' });
+  const [selection, setSelection] = useState<KnowledgeMapSelection | null>(() => initialReturn?.selection ?? null);
+  const [pendingFocus, setPendingFocus] = useState<string | null>(() => {
+    const target = initialReturn ? knowledgeMapFocusTarget(initialReturn.selection) : null;
+    return target ? knowledgeMapFocusTestId(target) : null;
+  });
   const [query, setQuery] = useState('');
   const [positions, setPositions] = useState<ReadonlyMap<string, KnowledgeMapPoint>>(() =>
     layoutKnowledgeMap(cards, new Map()),
@@ -113,7 +157,19 @@ export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: Kn
     setPositions((current) => layoutKnowledgeMap(cards, current));
   }, [cards]);
 
-  const savedViewport = useMemo(() => readKnowledgeMapViewport(projectId), [projectId]);
+  useEffect(() => {
+    if (!pendingFocus) return;
+    const element = document.querySelector<HTMLElement>(`[data-testid="${pendingFocus}"]`);
+    if (element) {
+      element.focus();
+      setPendingFocus(null);
+    }
+  }, [pendingFocus]);
+
+  const savedViewport = useMemo(
+    () => initialReturn?.viewport ?? readKnowledgeMapViewport(projectId),
+    [initialReturn, projectId],
+  );
   const visible = useMemo(() => selectVisibleKnowledgeMap(cards, connections, view), [cards, connections, view]);
   const listed = useMemo(() => filterKnowledgeCards(cards, query), [cards, query]);
   const byId = useMemo(() => {
@@ -122,38 +178,79 @@ export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: Kn
     return map;
   }, [cards]);
   const childCounts = useMemo(() => knowledgeChildCounts(cards), [cards]);
-  const selectedCard = selectedId ? byId.get(selectedId) : undefined;
-  const selectedConnectionCount = selectedId
-    ? connections.filter((connection) => connection.fromId === selectedId || connection.toId === selectedId).length
-    : 0;
+  const focusedCard = view.kind === 'focus' ? byId.get(view.cardId) : undefined;
+  const selectedCard = isKnowledgeMapCardSelection(selection) ? byId.get(selection.cardId) : undefined;
+  const selectedConnection = isKnowledgeMapConnectionSelection(selection)
+    ? connections.find((connection) => connection.id === selection.connectionId)
+    : undefined;
 
   const relatedIds = useMemo(() => {
-    if (!selectedId) return null;
-    const ids = new Set<string>([selectedId]);
-    const selected = byId.get(selectedId);
-    if (selected?.parentId !== null && selected?.parentId !== undefined && byId.has(selected.parentId)) {
-      ids.add(selected.parentId);
-    }
-    for (const card of cards) {
-      if (card.parentId === selectedId) ids.add(card.id);
+    if (!selection) return null;
+    const ids = new Set<string>();
+    const endpointIds =
+      selection.kind === 'card'
+        ? [selection.cardId]
+        : (() => {
+            const found = connections.find((connection) => connection.id === selection.connectionId);
+            return found ? [found.fromId, found.toId] : [];
+          })();
+    for (const id of endpointIds) {
+      ids.add(id);
+      const card = byId.get(id);
+      if (card?.parentId !== null && card?.parentId !== undefined && byId.has(card.parentId)) {
+        ids.add(card.parentId);
+      }
+      for (const other of cards) {
+        if (other.parentId === id) ids.add(other.id);
+      }
     }
     for (const connection of connections) {
-      if (connection.fromId === selectedId) ids.add(connection.toId);
-      if (connection.toId === selectedId) ids.add(connection.fromId);
+      if (endpointIds.includes(connection.fromId)) ids.add(connection.toId);
+      if (endpointIds.includes(connection.toId)) ids.add(connection.fromId);
     }
     return ids;
-  }, [byId, cards, connections, selectedId]);
+  }, [byId, cards, connections, selection]);
 
   function selectCard(cardId: string) {
-    setSelectedId(cardId);
+    if (!byId.has(cardId)) return;
+    setSelection(knowledgeMapCardSelection(cardId));
     setView({ kind: 'focus', cardId });
     onSelectCard?.(cardId);
+    onSelectConnection?.(null);
+  }
+
+  function selectConnection(connectionId: string) {
+    if (!connections.some((connection) => connection.id === connectionId)) return;
+    setSelection(knowledgeMapConnectionSelection(connectionId));
+    onSelectCard?.(null);
+    onSelectConnection?.(connectionId);
   }
 
   function showOverview() {
-    setSelectedId(null);
+    setSelection(null);
     setView({ kind: 'overview' });
     onSelectCard?.(null);
+    onSelectConnection?.(null);
+  }
+
+  function closeInspector() {
+    const target = knowledgeMapFocusTarget(selection);
+    setSelection(null);
+    onSelectCard?.(null);
+    onSelectConnection?.(null);
+    if (target) setPendingFocus(knowledgeMapFocusTestId(target));
+  }
+
+  function handleOpenSource(request: KnowledgeSourceOpenRequest) {
+    if (!onOpenSource) return;
+    const returnState = {
+      projectId,
+      selection,
+      view,
+      viewport: readKnowledgeMapViewport(projectId),
+    } satisfies KnowledgeMapReturnState;
+    saveKnowledgeMapReturnState(projectId, returnState);
+    onOpenSource({ ...request, returnState });
   }
 
   const nodes: KnowledgeCardFlowNode[] = visible.cards.map((card) => ({
@@ -171,14 +268,16 @@ export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: Kn
       kindLabel: isRootKnowledgeCard(card, byId) ? t('knowledgeMap.root') : t('knowledgeMap.child'),
       onSelectCard: selectCard,
     },
-    selected: card.id === selectedId,
+    selected: selection?.kind === 'card' && selection.cardId === card.id,
     className: relatedIds && !relatedIds.has(card.id) ? 'knowledge-map-node-dimmed' : undefined,
     draggable: false,
     selectable: true,
   }));
 
   const edges: KnowledgeConnectionFlowEdge[] = visible.connections.map((connection) => {
-    const selected = selectedId !== null && (connection.fromId === selectedId || connection.toId === selectedId);
+    const selected =
+      (selection?.kind === 'connection' && selection.connectionId === connection.id) ||
+      (selection?.kind === 'card' && (connection.fromId === selection.cardId || connection.toId === selection.cardId));
     return {
       id: connection.id,
       source: connection.fromId,
@@ -211,8 +310,8 @@ export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: Kn
       <div className="knowledge-map-header">
         <h2>{t('knowledgeMap.title')}</h2>
         <p className="knowledge-map-status" data-testid="knowledge-map-status">
-          {view.kind === 'focus' && selectedCard
-            ? t('knowledgeMap.focused', { title: selectedCard.title })
+          {focusedCard
+            ? t('knowledgeMap.focused', { title: focusedCard.title })
             : t('knowledgeMap.overview')}
         </p>
         {view.kind === 'focus' ? (
@@ -255,6 +354,7 @@ export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: Kn
           minZoom={0.25}
           maxZoom={2}
           onNodeClick={(_event, node) => selectCard(node.id)}
+          onEdgeClick={(_event, edge) => selectConnection(edge.id)}
           onPaneClick={showOverview}
           onMoveEnd={(_event, viewport) => saveKnowledgeMapViewport(projectId, viewport)}
         >
@@ -264,17 +364,64 @@ export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: Kn
       </div>
 
       {selectedCard ? (
-        <section className="knowledge-map-selected" data-testid="knowledge-selected" aria-label={t('knowledgeMap.selected', { title: selectedCard.title })}>
-          <h3>{selectedCard.title}</h3>
-          <p>{selectedCard.description}</p>
-          <p>
-            {isRootKnowledgeCard(selectedCard, byId) ? t('knowledgeMap.root') : t('knowledgeMap.child')}
-            {selectedCard.parentId !== null && byId.has(selectedCard.parentId)
-              ? ` · ${t('knowledgeMap.parent', { title: byId.get(selectedCard.parentId)!.title })}`
-              : ''}
-            {' · '}
-            {t('knowledgeMap.connections', { count: selectedConnectionCount })}
-          </p>
+        <CardInspector
+          card={selectedCard}
+          projectId={projectId}
+          connections={connections}
+          byId={byId}
+          resolveSource={resolveSource}
+          onOpenSource={handleOpenSource}
+          onSelectCard={selectCard}
+          onClose={closeInspector}
+        />
+      ) : selectedConnection ? (
+        <ConnectionInspector
+          connection={selectedConnection}
+          projectId={projectId}
+          byId={byId}
+          resolveSource={resolveSource}
+          onOpenSource={handleOpenSource}
+          onSelectCard={selectCard}
+          onClose={closeInspector}
+        />
+      ) : null}
+
+      {visible.connections.length > 0 ? (
+        <section className="knowledge-map-list-section" aria-label={t('knowledgeMap.connectionsList')}>
+          <h3>{t('knowledgeMap.connectionsList')}</h3>
+          <ul className="knowledge-map-list">
+            {visible.connections.map((connection) => {
+              const fromCard = byId.get(connection.fromId);
+              const toCard = byId.get(connection.toId);
+              if (!fromCard || !toCard) return null;
+              const selected = selection?.kind === 'connection' && selection.connectionId === connection.id;
+              return (
+                <li key={connection.id}>
+                  <button
+                    type="button"
+                    className="knowledge-map-list-item knowledge-map-connection-item"
+                    data-testid={`knowledge-connection-item-${connection.id}`}
+                    data-selected={selected}
+                    aria-pressed={selected}
+                    aria-label={t('knowledgeMap.connectionItem', {
+                      label: connection.label,
+                      fromTitle: fromCard.title,
+                      toTitle: toCard.title,
+                    })}
+                    onClick={() => selectConnection(connection.id)}
+                  >
+                    <span className="knowledge-map-node-kind">
+                      {knowledgeMapOriginLabel(t, connection.origin)}
+                    </span>
+                    <span className="knowledge-map-node-title">{connection.label}</span>
+                    <span className="knowledge-map-node-description">
+                      {fromCard.title} → {toCard.title}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </section>
       ) : null}
 
@@ -290,8 +437,8 @@ export function KnowledgeMap({ projectId, cards, connections, onSelectCard }: Kn
                   type="button"
                   className="knowledge-map-list-item"
                   data-testid={`knowledge-list-item-${card.id}`}
-                  data-selected={card.id === selectedId}
-                  aria-pressed={card.id === selectedId}
+                  data-selected={selection?.kind === 'card' && selection.cardId === card.id}
+                  aria-pressed={selection?.kind === 'card' && selection.cardId === card.id}
                   onClick={() => selectCard(card.id)}
                 >
                   <span className="knowledge-map-node-kind">

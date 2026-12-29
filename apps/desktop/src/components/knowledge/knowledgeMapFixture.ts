@@ -1,4 +1,5 @@
-import type { KnowledgeCard, KnowledgeConnection } from '@abrys/core';
+import type { KnowledgeCard, KnowledgeConnection, KnowledgeSourceRef } from '@abrys/core';
+import { sameKnowledgeSourceRef, type KnowledgeSourceResolution } from './knowledgeMapSources';
 
 /** Environment values that enable the development fixture route. */
 export type KnowledgeMapFixtureEnv = Readonly<{
@@ -17,6 +18,50 @@ export const KNOWLEDGE_MAP_FIXTURE_EMPTY_PROJECT_ID = 'fixture-empty';
 export type KnowledgeMapFixtureProjectId =
   | typeof KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID
   | typeof KNOWLEDGE_MAP_FIXTURE_EMPTY_PROJECT_ID;
+
+const messageA1Span: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-a',
+  threadId: 'thread-a',
+  messageId: 'message-a-1',
+  version: 'message-a-1-v2',
+  span: { start: 0, end: 42 },
+};
+const messageA1: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-a',
+  threadId: 'thread-a',
+  messageId: 'message-a-1',
+  version: 'message-a-1-v2',
+};
+const messageB1: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-b',
+  threadId: 'thread-b',
+  messageId: 'message-b-1',
+  version: 'message-b-1-v1',
+};
+const messageC1: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: 'chat-c',
+  threadId: 'thread-c',
+  messageId: 'message-c-1',
+  version: 'message-c-1-v1',
+};
+const passageRelease: KnowledgeSourceRef = {
+  kind: 'passage',
+  materialId: 'fixture-material-release',
+  version: 'fixture-material-release-v1',
+  page: 3,
+  span: { start: 0, end: 48 },
+};
+const readerDiscussionRef: KnowledgeSourceRef = {
+  kind: 'message',
+  chatId: null,
+  threadId: 'reader-discussion-1',
+  messageId: 'reader-message-1',
+  version: 'reader-message-1-v1',
+};
 
 const interviewCards: readonly KnowledgeCard[] = [
   {
@@ -46,13 +91,19 @@ const interviewCards: readonly KnowledgeCard[] = [
     discussions: [
       {
         summary: 'The junior engineer had twelve months of tenure and missed the feature flag.',
-        sources: [{ kind: 'message', chatId: 'chat-a', threadId: 'thread-a', messageId: 'message-a-1', version: 'message-a-1-v2', span: { start: 0, end: 42 } }],
+        sources: [messageA1Span],
       },
       {
         summary: 'The tenure was about nine months. I asked a colleague to take over the release.',
-        sources: [{ kind: 'message', chatId: 'chat-b', threadId: 'thread-b', messageId: 'message-b-1', version: 'message-b-1-v1' }],
+        sources: [messageB1],
       },
     ],
+    summary: {
+      markdown: 'Tenure was corrected from twelve months to about nine months. The outcome remains unknown.',
+      openQuestions: ['What was the eventual outcome?'],
+      generatedFromRevision: 2,
+      sources: [messageB1],
+    },
     revision: 2,
   },
   {
@@ -64,7 +115,7 @@ const interviewCards: readonly KnowledgeCard[] = [
     discussions: [
       {
         summary: 'I waited too long to intervene in that same feature flag incident.',
-        sources: [{ kind: 'message', chatId: 'chat-c', threadId: 'thread-c', messageId: 'message-c-1', version: 'message-c-1-v1' }],
+        sources: [messageC1],
       },
     ],
     revision: 1,
@@ -75,7 +126,12 @@ const interviewCards: readonly KnowledgeCard[] = [
     title: 'Tenure and expectations',
     description: 'What tenure implied for expectations in the first interview answer.',
     aliases: ['expectations'],
-    discussions: [],
+    discussions: [
+      {
+        summary: 'A reader discussion about expectations.',
+        sources: [readerDiscussionRef],
+      },
+    ],
     revision: 1,
   },
   {
@@ -84,7 +140,12 @@ const interviewCards: readonly KnowledgeCard[] = [
     title: 'Release calendar',
     description: 'When releases are planned. The same incident touched this calendar.',
     aliases: ['release plan'],
-    discussions: [],
+    discussions: [
+      {
+        summary: 'The release calendar moved after the feature flag incident.',
+        sources: [passageRelease],
+      },
+    ],
     revision: 1,
   },
 ];
@@ -98,8 +159,8 @@ const interviewConnections: readonly KnowledgeConnection[] = [
     label: 'One incident, two interview questions',
     explanation: 'One incident raises two interview questions.',
     origin: 'inference',
-    fromSources: [{ kind: 'message', chatId: 'chat-a', threadId: 'thread-a', messageId: 'message-a-1', version: 'message-a-1-v2', span: { start: 0, end: 42 } }],
-    toSources: [{ kind: 'message', chatId: 'chat-c', threadId: 'thread-c', messageId: 'message-c-1', version: 'message-c-1-v1' }],
+    fromSources: [messageA1Span],
+    toSources: [messageC1],
     revision: 1,
   },
   {
@@ -110,7 +171,7 @@ const interviewConnections: readonly KnowledgeConnection[] = [
     label: 'Release incident and release calendar',
     explanation: 'The missed feature flag also affected the release calendar.',
     origin: 'discussion',
-    fromSources: [{ kind: 'message', chatId: 'chat-a', threadId: 'thread-a', messageId: 'message-a-1', version: 'message-a-1-v2' }],
+    fromSources: [messageA1],
     toSources: [],
     revision: 1,
   },
@@ -123,10 +184,24 @@ const interviewConnections: readonly KnowledgeConnection[] = [
     explanation: 'Tenure shaped the expectations used in the performance review.',
     origin: 'discussion',
     fromSources: [],
-    toSources: [{ kind: 'message', chatId: 'chat-b', threadId: 'thread-b', messageId: 'message-b-1', version: 'message-b-1-v1' }],
+    toSources: [messageB1],
     revision: 1,
   },
 ];
+
+const fixtureSourceTexts: readonly Readonly<{ ref: KnowledgeSourceRef; text: string }>[] = [
+  { ref: messageA1Span, text: 'The junior engineer had twelve months of tenure and missed the feature flag.' },
+  { ref: messageA1, text: 'The junior engineer had twelve months of tenure and missed the feature flag.' },
+  { ref: messageB1, text: 'The tenure was about nine months. I asked a colleague to take over the release.' },
+  { ref: messageC1, text: 'I waited too long to intervene in that same feature flag incident.' },
+  { ref: passageRelease, text: 'The release calendar moved after the feature flag incident.' },
+];
+
+/** Synthetic source check for the fixture route only. */
+export function resolveFixtureKnowledgeSource(ref: KnowledgeSourceRef): KnowledgeSourceResolution {
+  const entry = fixtureSourceTexts.find((item) => sameKnowledgeSourceRef(item.ref, ref));
+  return entry ? { status: 'available', text: entry.text } : { status: 'unavailable' };
+}
 
 export function fixtureCardsForProject(projectId: KnowledgeMapFixtureProjectId): readonly KnowledgeCard[] {
   return projectId === KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID ? interviewCards : [];
