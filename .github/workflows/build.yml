@@ -193,8 +193,12 @@ jobs:
             --latest \
             latest.json macos/Abrys.app.tar.gz macos/Abrys.app.tar.gz.sig dmg/*.dmg dmg/SHA256SUMS.txt
 
+      # A signed run publishes the same DMG in the release. Store a second copy
+      # only when no release exists: Actions storage is limited, and an artifact
+      # also asks the user to sign in to GitHub.
       - name: Upload macOS installer
         id: upload
+        if: steps.args.outputs.updater != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: Abrys-macOS-arm64-${{ github.sha }}
@@ -208,25 +212,24 @@ jobs:
       - name: Download instructions
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/v${{ steps.args.outputs.version }}
           UPDATER: ${{ steps.args.outputs.updater }}
         run: |
+          if [[ "$UPDATER" == "true" ]]; then
+            LINK_LABEL="Download the installer from the release"
+            LINK_URL="$RELEASE_URL"
+            LINK_NOTE="Release assets are public and do not need a GitHub sign-in."
+            UPDATE_NOTE="Existing installs update themselves from the signed manifest."
+          else
+            LINK_LABEL="Download the installer artifact"
+            LINK_URL="$ARTIFACT_URL"
+            LINK_NOTE="Extract the artifact ZIP, open the DMG, and drag Abrys into Applications. Artifacts are retained for 30 days and require GitHub sign-in to download."
+            UPDATE_NOTE="This build uses ad-hoc signing and is not notarized by Apple. macOS may require an explicit approval in System Settings → Privacy & Security on first launch."
+          fi
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           ### Abrys for macOS
-          [Download the installer]($ARTIFACT_URL) (Apple Silicon, arm64).
+          [$LINK_LABEL]($LINK_URL) (Apple Silicon, arm64).
 
-          Extract the artifact ZIP, open the DMG, and drag Abrys into Applications.
-          Artifacts are retained for 30 days and require GitHub sign-in to download.
+          $LINK_NOTE
+          $UPDATE_NOTE
           EOF
-          if [[ "$UPDATER" == "true" ]]; then
-            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-
-          A public release is also published with the signed update manifest, so existing
-          installs check, download, and install this build on their own.
-          EOF
-          else
-            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-
-          This build uses ad-hoc signing and is not notarized by Apple. macOS may require
-          an explicit approval in System Settings → Privacy & Security on first launch.
-          EOF
-          fi
