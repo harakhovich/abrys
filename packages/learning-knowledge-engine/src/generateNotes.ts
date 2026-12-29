@@ -398,6 +398,80 @@ function buildPlanPayload(
   };
 }
 
+function presentedDiscussions(
+  discussions: readonly CollectedDiscussion[],
+  acceptedHandles: ReadonlySet<string>,
+): CollectedDiscussion[] {
+  return discussions.filter(
+    (discussion) =>
+      discussion.sourceHandles.length > 0 &&
+      discussion.sourceHandles.every((handle) => acceptedHandles.has(handle)),
+  );
+}
+
+function presentedConnections(
+  connections: readonly KnowledgeConnectionView[],
+  acceptedHandles: ReadonlySet<string>,
+): KnowledgeConnectionView[] {
+  return connections.filter((connection) =>
+    [...connection.fromSourceHandles, ...connection.toSourceHandles].every((handle) =>
+      acceptedHandles.has(handle),
+    ),
+  );
+}
+
+function hasPresentedHandle(
+  handles: readonly string[],
+  acceptedHandles: ReadonlySet<string>,
+): boolean {
+  return handles.some((handle) => acceptedHandles.has(handle));
+}
+
+function permittedPlanIds(
+  cards: readonly KnowledgeCardMetadata[],
+  acceptedCards: readonly KnowledgeCardMetadata[],
+  acceptedDiscussions: readonly CollectedDiscussion[],
+  acceptedConnections: readonly KnowledgeConnectionView[],
+): { permittedCards: Set<string>; permittedConnections: Set<string> } {
+  const fetchedCards = new Set(cards.map((card) => card.id));
+  const permittedCards = new Set(acceptedCards.map((card) => card.id));
+  for (const discussion of acceptedDiscussions) {
+    if (fetchedCards.has(discussion.cardId)) permittedCards.add(discussion.cardId);
+  }
+  return {
+    permittedCards,
+    permittedConnections: new Set(acceptedConnections.map((connection) => connection.id)),
+  };
+}
+
+function permittedWriteIds(
+  cards: readonly KnowledgeCardMetadata[],
+  acceptedCards: readonly KnowledgeCardMetadata[],
+  discussions: readonly CollectedDiscussion[],
+  connections: readonly KnowledgeConnectionView[],
+  accepted: readonly KnowledgeSourceExcerpt[],
+): { permittedCards: Set<string>; permittedConnections: Set<string> } {
+  const acceptedHandles = new Set(accepted.map((excerpt) => excerpt.handle));
+  const fetchedCards = new Set(cards.map((card) => card.id));
+  const permittedCards = new Set(acceptedCards.map((card) => card.id));
+  for (const discussion of discussions) {
+    if (
+      fetchedCards.has(discussion.cardId) &&
+      hasPresentedHandle(discussion.sourceHandles, acceptedHandles)
+    ) {
+      permittedCards.add(discussion.cardId);
+    }
+  }
+  const permittedConnections = new Set<string>();
+  for (const connection of connections) {
+    const handles = [...connection.fromSourceHandles, ...connection.toSourceHandles];
+    if (handles.length === 0 || hasPresentedHandle(handles, acceptedHandles)) {
+      permittedConnections.add(connection.id);
+    }
+  }
+  return { permittedCards, permittedConnections };
+}
+
 function buildWritePayload(
   mode: 'complete' | 'section',
   scope: KnowledgeScope,
@@ -415,20 +489,8 @@ function buildWritePayload(
     scope,
     coverage,
     cards: cards.map(cardPayload),
-    discussions: discussions
-      .filter(
-        (discussion) =>
-          discussion.sourceHandles.length > 0 &&
-          discussion.sourceHandles.every((handle) => acceptedHandles.has(handle)),
-      )
-      .map(discussionPayload),
-    connections: connections
-      .filter((connection) =>
-        [...connection.fromSourceHandles, ...connection.toSourceHandles].every((handle) =>
-          acceptedHandles.has(handle),
-        ),
-      )
-      .map(connectionPayload),
+    discussions: presentedDiscussions(discussions, acceptedHandles).map(discussionPayload),
+    connections: presentedConnections(connections, acceptedHandles).map(connectionPayload),
     evidence: excerpts.map(evidencePayload),
   };
   if (item !== undefined) {
@@ -718,101 +780,22 @@ async function completeWithRepair(
 export const generateNotes: KnowledgeEngine['generateNotes'] = async (ctx, input) => {
   throwIfAborted(ctx.signal);
 
-  if (input.mode === 'plan' || input.mode === 'complete') {
+  if (input.mode === 'plan') {
     const cardIds = distinctPreserve(input.cardIds);
     const connectionIds = distinctPreserve(input.connectionIds);
     if (cardIds.length === 0 && connectionIds.length === 0) {
-      return input.mode === 'plan' ? { mode: 'plan', items: [] } : { mode: 'complete', sections: [] };
+      return { mode: 'plan', items: [] };
     }
     const state: ReadState = { calls: 0, textChars: 0, incomplete: false };
     const cards = await fetchCards(ctx, cardIds, state);
     const discussions = await fetchDiscussions(ctx, cardIds, state);
     const connections = await fetchConnections(ctx, connectionIds, state);
-
-    if (input.mode === 'plan') {
-      if (cards.length === 0 && discussions.length === 0 && connections.length === 0) {
-        throw sourceUnavailableError();
-      }
-      const system = systemPromptFor('plan');
-      const emptyText = JSON.stringify(buildPlanPayload(input.scope, 'incomplete', [], [], []), null, 2);
-      assertWithinInputBudget(system, emptyText, ctx.budgets.inputTokens);
-      const acceptedCards: KnowledgeCardMetadata[] = [];
-      for (const card of cards) {
-        const tentative = JSON.stringify(
-          buildPlanPayload(input.scope, 'incomplete', [...acceptedCards, card], [], []),
-          null,
-          2,
-        );
-        if (fitsInputBudget(system, tentative, ctx.budgets.inputTokens)) {
-          acceptedCards.push(card);
-        } else {
-          state.incomplete = true;
-        }
-      }
-      const acceptedDiscussions: CollectedDiscussion[] = [];
-      for (const discussion of discussions) {
-        const tentative = JSON.stringify(
-          buildPlanPayload(
-            input.scope,
-            'incomplete',
-            acceptedCards,
-            [...acceptedDiscussions, discussion],
-            [],
-          ),
-          null,
-          2,
-        );
-        if (fitsInputBudget(system, tentative, ctx.budgets.inputTokens)) {
-          acceptedDiscussions.push(discussion);
-        } else {
-          state.incomplete = true;
-        }
-      }
-      const acceptedConnections: KnowledgeConnectionView[] = [];
-      for (const connection of connections) {
-        const tentative = JSON.stringify(
-          buildPlanPayload(
-            input.scope,
-            'incomplete',
-            acceptedCards,
-            acceptedDiscussions,
-            [...acceptedConnections, connection],
-          ),
-          null,
-          2,
-        );
-        if (fitsInputBudget(system, tentative, ctx.budgets.inputTokens)) {
-          acceptedConnections.push(connection);
-        } else {
-          state.incomplete = true;
-        }
-      }
-      const coverage: 'complete' | 'incomplete' = state.incomplete ? 'incomplete' : 'complete';
-      const payloadText = JSON.stringify(
-        buildPlanPayload(input.scope, coverage, acceptedCards, acceptedDiscussions, acceptedConnections),
-        null,
-        2,
-      );
-      assertWithinInputBudget(system, payloadText, ctx.budgets.inputTokens);
-      const permittedCards = new Set(cardIds);
-      const permittedConnections = new Set(connectionIds);
-      return completeWithRepair(ctx, 'plan', payloadText, (parsed) => {
-        if (parsed.kind !== 'plan') throw invalidNotesError();
-        validatePlan(parsed.items, permittedCards, permittedConnections);
-        return { mode: 'plan', items: parsed.items };
-      });
+    if (cards.length === 0 && discussions.length === 0 && connections.length === 0) {
+      throw sourceUnavailableError();
     }
-
-    // complete mode: reopen original evidence.
-    const handles = distinctPreserve([
-      ...discussions.flatMap((discussion) => discussion.sourceHandles),
-      ...connections.flatMap((connection) => [...connection.fromSourceHandles, ...connection.toSourceHandles]),
-    ]);
-    const fetched = await fetchSources(ctx, handles, state);
-    if (fetched.length === 0) throw sourceUnavailableError();
-    const system = systemPromptFor('complete');
+    const system = systemPromptFor('plan');
     const emptyText = JSON.stringify(
-      buildWritePayload('complete', input.scope, undefined, 'incomplete', [], [], [], []),
+      buildPlanPayload(input.scope, 'incomplete', [], [], []),
       null,
       2,
     );
@@ -820,7 +803,7 @@ export const generateNotes: KnowledgeEngine['generateNotes'] = async (ctx, input
     const acceptedCards: KnowledgeCardMetadata[] = [];
     for (const card of cards) {
       const tentative = JSON.stringify(
-        buildWritePayload('complete', input.scope, undefined, 'incomplete', [...acceptedCards, card], discussions, connections, []),
+        buildPlanPayload(input.scope, 'incomplete', [...acceptedCards, card], [], []),
         null,
         2,
       );
@@ -830,72 +813,105 @@ export const generateNotes: KnowledgeEngine['generateNotes'] = async (ctx, input
         state.incomplete = true;
       }
     }
-    const accepted: KnowledgeSourceExcerpt[] = [];
-    for (const excerpt of fetched) {
+    const acceptedDiscussions: CollectedDiscussion[] = [];
+    for (const discussion of discussions) {
       const tentative = JSON.stringify(
-        buildWritePayload(
-          'complete',
+        buildPlanPayload(
           input.scope,
-          undefined,
           'incomplete',
           acceptedCards,
-          discussions,
-          connections,
-          [...accepted, excerpt],
+          [...acceptedDiscussions, discussion],
+          [],
         ),
         null,
         2,
       );
       if (fitsInputBudget(system, tentative, ctx.budgets.inputTokens)) {
-        accepted.push(excerpt);
+        acceptedDiscussions.push(discussion);
       } else {
         state.incomplete = true;
       }
     }
-    if (accepted.length === 0) throw inputBudgetError();
+    const acceptedConnections: KnowledgeConnectionView[] = [];
+    for (const connection of connections) {
+      const tentative = JSON.stringify(
+        buildPlanPayload(input.scope, 'incomplete', acceptedCards, acceptedDiscussions, [
+          ...acceptedConnections,
+          connection,
+        ]),
+        null,
+        2,
+      );
+      if (fitsInputBudget(system, tentative, ctx.budgets.inputTokens)) {
+        acceptedConnections.push(connection);
+      } else {
+        state.incomplete = true;
+      }
+    }
     const coverage: 'complete' | 'incomplete' = state.incomplete ? 'incomplete' : 'complete';
     const payloadText = JSON.stringify(
-      buildWritePayload('complete', input.scope, undefined, coverage, acceptedCards, discussions, connections, accepted),
+      buildPlanPayload(
+        input.scope,
+        coverage,
+        acceptedCards,
+        acceptedDiscussions,
+        acceptedConnections,
+      ),
       null,
       2,
     );
     assertWithinInputBudget(system, payloadText, ctx.budgets.inputTokens);
-    const permittedCards = new Set(cardIds);
-    const permittedConnections = new Set(connectionIds);
-    const presented = new Map(accepted.map((excerpt) => [excerpt.handle, excerpt]));
-    return completeWithRepair(ctx, 'complete', payloadText, (parsed) => {
-      if (parsed.kind !== 'complete') throw invalidNotesError();
-      if (parsed.sections.length === 0) throw invalidNotesError();
-      const keys = new Set<string>();
-      for (const section of parsed.sections) {
-        if (keys.has(section.key)) throw invalidNotesError();
-        keys.add(section.key);
-      }
-      const validated = parsed.sections.map((section) =>
-        validateSection(section, permittedCards, permittedConnections, presented, keys, undefined),
-      );
-      return { mode: 'complete', sections: validated };
+    const { permittedCards, permittedConnections } = permittedPlanIds(
+      cards,
+      acceptedCards,
+      acceptedDiscussions,
+      acceptedConnections,
+    );
+    return completeWithRepair(ctx, 'plan', payloadText, (parsed) => {
+      if (parsed.kind !== 'plan') throw invalidNotesError();
+      validatePlan(parsed.items, permittedCards, permittedConnections);
+      return { mode: 'plan', items: parsed.items };
     });
   }
 
-  // section mode: use the supplied plan item as the scope.
-  if (!isKeyString(input.item.key)) throw invalidNotesError();
-  const cardIds = distinctPreserve(input.item.cardIds);
-  const connectionIds = distinctPreserve(input.item.connectionIds);
-  if (cardIds.length === 0 && connectionIds.length === 0) throw sourceUnavailableError();
+  // Write path: complete uses the top-level IDs. Section uses the item IDs.
+  const mode: 'complete' | 'section' = input.mode;
+  const item: KnowledgeNotesPlanItem | undefined =
+    input.mode === 'section' ? input.item : undefined;
+  if (item !== undefined) {
+    if (!isKeyString(item.key)) throw invalidNotesError();
+    const candidateCards = new Set(distinctPreserve(input.cardIds));
+    const candidateConnections = new Set(distinctPreserve(input.connectionIds));
+    if (
+      item.cardIds.some((id) => !candidateCards.has(id)) ||
+      item.connectionIds.some((id) => !candidateConnections.has(id))
+    ) {
+      throw invalidNotesError();
+    }
+  }
+  const cardIds = distinctPreserve(item !== undefined ? item.cardIds : input.cardIds);
+  const connectionIds = distinctPreserve(
+    item !== undefined ? item.connectionIds : input.connectionIds,
+  );
+  if (cardIds.length === 0 && connectionIds.length === 0) {
+    if (mode === 'complete') return { mode: 'complete', sections: [] };
+    throw sourceUnavailableError();
+  }
   const state: ReadState = { calls: 0, textChars: 0, incomplete: false };
   const cards = await fetchCards(ctx, cardIds, state);
   const discussions = await fetchDiscussions(ctx, cardIds, state);
   const connections = await fetchConnections(ctx, connectionIds, state);
+
+  // Reopen original evidence.
   const handles = distinctPreserve([
     ...discussions.flatMap((discussion) => discussion.sourceHandles),
     ...connections.flatMap((connection) => [...connection.fromSourceHandles, ...connection.toSourceHandles]),
   ]);
   const fetched = await fetchSources(ctx, handles, state);
   if (fetched.length === 0) throw sourceUnavailableError();
-  const system = systemPromptFor('section');
+  const system = systemPromptFor(mode);
   const emptyText = JSON.stringify(
-    buildWritePayload('section', input.scope, input.item, 'incomplete', [], [], [], []),
+    buildWritePayload(mode, input.scope, item, 'incomplete', [], [], [], []),
     null,
     2,
   );
@@ -903,7 +919,7 @@ export const generateNotes: KnowledgeEngine['generateNotes'] = async (ctx, input
   const acceptedCards: KnowledgeCardMetadata[] = [];
   for (const card of cards) {
     const tentative = JSON.stringify(
-      buildWritePayload('section', input.scope, input.item, 'incomplete', [...acceptedCards, card], discussions, connections, []),
+      buildWritePayload(mode, input.scope, item, 'incomplete', [...acceptedCards, card], discussions, connections, []),
       null,
       2,
     );
@@ -917,9 +933,9 @@ export const generateNotes: KnowledgeEngine['generateNotes'] = async (ctx, input
   for (const excerpt of fetched) {
     const tentative = JSON.stringify(
       buildWritePayload(
-        'section',
+        mode,
         input.scope,
-        input.item,
+        item,
         'incomplete',
         acceptedCards,
         discussions,
@@ -938,24 +954,42 @@ export const generateNotes: KnowledgeEngine['generateNotes'] = async (ctx, input
   if (accepted.length === 0) throw inputBudgetError();
   const coverage: 'complete' | 'incomplete' = state.incomplete ? 'incomplete' : 'complete';
   const payloadText = JSON.stringify(
-    buildWritePayload('section', input.scope, input.item, coverage, acceptedCards, discussions, connections, accepted),
+    buildWritePayload(mode, input.scope, item, coverage, acceptedCards, discussions, connections, accepted),
     null,
     2,
   );
   assertWithinInputBudget(system, payloadText, ctx.budgets.inputTokens);
-  const permittedCards = new Set(cardIds);
-  const permittedConnections = new Set(connectionIds);
+  const { permittedCards, permittedConnections } = permittedWriteIds(
+    cards,
+    acceptedCards,
+    discussions,
+    connections,
+    accepted,
+  );
   const presented = new Map(accepted.map((excerpt) => [excerpt.handle, excerpt]));
-  return completeWithRepair(ctx, 'section', payloadText, (parsed) => {
-    if (parsed.kind !== 'section') throw invalidNotesError();
-    const section = validateSection(
-      parsed.section,
-      permittedCards,
-      permittedConnections,
-      presented,
-      null,
-      input.item.key,
+  return completeWithRepair(ctx, mode, payloadText, (parsed) => {
+    if (mode === 'section') {
+      if (parsed.kind !== 'section' || item === undefined) throw invalidNotesError();
+      const section = validateSection(
+        parsed.section,
+        permittedCards,
+        permittedConnections,
+        presented,
+        null,
+        item.key,
+      );
+      return { mode: 'section', section };
+    }
+    if (parsed.kind !== 'complete') throw invalidNotesError();
+    if (parsed.sections.length === 0) throw invalidNotesError();
+    const keys = new Set<string>();
+    for (const section of parsed.sections) {
+      if (keys.has(section.key)) throw invalidNotesError();
+      keys.add(section.key);
+    }
+    const validated = parsed.sections.map((section) =>
+      validateSection(section, permittedCards, permittedConnections, presented, keys, undefined),
     );
-    return { mode: 'section', section };
+    return { mode: 'complete', sections: validated };
   });
 };

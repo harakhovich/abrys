@@ -634,6 +634,87 @@ test('generateNotes rejects unauthorized IDs and handles without repair', async 
   await expectInvalidNotes([JSON.stringify(duplicateKey)], projectInput());
 });
 
+test('generateNotes rejects IDs that scoped reads withheld', async () => {
+  const withheldCard = JSON.parse(JSON.stringify(cardDraft())) as {
+    sections: { cardIds: string[] }[];
+  };
+  withheldCard.sections[0]!.cardIds = ['performance', 'missing-card'];
+  await expectInvalidNotes(
+    [JSON.stringify(withheldCard)],
+    {
+      mode: 'complete',
+      scope: { kind: 'project' },
+      cardIds: ['performance', 'missing-card'],
+      connectionIds: [],
+    },
+    { cards: { 'missing-card': null }, discussions: { 'missing-card': [] } },
+  );
+
+  const withheldConnection = JSON.parse(JSON.stringify(sectionDraft())) as {
+    section: { connectionIds: string[] };
+  };
+  withheldConnection.section.connectionIds = ['missing-connection'];
+  const withheldInput: KnowledgeGenerateNotesInput = {
+    mode: 'section',
+    scope: { kind: 'project' },
+    cardIds: ['performance'],
+    connectionIds: ['conn-incident', 'missing-connection'],
+    item: {
+      key: 'incident',
+      title: 'Incident',
+      cardIds: ['performance'],
+      connectionIds: ['missing-connection'],
+    },
+  };
+  await expectInvalidNotes([JSON.stringify(withheldConnection)], withheldInput, {
+    connections: { 'missing-connection': null },
+  });
+});
+
+test('generateNotes rejects a section item outside the candidate lists before any read', async () => {
+  const badCard: KnowledgeGenerateNotesInput = {
+    mode: 'section',
+    scope: { kind: 'project' },
+    cardIds: ['performance'],
+    connectionIds: ['conn-incident'],
+    item: {
+      key: 'incident',
+      title: 'Incident',
+      cardIds: ['foreign'],
+      connectionIds: ['conn-incident'],
+    },
+  };
+  const first = makeCtx([JSON.stringify(sectionDraft())]);
+  await expect(generateNotes(first.ctx, badCard)).rejects.toThrow('Invalid knowledge notes.');
+  expect(first.cardCalls).toEqual([]);
+  expect(first.discussionCalls).toEqual([]);
+  expect(first.connectionCalls).toEqual([]);
+  expect(first.sourceCalls).toEqual([]);
+  expect(first.requests).toHaveLength(0);
+
+  const badConnection: KnowledgeGenerateNotesInput = {
+    mode: 'section',
+    scope: { kind: 'project' },
+    cardIds: ['performance'],
+    connectionIds: ['conn-incident'],
+    item: {
+      key: 'incident',
+      title: 'Incident',
+      cardIds: ['performance'],
+      connectionIds: ['foreign-connection'],
+    },
+  };
+  const second = makeCtx([JSON.stringify(sectionDraft())]);
+  await expect(generateNotes(second.ctx, badConnection)).rejects.toThrow(
+    'Invalid knowledge notes.',
+  );
+  expect(second.cardCalls).toEqual([]);
+  expect(second.discussionCalls).toEqual([]);
+  expect(second.connectionCalls).toEqual([]);
+  expect(second.sourceCalls).toEqual([]);
+  expect(second.requests).toHaveLength(0);
+});
+
 test('generateNotes rejects ambiguous, overlapping, and unquoted quote markers', async () => {
   const overlapping = makeCtx(
     [
