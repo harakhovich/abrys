@@ -1,0 +1,175 @@
+import type { SqlDriver } from '../db/sqlDriver';
+import {
+  buildKnowledgeMaterialReadPolicy,
+} from './materialScope';
+import {
+  listAuthorizedKnowledgePassages,
+  resolveKnowledgePassage,
+  type KnowledgeMaterialReadPolicy,
+  type KnowledgePassageSource,
+} from './materialSources';
+import { resolveKnowledgeMessage, type KnowledgeSource, type KnowledgeSourceOptions } from './sources';
+import { listKnowledgeMaterialScopeStates } from './storage';
+import type { KnowledgeSourceRef } from './types';
+
+/**
+ * Shared scoped source resolver for Knowledge V1, task T19b.
+ *
+ * One resolver handles message and passage locators.
+ * A passage resolves only through the T19a stored
+ * policy for its material in the bound project. The
+ * policy build rechecks the page limit, the current
+ * page fingerprint, and the exact span and text. It
+ * reads only pages named by stored selections within
+ * the limit. An unselected or above-limit page is
+ * never read.
+ *
+ * A commit recheck rebuilds every snapshot policy and
+ * compares its revision and spans with the snapshot.
+ * It then resolves every opened source again. Any
+ * narrowing, replacement, or page change rejects the
+ * in-flight result.
+ */
+
+export type KnowledgeScopedMaterialPolicy = Readonly<{
+  materialId: string;
+  policyRevision: number;
+  policy: KnowledgeMaterialReadPolicy;
+}>;
+
+export type KnowledgeScopedSource = KnowledgeSource | KnowledgePassageSource;
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  signal?.throwIfAborted();
+}
+
+function policiesEqual(left: KnowledgeMaterialReadPolicy, right: KnowledgeMaterialReadPolicy): boolean {
+  if (left.materials.length !== right.materials.length) return false;
+  return left.materials.every((entry, index) => {
+    const other = right.materials[index]!;
+    if (entry.materialId !== other.materialId || entry.maxPage !== other.maxPage) return false;
+    if (entry.spans.length !== other.spans.length) return false;
+    return entry.spans.every((span, spanIndex) => {
+      const otherSpan = other.spans[spanIndex]!;
+      return span.kind === otherSpan.kind
+        && span.version === otherSpan.version
+        && span.page === otherSpan.page
+        && span.span.start === otherSpan.span.start
+        && span.span.end === otherSpan.span.end;
+    });
+  });
+}
+
+/**
+ * Load one built stored policy per material that has a
+ * saved scope. Materials whose stored selections no
+ * longer verify are omitted. This reads only pages
+ * within each limit.
+ */
+export async function loadKnowledgeMaterialPolicies(
+  db: SqlDriver,
+  projectId: string,
+  options?: KnowledgeSourceOptions,
+): Promise<readonly KnowledgeScopedMaterialPolicy[]> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
+  const scopes = await listKnowledgeMaterialScopeStates(db, projectId);
+  throwIfAborted(signal);
+  const policies: KnowledgeScopedMaterialPolicy[] = [];
+  for (const scope of scopes) {
+    const built = await buildKnowledgeMaterialReadPolicy(db, projectId, scope.materialId, { kind: 'stored' }, { signal });
+    throwIfAborted(signal);
+    if (built.status !== 'built') continue;
+    policies.push({ materialId: scope.materialId, policyRevision: built.policyRevision, policy: built.policy });
+  }
+  return policies;
+}
+
+/**
+ * Load built policies and their authorized passages.
+ * Each passage uses a current page fingerprint. Pages
+ * above the limit or without a selection are unread.
+ */
+export async function loadKnowledgeAuthorizedPassages(
+  db: SqlDriver,
+  projectId: string,
+  options?: KnowledgeSourceOptions,
+): Promise<Readonly<{ policies: readonly KnowledgeScopedMaterialPolicy[]; passages: readonly KnowledgePassageSource[] }>> {
+  const policies = await loadKnowledgeMaterialPolicies(db, projectId, options);
+  const passages: KnowledgePassageSource[] = [];
+  for (const entry of policies) {
+    passages.push(...await listAuthorizedKnowledgePassages(db, projectId, entry.policy, options));
+  }
+  return { policies, passages };
+}
+
+/**
+ * Resolve one locator in one project. A message uses
+ * the exact message resolver. A passage uses a fresh
+ * stored policy for its material. A missing or stale
+ * locator returns null.
+ */
+export async function resolveKnowledgeScopedSource(
+  db: SqlDriver,
+  projectId: string,
+  ref: KnowledgeSourceRef,
+  options?: KnowledgeSourceOptions,
+): Promise<KnowledgeScopedSource | null> {
+  options?.signal?.throwIfAborted();
+  if (ref.kind === 'message') return resolveKnowledgeMessage(db, projectId, ref, options);
+  const built = await buildKnowledgeMaterialReadPolicy(
+    db, projectId, ref.materialId, { kind: 'stored' }, options,
+  );
+  if (built.status !== 'built') return null;
+  return resolveKnowledgePassage(db, projectId, ref, built.policy, options);
+}
+
+/**
+ * Recheck snapshot policies and every opened source
+ * on the supplied driver. A changed policy revision
+ * or span, a stale page, or an unresolvable source
+ * returns false. This reads only authorized pages.
+ */
+export async function checkKnowledgeScopedSourcesCurrent(
+  db: SqlDriver,
+  projectId: string,
+  refs: Iterable<KnowledgeSourceRef>,
+  expectedPolicies: readonly KnowledgeScopedMaterialPolicy[],
+  options?: KnowledgeSourceOptions,
+): Promise<boolean> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
+  const currentByMaterial = new Map<string, KnowledgeScopedMaterialPolicy>();
+  const currentPolicy = async (materialId: string): Promise<KnowledgeScopedMaterialPolicy | null> => {
+    const cached = currentByMaterial.get(materialId);
+    if (cached) return cached;
+    const built = await buildKnowledgeMaterialReadPolicy(db, projectId, materialId, { kind: 'stored' }, { signal });
+    throwIfAborted(signal);
+    if (built.status !== 'built') return null;
+    const entry: KnowledgeScopedMaterialPolicy = {
+      materialId,
+      policyRevision: built.policyRevision,
+      policy: built.policy,
+    };
+    currentByMaterial.set(materialId, entry);
+    return entry;
+  };
+  for (const expected of expectedPolicies) {
+    const current = await currentPolicy(expected.materialId);
+    if (!current || current.policyRevision !== expected.policyRevision
+      || !policiesEqual(current.policy, expected.policy)) {
+      return false;
+    }
+  }
+  for (const ref of refs) {
+    throwIfAborted(signal);
+    if (ref.kind === 'message') {
+      if (!(await resolveKnowledgeMessage(db, projectId, ref, { signal }))) return false;
+      continue;
+    }
+    const current = await currentPolicy(ref.materialId);
+    if (!current) return false;
+    if (!(await resolveKnowledgePassage(db, projectId, ref, current.policy, { signal }))) return false;
+  }
+  return true;
+}

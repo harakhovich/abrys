@@ -1,7 +1,11 @@
 import { countTokens } from '../context/tokens';
 import type { MessageRole } from '../domain/types';
+import type { KnowledgePassageSource } from './materialSources';
 import type { KnowledgeSource } from './sources';
 import type { KnowledgeSourceRef, KnowledgeSpan } from './types';
+
+/** One scoped source. A message stream or a material stream. */
+export type KnowledgeBatchableSource = KnowledgeSource | KnowledgePassageSource;
 
 /**
  * Pure batch selection for the headless Knowledge V1 map update.
@@ -19,16 +23,18 @@ import type { KnowledgeSourceRef, KnowledgeSpan } from './types';
  * stays together when both fit in the remaining budget.
  * A standalone item that does not fit the remaining budget
  * is split at a Unicode code point boundary. Each part uses
- * exact UTF-16 offsets. Each part keeps the message version.
+ * exact UTF-16 offsets. Each part keeps the source version.
  * A part key names the source key and its span. The whole
- * message version advances only when the final remaining
+ * source version advances only when the final remaining
  * part is selected. A budget change may replay parts. It
  * must never skip text. Existing checkpoint keys stay in
  * nextSourceVersions. This function does not prune keys.
+ * A material stream uses the material ID as the stream
+ * key. A passage item has no created time or sequence.
  */
 
 export type KnowledgeBatchInput = Readonly<{
-  sources: readonly KnowledgeSource[];
+  sources: readonly KnowledgeBatchableSource[];
   checkpoints: Readonly<Record<string, Readonly<Record<string, string>>>>;
   textBudgetTokens: number;
 }>;
@@ -36,13 +42,13 @@ export type KnowledgeBatchInput = Readonly<{
 export type KnowledgeBatchItem = Readonly<{
   key: string;
   sourceKey: string;
-  ref: Extract<KnowledgeSourceRef, { kind: 'message' }>;
+  ref: KnowledgeSourceRef;
   text: string;
-  role: MessageRole;
+  role: MessageRole | 'material';
   usage: 'new' | 'context';
   streamKey: string;
-  createdAt: string;
-  sequence: number;
+  createdAt?: string;
+  sequence?: number;
   tokenCount: number;
 }>;
 
@@ -54,19 +60,28 @@ export type KnowledgeBatch = Readonly<{
   nextSourceVersions: Readonly<Record<string, string>>;
 }>;
 
-function copyMessageRef(ref: Extract<KnowledgeSourceRef, { kind: 'message' }>): Extract<KnowledgeSourceRef, { kind: 'message' }> {
+function copyRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
+  if (ref.kind === 'message') {
+    return {
+      kind: 'message',
+      chatId: ref.chatId,
+      threadId: ref.threadId,
+      messageId: ref.messageId,
+      version: ref.version,
+      ...(ref.span ? { span: { start: ref.span.start, end: ref.span.end } } : {}),
+    };
+  }
   return {
-    kind: 'message',
-    chatId: ref.chatId,
-    threadId: ref.threadId,
-    messageId: ref.messageId,
+    kind: 'passage',
+    materialId: ref.materialId,
     version: ref.version,
-    ...(ref.span ? { span: { start: ref.span.start, end: ref.span.end } } : {}),
+    page: ref.page,
+    span: { start: ref.span.start, end: ref.span.end },
   };
 }
 
-function bounds(source: KnowledgeSource): KnowledgeSpan {
-  const start = source.ref.span?.start ?? 0;
+function bounds(source: KnowledgeBatchableSource): KnowledgeSpan {
+  const start = source.ref.kind === 'passage' ? source.ref.span.start : source.ref.span?.start ?? 0;
   return { start, end: start + source.text.length };
 }
 
@@ -74,11 +89,11 @@ function partKey(sourceKey: string, span: KnowledgeSpan): string {
   return `${sourceKey}:${span.start}:${span.end}`;
 }
 
-function isFullyProcessed(checkpoint: Readonly<Record<string, string>>, source: KnowledgeSource): boolean {
+function isFullyProcessed(checkpoint: Readonly<Record<string, string>>, source: KnowledgeBatchableSource): boolean {
   return checkpoint[source.sourceKey] === source.ref.version;
 }
 
-function coveredEnd(checkpoint: Readonly<Record<string, string>>, source: KnowledgeSource): number {
+function coveredEnd(checkpoint: Readonly<Record<string, string>>, source: KnowledgeBatchableSource): number {
   const { start: baseStart, end: baseEnd } = bounds(source);
   const prefix = `${source.sourceKey}:`;
   const parts: KnowledgeSpan[] = [];
@@ -101,48 +116,61 @@ function coveredEnd(checkpoint: Readonly<Record<string, string>>, source: Knowle
   return covered;
 }
 
-function isPending(checkpoint: Readonly<Record<string, string>>, source: KnowledgeSource): boolean {
+function isPending(checkpoint: Readonly<Record<string, string>>, source: KnowledgeBatchableSource): boolean {
   if (isFullyProcessed(checkpoint, source)) return false;
   if (source.text.length === 0) return true;
   return coveredEnd(checkpoint, source) < bounds(source).end;
 }
 
-function wholeItem(source: KnowledgeSource, usage: 'new' | 'context'): KnowledgeBatchItem {
-  return {
+function wholeItem(source: KnowledgeBatchableSource, usage: 'new' | 'context'): KnowledgeBatchItem {
+  const base: KnowledgeBatchItem = {
     key: source.sourceKey,
     sourceKey: source.sourceKey,
-    ref: copyMessageRef(source.ref),
+    ref: copyRef(source.ref),
     text: source.text,
     role: source.role,
     usage,
     streamKey: source.streamKey,
-    createdAt: source.createdAt,
-    sequence: source.sequence,
     tokenCount: countTokens(source.text),
   };
+  return source.ref.kind === 'message'
+    ? { ...base, createdAt: (source as KnowledgeSource).createdAt, sequence: (source as KnowledgeSource).sequence }
+    : base;
 }
 
-function partItem(source: KnowledgeSource, span: KnowledgeSpan): KnowledgeBatchItem {
+function partItem(source: KnowledgeBatchableSource, span: KnowledgeSpan): KnowledgeBatchItem {
   const { start: baseStart } = bounds(source);
-  return {
+  const text = source.text.slice(span.start - baseStart, span.end - baseStart);
+  const ref: KnowledgeSourceRef = source.ref.kind === 'passage'
+    ? { kind: 'passage', materialId: source.ref.materialId, version: source.ref.version, page: source.ref.page, span: { start: span.start, end: span.end } }
+    : {
+        kind: 'message',
+        chatId: source.ref.chatId,
+        threadId: source.ref.threadId,
+        messageId: source.ref.messageId,
+        version: source.ref.version,
+        span: { start: span.start, end: span.end },
+      };
+  const base: KnowledgeBatchItem = {
     key: partKey(source.sourceKey, span),
     sourceKey: source.sourceKey,
-    ref: { ...copyMessageRef(source.ref), span: { start: span.start, end: span.end } },
-    text: source.text.slice(span.start - baseStart, span.end - baseStart),
+    ref,
+    text,
     role: source.role,
     usage: 'new',
     streamKey: source.streamKey,
-    createdAt: source.createdAt,
-    sequence: source.sequence,
-    tokenCount: countTokens(source.text.slice(span.start - baseStart, span.end - baseStart)),
+    tokenCount: countTokens(text),
   };
+  return source.ref.kind === 'message'
+    ? { ...base, createdAt: (source as KnowledgeSource).createdAt, sequence: (source as KnowledgeSource).sequence }
+    : base;
 }
 
 type FittingSelection = Readonly<{ item: KnowledgeBatchItem; complete: boolean }>;
 
 function recordSelection(
   nextSourceVersions: Record<string, string>,
-  source: KnowledgeSource,
+  source: KnowledgeBatchableSource,
   item: KnowledgeBatchItem,
   isPart: boolean,
 ): void {
@@ -160,7 +188,7 @@ function recordSelection(
 
 function fittingSelection(
   checkpoint: Readonly<Record<string, string>>,
-  source: KnowledgeSource,
+  source: KnowledgeBatchableSource,
 ): KnowledgeBatchItem {
   const { start: baseStart } = bounds(source);
   const from = coveredEnd(checkpoint, source);
@@ -180,7 +208,7 @@ function prefixLengthForBudget(remainingText: string, remainingBudget: number): 
 
 function standaloneSelection(
   checkpoint: Readonly<Record<string, string>>,
-  source: KnowledgeSource,
+  source: KnowledgeBatchableSource,
   remainingBudget: number,
 ): FittingSelection | null {
   if (remainingBudget <= 0) return null;
@@ -201,7 +229,7 @@ export function selectNextKnowledgeBatch(input: KnowledgeBatchInput): KnowledgeB
   if (!Number.isSafeInteger(input.textBudgetTokens) || input.textBudgetTokens <= 0) {
     throw new Error('Text budget must be a positive integer.');
   }
-  let firstPending: KnowledgeSource | undefined;
+  let firstPending: KnowledgeBatchableSource | undefined;
   for (const source of input.sources) {
     if (isPending(input.checkpoints[source.streamKey] ?? {}, source)) {
       firstPending = source;

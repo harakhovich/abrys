@@ -1,5 +1,6 @@
 import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
+import { resolveKnowledgeScopedSource } from './scopedSources';
 import { resolveKnowledgeMessage } from './sources';
 import { createKnowledgeSourceCatalog, type KnowledgeSourceCatalog, type KnowledgeCatalogSource } from './sourceCatalog';
 import {
@@ -229,8 +230,7 @@ export async function resolveKnowledgeModelSource(
   run: KnowledgeModelRun,
   ref: KnowledgeSourceRef,
 ): Promise<KnowledgeSourceHandle | null> {
-  if (ref.kind !== 'message') return null;
-  const resolved = await resolveKnowledgeMessage(db, projectId, ref, { signal });
+  const resolved = await resolveKnowledgeScopedSource(db, projectId, ref, { signal });
   if (!resolved) return null;
   return registerKnowledgeModelSource(run, resolved);
 }

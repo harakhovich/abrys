@@ -270,6 +270,7 @@ export {
 export {
   buildKnowledgeMaterialReadPolicy,
   getKnowledgeMaterialScope,
+  replaceKnowledgeMaterialSelections,
   saveKnowledgeMaterialSelections,
   setKnowledgeMaterialPageLimit,
   type KnowledgeMaterialPageLimitResult,
@@ -282,6 +283,14 @@ export {
   type KnowledgeMaterialSelectionSourceInput,
   type KnowledgeMaterialSelectionsSaveResult,
 } from './knowledge/materialScope';
+export {
+  checkKnowledgeScopedSourcesCurrent,
+  loadKnowledgeAuthorizedPassages,
+  loadKnowledgeMaterialPolicies,
+  resolveKnowledgeScopedSource,
+  type KnowledgeScopedMaterialPolicy,
+  type KnowledgeScopedSource,
+} from './knowledge/scopedSources';
 export {
   reconcileKnowledgeProject,
   type KnowledgeReconcileProjectInput,

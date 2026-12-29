@@ -20,9 +20,10 @@ import type {
  *
  * One knowledge_state row per material in one project
  * stores one page limit and the saved selections. The
- * row revision is the policy revision. It changes only
- * when the page limit changes. Saving selections does
- * not change it.
+ * row revision is the policy revision. It changes when
+ * the page limit changes or when the effective saved
+ * selections change. A save that adds only selections
+ * that are already stored does not change it.
  *
  * A build reads only pages named by a candidate and
  * within the limit. It checks the material project,
@@ -204,6 +205,25 @@ function selectionSort(left: KnowledgeMaterialSavedSelection, right: KnowledgeMa
   if (left.span.start !== right.span.start) return left.span.start - right.span.start;
   if (left.span.end !== right.span.end) return left.span.end - right.span.end;
   return left.kind === right.kind ? 0 : left.kind === 'anchor' ? -1 : 1;
+}
+
+function selectionIdentity(selection: KnowledgeMaterialSavedSelection): string {
+  return JSON.stringify([
+    selection.kind,
+    selection.page,
+    selection.span.start,
+    selection.span.end,
+    selection.text,
+    selection.version,
+  ]);
+}
+
+function selectionsEqual(
+  left: readonly KnowledgeMaterialSavedSelection[],
+  right: readonly KnowledgeMaterialSavedSelection[],
+): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((selection, index) => selectionIdentity(selection) === selectionIdentity(right[index]!));
 }
 
 function candidateSort(left: UnverifiedCandidate, right: UnverifiedCandidate): number {
@@ -468,20 +488,13 @@ export async function setKnowledgeMaterialPageLimit(
   });
 }
 
-/**
- * Save verified explicit selections or stored text
- * discussion anchors. A page limit must exist first.
- * A candidate above the limit is rejected before any
- * page read. A stale candidate saves nothing. Saving
- * keeps existing selections and does not advance the
- * policy revision.
- */
-export async function saveKnowledgeMaterialSelections(
+async function saveSelections(
   db: SqlDriver,
   projectId: string,
   materialId: string,
   input: KnowledgeMaterialSelectionSourceInput,
-  options?: KnowledgeMaterialScopeOptions,
+  mode: 'add' | 'replace',
+  options: KnowledgeMaterialScopeOptions | undefined,
 ): Promise<KnowledgeMaterialSelectionsSaveResult> {
   const signal = options?.signal;
   throwIfAborted(signal);
@@ -491,35 +504,86 @@ export async function saveKnowledgeMaterialSelections(
   if (input.kind !== 'explicit' && input.kind !== 'anchors') {
     return { status: 'error', reason: 'invalid-input' };
   }
+  // Replace with an empty explicit list clears all
+  // stored selections. Other empty inputs stay invalid.
+  const clearsAll = mode === 'replace' && input.kind === 'explicit' && Array.isArray(input.selections)
+    && input.selections.length === 0;
   return db.transaction(async (tx) => {
     const material = await checkMaterial(tx, projectId, materialId, signal);
     if (material.status === 'error') return material;
     const loaded = await loadScope(tx, projectId, materialId, signal);
     if (loaded.status === 'error') return loaded;
-    const candidates = await loadSourceCandidates(tx, projectId, materialId, input, material.blobSha256, signal);
+    const candidates: CandidateLoad = clearsAll
+      ? { status: 'ok', candidates: [] }
+      : await loadSourceCandidates(tx, projectId, materialId, input, material.blobSha256, signal);
     if (candidates.status === 'error') return candidates;
     if (aboveLimit(candidates.candidates, loaded.scope.maxPage)) {
       return { status: 'error', reason: 'above-limit' };
     }
     const verified = await verifyCandidates(tx, projectId, materialId, candidates.candidates, signal);
     if (verified.status !== 'verified') return { status: 'error', reason: 'stale-selection' };
-    const merged = new Map<string, KnowledgeMaterialSavedSelection>();
-    for (const selection of loaded.scope.selections) {
-      merged.set(`${selection.page}:${selection.span.start}:${selection.span.end}:${selection.text}`, selection);
-    }
-    for (const selection of verified.selections) {
-      const key = `${selection.page}:${selection.span.start}:${selection.span.end}:${selection.text}`;
-      if (!merged.has(key)) merged.set(key, selection);
+    const nextSelections: readonly KnowledgeMaterialSavedSelection[] = mode === 'replace'
+      ? [...verified.selections].sort(selectionSort)
+      : (() => {
+          const merged = new Map<string, KnowledgeMaterialSavedSelection>();
+          for (const selection of loaded.scope.selections) {
+            merged.set(`${selection.page}:${selection.span.start}:${selection.span.end}:${selection.text}`, selection);
+          }
+          for (const selection of verified.selections) {
+            merged.set(`${selection.page}:${selection.span.start}:${selection.span.end}:${selection.text}`, selection);
+          }
+          return [...merged.values()].sort(selectionSort);
+        })();
+    if (selectionsEqual(nextSelections, loaded.scope.selections)) {
+      return { status: 'saved', scope: loaded.scope };
     }
     const next: KnowledgeMaterialScopeState = {
       materialId,
       maxPage: loaded.scope.maxPage,
-      policyRevision: loaded.scope.policyRevision,
-      selections: [...merged.values()].sort(selectionSort),
+      policyRevision: loaded.scope.policyRevision + 1,
+      selections: nextSelections,
     };
     await writeKnowledgeMaterialScopeState(tx, projectId, materialId, next);
     return { status: 'saved', scope: next };
   });
+}
+
+/**
+ * Save verified explicit selections or stored text
+ * discussion anchors. A page limit must exist first.
+ * A candidate above the limit is rejected before any
+ * page read. A stale candidate saves nothing. Saving
+ * keeps existing selections. The policy revision
+ * advances only when the effective selections change.
+ */
+export async function saveKnowledgeMaterialSelections(
+  db: SqlDriver,
+  projectId: string,
+  materialId: string,
+  input: KnowledgeMaterialSelectionSourceInput,
+  options?: KnowledgeMaterialScopeOptions,
+): Promise<KnowledgeMaterialSelectionsSaveResult> {
+  return saveSelections(db, projectId, materialId, input, 'add', options);
+}
+
+/**
+ * Replace all stored selections for one material with
+ * verified explicit selections or stored text discussion
+ * anchors. An empty explicit list removes all stored
+ * selections. A candidate above the limit is rejected
+ * before any page read. A stale candidate saves
+ * nothing. The policy revision advances only when the
+ * effective selections change, including removal or
+ * replacement of a stored selection.
+ */
+export async function replaceKnowledgeMaterialSelections(
+  db: SqlDriver,
+  projectId: string,
+  materialId: string,
+  input: KnowledgeMaterialSelectionSourceInput,
+  options?: KnowledgeMaterialScopeOptions,
+): Promise<KnowledgeMaterialSelectionsSaveResult> {
+  return saveSelections(db, projectId, materialId, input, 'replace', options);
 }
 
 /**

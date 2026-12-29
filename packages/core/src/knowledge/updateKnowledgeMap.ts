@@ -4,10 +4,15 @@ import { getProjectContext } from '../db/repos/projectsRepo';
 import { selectNextKnowledgeBatch, type KnowledgeBatch } from './batching';
 import { applyKnowledgePatch } from './graph';
 import { listChatKnowledgeSources, type KnowledgeSource } from './sources';
+import {
+  checkKnowledgeScopedSourcesCurrent,
+  loadKnowledgeAuthorizedPassages,
+  type KnowledgeScopedMaterialPolicy,
+} from './scopedSources';
+import type { KnowledgeBatchableSource } from './batching';
 import { reconcileKnowledgeProject } from './reconcileProject';
 import {
   buildKnowledgeModelReads,
-  checkKnowledgeModelSourcesCurrent,
   createKnowledgeModelRun,
   markKnowledgeModelSourceUsed,
   registerKnowledgeModelSource,
@@ -44,10 +49,15 @@ import type {
  * A valid empty patch still advances the checkpoint.
  * Progress is emitted only after a commit.
  *
- * This slice uses chat streams only. It has no material
- * policy. It binds no provider. The caller injects the
- * completion function. The engine receives scoped reads
- * bound to the project, the snapshot, and one run catalog.
+ * Chat streams and authorized material streams share
+ * this loop. Material passages come only from T19a
+ * stored policies with current page fingerprints.
+ * The commit rechecks every snapshot policy and every
+ * opened source, so narrowing during completion
+ * rejects the in-flight batch. It binds no provider.
+ * The caller injects the completion function. The
+ * engine receives scoped reads bound to the project,
+ * the snapshot, and one run catalog.
  * Reads expose handles only. They never expose stored
  * source locators. Core allocates permanent IDs.
  */
@@ -79,13 +89,14 @@ const MAX_CONFLICT_RETRIES = 2;
 const PATCH_ID_POOL_SIZE = 32;
 
 type Snapshot = Readonly<{
-  sources: readonly KnowledgeSource[];
+  sources: readonly KnowledgeBatchableSource[];
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
   graphRevision: number;
   streamRevisions: ReadonlyMap<string, number>;
   batch: KnowledgeBatch;
   projectContext: string;
+  materialPolicies: readonly KnowledgeScopedMaterialPolicy[];
 }>;
 
 type AttemptOutcome =
@@ -149,7 +160,9 @@ async function loadSnapshot(
   throwIfAborted(signal);
   // Source versions are rechecked in the final commit, so
   // enumeration stays outside the snapshot transaction.
-  const sources = await listChatKnowledgeSources(db, projectId, { signal });
+  const chatSources = await listChatKnowledgeSources(db, projectId, { signal });
+  const material = await loadKnowledgeAuthorizedPassages(db, projectId, { signal });
+  const sources: readonly KnowledgeBatchableSource[] = [...chatSources, ...material.passages];
   if (sources.length === 0) return null;
   throwIfAborted(signal);
   const streamKeys = [...new Set(sources.map((source) => source.streamKey))];
@@ -191,6 +204,7 @@ async function loadSnapshot(
     streamRevisions: state.streamRevisions,
     batch,
     projectContext: state.projectContext,
+    materialPolicies: material.policies,
   };
 }
 
@@ -234,15 +248,32 @@ async function attemptOnce(
   for (const item of snapshot.batch.items) {
     const base = sourceByKey.get(item.sourceKey);
     if (!base) throw new Error('Knowledge batch names an unknown source.');
-    const handle = registerKnowledgeModelSource(run, {
-      ref: item.ref,
-      sourceKey: item.sourceKey,
-      streamKey: item.streamKey,
-      text: item.text,
-      role: item.role,
-      createdAt: item.createdAt,
-      sequence: item.sequence,
-    });
+    let handle: string;
+    if (item.ref.kind === 'message') {
+      if (item.createdAt === undefined || item.sequence === undefined) {
+        throw new Error('Knowledge message batch item is missing time data.');
+      }
+      if (base.ref.kind !== 'message') throw new Error('Knowledge batch item kind does not match its source.');
+      const messageBase = base as KnowledgeSource;
+      handle = registerKnowledgeModelSource(run, {
+        ref: item.ref,
+        sourceKey: item.sourceKey,
+        streamKey: item.streamKey,
+        text: item.text,
+        role: messageBase.role,
+        createdAt: item.createdAt,
+        sequence: item.sequence,
+      });
+    } else {
+      handle = registerKnowledgeModelSource(run, {
+        ref: item.ref,
+        sourceKey: item.sourceKey,
+        streamKey: item.streamKey,
+        text: item.text,
+        role: 'material',
+        page: item.ref.page,
+      });
+    }
     markKnowledgeModelSourceUsed(run, item.ref);
     batchSources.push({
       handle,
@@ -250,7 +281,7 @@ async function attemptOnce(
       role: item.role,
       usage: item.usage,
       streamKey: item.streamKey,
-      createdAt: item.createdAt,
+      ...(item.createdAt !== undefined ? { createdAt: item.createdAt } : {}),
     });
   }
 
@@ -329,7 +360,9 @@ async function attemptOnce(
     },
     async (tx) => {
       throwIfAborted(signal);
-      const current = await checkKnowledgeModelSourcesCurrent(tx, projectId, run.usedRefs.values(), signal);
+      const current = await checkKnowledgeScopedSourcesCurrent(
+        tx, projectId, run.usedRefs.values(), snapshot.materialPolicies, { signal },
+      );
       return current ? { status: 'current' as const } : { status: 'changed' as const };
     },
   );

@@ -1,5 +1,6 @@
 import type { SqlDriver } from '../db/sqlDriver';
 import { buildKnowledgeReconcilePlan, type KnowledgeReconcilePlan } from './reconcile';
+import { resolveKnowledgeScopedSource } from './scopedSources';
 import {
   classifyKnowledgeMessageRefs,
   knowledgeSourceRefKey,
@@ -14,6 +15,7 @@ import {
   getKnowledgeGraphState,
   listKnowledgeCards,
   listKnowledgeConnections,
+  listKnowledgeMaterialScopeStates,
   listKnowledgeNotes,
   listKnowledgeStreamCheckpoints,
   writeKnowledgeCard,
@@ -55,7 +57,9 @@ import type {
  *
  * This slice uses chat sources only. Passage references have
  * no classification in this slice and follow the T10a
- * unclassified rule. Material provenance stays out of scope.
+ * unclassified rule. Material stream checkpoints are
+ * preserved as stored. The Map loop revalidates passages
+ * against the current scoped policy.
  */
 
 export type KnowledgeReconcileProjectInput = Readonly<{
@@ -122,6 +126,57 @@ function classificationByKey(
   classifiedRefs: readonly KnowledgeClassifiedSourceRef[],
 ): Map<string, KnowledgeSourceClassification> {
   return new Map(classifiedRefs.map((entry) => [knowledgeSourceRefKey(entry.ref), entry]));
+}
+
+function isPassageRef(ref: KnowledgeSourceRef): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> {
+  return ref.kind === 'passage';
+}
+
+function collectPassageRefs(
+  cards: readonly KnowledgeCard[],
+  connections: readonly KnowledgeConnection[],
+  notes: readonly KnowledgeNote[],
+): KnowledgeSourceRef[] {
+  const seen = new Set<string>();
+  const refs: KnowledgeSourceRef[] = [];
+  const add = (ref: KnowledgeSourceRef): void => {
+    if (!isPassageRef(ref)) return;
+    const key = knowledgeSourceRefKey(ref);
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push(ref);
+  };
+  for (const card of cards) {
+    for (const discussion of card.discussions) for (const ref of discussion.sources) add(ref);
+    if (card.summary) for (const ref of card.summary.sources) add(ref);
+  }
+  for (const connection of connections) {
+    for (const ref of connection.fromSources) add(ref);
+    for (const ref of connection.toSources) add(ref);
+  }
+  for (const note of notes) {
+    for (const section of note.sections) for (const ref of Object.values(section.citations)) add(ref);
+  }
+  return refs;
+}
+
+async function classifyPassageRefs(
+  tx: SqlDriver,
+  projectId: string,
+  refs: readonly KnowledgeSourceRef[],
+  signal: AbortSignal | undefined,
+): Promise<Readonly<Record<string, KnowledgeSourceClassification>>> {
+  const classifications: Record<string, KnowledgeSourceClassification> = {};
+  for (const ref of refs) {
+    throwIfAborted(signal);
+    const resolved = await resolveKnowledgeScopedSource(tx, projectId, ref, { signal });
+    throwIfAborted(signal);
+    classifications[knowledgeSourceRefKey(ref)] = resolved
+      && knowledgeSourceRefKey(resolved.ref) === knowledgeSourceRefKey(ref)
+      ? { status: 'current', reason: 'current' }
+      : { status: 'unavailable', reason: 'missing' };
+  }
+  return classifications;
 }
 
 function statusOf(
@@ -202,19 +257,35 @@ export async function reconcileKnowledgeProject(
     const connections = await listKnowledgeConnections(tx, projectId);
     const notes = await listKnowledgeNotes(tx, projectId);
     const storedCheckpoints = await listKnowledgeStreamCheckpoints(tx, projectId);
+    // Material streams use the material ID as the stream
+    // key. Their checkpoints name authorized passage
+    // versions, not chat sources. Keep them as stored.
+    // The Map loop revalidates passages against the
+    // current scoped policy on every snapshot and commit.
+    const materialStreamKeys = new Set(
+      (await listKnowledgeMaterialScopeStates(tx, projectId)).map((scope) => scope.materialId),
+    );
     const currentSources = await listChatKnowledgeSources(tx, projectId, { signal });
     throwIfAborted(signal);
 
     const messageRefs = collectMessageRefs(cards, connections, notes);
     const classifiedRefs = await classifyKnowledgeMessageRefs(tx, projectId, messageRefs, { signal });
     throwIfAborted(signal);
+    const materialClassifications = await classifyPassageRefs(
+      tx, projectId, collectPassageRefs(cards, connections, notes), signal,
+    );
+    throwIfAborted(signal);
     const byKey = classificationByKey(classifiedRefs);
+    for (const [key, classification] of Object.entries(materialClassifications)) {
+      byKey.set(key, classification);
+    }
 
     const plan = buildKnowledgeReconcilePlan({
       cards,
       connections,
       notes,
       classifiedRefs,
+      materialClassifications,
       checkpointChanges: [],
     });
 
@@ -354,6 +425,7 @@ export async function reconcileKnowledgeProject(
     type CheckpointWrite = Readonly<{ streamKey: string; revision: number; sourceVersions: Record<string, string> }>;
     const checkpointWrites: CheckpointWrite[] = [];
     for (const stored of storedCheckpoints) {
+      if (materialStreamKeys.has(stored.streamKey)) continue;
       const currentBySourceKey = currentByStream.get(stored.streamKey) ?? new Map<string, KnowledgeSource>();
       const requeued = requeue.get(stored.streamKey);
       const nextSourceVersions: Record<string, string> = {};

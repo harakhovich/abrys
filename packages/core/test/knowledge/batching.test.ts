@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { selectNextKnowledgeBatch } from '../../src/knowledge/batching';
+import type { KnowledgePassageSource } from '../../src/knowledge/materialSources';
 import type { KnowledgeSource } from '../../src/knowledge/sources';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -267,6 +268,36 @@ test('a changed version replays from the start and keeps the old whole version u
     ref: { version: 'm1-v2', span: { start: 0, end: 7 } },
   });
   expect(batch?.nextSourceVersions).toEqual({ 'm1': 'm1-v1', 'm1:0:7': 'm1-v2' });
+});
+
+test('selects material passages under the material stream key and resumes parts', () => {
+  const passage: KnowledgePassageSource = {
+    ref: { kind: 'passage', materialId: 'mat-1', version: 'fp-1', page: 1, span: { start: 10, end: 30 } },
+    sourceKey: 'mat-1:1:10:30',
+    streamKey: 'mat-1',
+    text: '0123456789ABCDEFGHIJ',
+    role: 'material',
+    page: 1,
+  };
+  const first = selectNextKnowledgeBatch({ sources: [passage], checkpoints: {}, textBudgetTokens: 2 });
+  expect(first?.streamKey).toBe('mat-1');
+  expect(first?.items[0]).toMatchObject({
+    key: 'mat-1:1:10:30:10:17',
+    ref: { kind: 'passage', materialId: 'mat-1', version: 'fp-1', page: 1, span: { start: 10, end: 17 } },
+    text: '0123456',
+    role: 'material',
+    usage: 'new',
+  });
+  expect(first?.items[0]).not.toHaveProperty('createdAt');
+  expect(first?.nextSourceVersions).toEqual({ 'mat-1:1:10:30:10:17': 'fp-1' });
+  const second = selectNextKnowledgeBatch({
+    sources: [passage], checkpoints: { 'mat-1': first!.nextSourceVersions }, textBudgetTokens: 10,
+  });
+  expect(second?.items.map((item) => item.text)).toEqual(['789ABCDEFGHIJ']);
+  expect(second?.nextSourceVersions['mat-1:1:10:30']).toBe('fp-1');
+  expect(selectNextKnowledgeBatch({
+    sources: [passage], checkpoints: { 'mat-1': second!.nextSourceVersions }, textBudgetTokens: 10,
+  })).toBeNull();
 });
 
 test('does not mutate frozen inputs and rejects a non-positive budget', () => {

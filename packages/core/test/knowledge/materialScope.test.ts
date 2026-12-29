@@ -5,6 +5,7 @@ import type { SqlDriver, SqlValue } from '../../src/db/sqlDriver';
 import {
   buildKnowledgeMaterialReadPolicy,
   getKnowledgeMaterialScope,
+  replaceKnowledgeMaterialSelections,
   saveKnowledgeMaterialSelections,
   setKnowledgeMaterialPageLimit,
   type KnowledgeMaterialSelectionInput,
@@ -163,7 +164,7 @@ test('explicit selections save with current fingerprints and build reads only se
   });
   expect(saved.status).toBe('saved');
   if (saved.status !== 'saved') return;
-  expect(saved.scope.policyRevision).toBe(1);
+  expect(saved.scope.policyRevision).toBe(2);
   expect(saved.scope.selections).toHaveLength(2);
   expect(saved.scope.selections[0]?.version).toBe(await knowledgePageFingerprint('mat-1', 'sha-1', 1, PAGE1));
   expect(saved.scope.selections[1]?.version).toBe(await knowledgePageFingerprint('mat-1', 'sha-1', 2, PAGE2));
@@ -175,7 +176,7 @@ test('explicit selections save with current fingerprints and build reads only se
   });
   expect(built.status).toBe('built');
   if (built.status !== 'built') return;
-  expect(built.policyRevision).toBe(1);
+  expect(built.policyRevision).toBe(2);
   expect(built.policy.materials).toEqual([{
     materialId: 'mat-1',
     maxPage: 2,
@@ -243,14 +244,14 @@ test('narrowing preserves saved selections and stored builds skip above-limit pa
   const narrowed = await setKnowledgeMaterialPageLimit(db, project.id, 'mat-1', 1);
   expect(narrowed.status).toBe('saved');
   if (narrowed.status !== 'saved') return;
-  expect(narrowed.scope.policyRevision).toBe(2);
+  expect(narrowed.scope.policyRevision).toBe(3);
   expect(narrowed.scope.selections).toHaveLength(2);
 
   const counted = countingDb(db);
   const builtNarrow = await buildKnowledgeMaterialReadPolicy(counted.db, project.id, 'mat-1', { kind: 'stored' });
   expect(builtNarrow.status).toBe('built');
   if (builtNarrow.status !== 'built') return;
-  expect(builtNarrow.policyRevision).toBe(2);
+  expect(builtNarrow.policyRevision).toBe(3);
   expect(builtNarrow.policy.materials[0]?.spans.map((span) => span.page)).toEqual([1]);
   expect(counted.pageParams).toEqual([[project.id, 'mat-1', 1]]);
 
@@ -260,7 +261,7 @@ test('narrowing preserves saved selections and stored builds skip above-limit pa
   const expanded = await setKnowledgeMaterialPageLimit(db, project.id, 'mat-1', 2);
   expect(expanded.status).toBe('saved');
   if (expanded.status !== 'saved') return;
-  expect(expanded.scope.policyRevision).toBe(3);
+  expect(expanded.scope.policyRevision).toBe(4);
   const builtWide = await buildKnowledgeMaterialReadPolicy(db, project.id, 'mat-1', { kind: 'stored' });
   expect(builtWide.status).toBe('built');
   if (builtWide.status !== 'built') return;
@@ -429,6 +430,45 @@ test('corrupt material scope payload throws corrupt-data', async () => {
     [project.id, 'material-scope/mat-1', JSON.stringify({ schemaVersion: 1, maxPage: 'wide', selections: [] })],
   );
   await expect(getKnowledgeMaterialScopeState(db, project.id, 'mat-1')).rejects.toBeInstanceOf(KnowledgeCorruptDataError);
+});
+
+test('policy revision advances on selection add, removal, and replacement only', async () => {
+  const db = await testDb();
+  const ctx = testCtx(db);
+  const project = await createProject(ctx, { title: 'Revision' });
+  await addMaterial(db, project.id, 'mat-1', 'sha-1', { 1: PAGE1, 2: PAGE2 });
+  await setKnowledgeMaterialPageLimit(db, project.id, 'mat-1', 2);
+  const first = selectionFor('feature flag incident', 1, PAGE1);
+  const second = selectionFor('late intervention', 2, PAGE2);
+
+  const added = await saveKnowledgeMaterialSelections(db, project.id, 'mat-1', {
+    kind: 'explicit', selections: [first],
+  });
+  expect(added).toMatchObject({ status: 'saved', scope: { policyRevision: 2 } });
+
+  const duplicate = await saveKnowledgeMaterialSelections(db, project.id, 'mat-1', {
+    kind: 'explicit', selections: [first],
+  });
+  expect(duplicate).toMatchObject({ status: 'saved', scope: { policyRevision: 2 } });
+
+  const replaced = await replaceKnowledgeMaterialSelections(db, project.id, 'mat-1', {
+    kind: 'explicit', selections: [second],
+  });
+  expect(replaced.status).toBe('saved');
+  if (replaced.status !== 'saved') return;
+  expect(replaced.scope.policyRevision).toBe(3);
+  expect(replaced.scope.selections).toHaveLength(1);
+  expect(replaced.scope.selections[0]?.page).toBe(2);
+
+  const sameReplace = await replaceKnowledgeMaterialSelections(db, project.id, 'mat-1', {
+    kind: 'explicit', selections: [second],
+  });
+  expect(sameReplace).toMatchObject({ status: 'saved', scope: { policyRevision: 3 } });
+
+  const cleared = await replaceKnowledgeMaterialSelections(db, project.id, 'mat-1', {
+    kind: 'explicit', selections: [],
+  });
+  expect(cleared).toMatchObject({ status: 'saved', scope: { policyRevision: 4, selections: [] } });
 });
 
 test('aborted signals reject before page reads', async () => {

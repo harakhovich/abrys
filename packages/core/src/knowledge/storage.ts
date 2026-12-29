@@ -509,6 +509,18 @@ export async function getKnowledgeStreamCheckpoint(
   };
 }
 
+function decodeMaterialScopeRow(row: StateRow, materialId: string): KnowledgeMaterialScopeState {
+  const { schemaVersion: _schemaVersion, ...content } = parsePayload(
+    row.payload_json,
+    materialScopePayloadSchema,
+  );
+  return {
+    materialId,
+    policyRevision: requireColumnRevision(row.revision, 1),
+    ...content,
+  };
+}
+
 /**
  * Read the persisted material scope for one project.
  * A missing row returns null. The row revision is the
@@ -524,16 +536,32 @@ export async function getKnowledgeMaterialScopeState(
     [projectId, materialScopeStateKey(materialId)],
   );
   const row = rows[0];
-  if (!row) return null;
-  const { schemaVersion: _schemaVersion, ...content } = parsePayload(
-    row.payload_json,
-    materialScopePayloadSchema,
+  return row ? decodeMaterialScopeRow(row, materialId) : null;
+}
+
+/**
+ * List every persisted material scope in one project,
+ * ordered by state key. A missing scope reads as no row.
+ * The row revision is the policy revision.
+ */
+export async function listKnowledgeMaterialScopeStates(
+  db: SqlDriver,
+  projectId: string,
+): Promise<readonly KnowledgeMaterialScopeState[]> {
+  const rows = await db.select<{ state_key: string; revision: unknown; payload_json: unknown }>(
+    `SELECT state_key, revision, payload_json FROM knowledge_state
+      WHERE project_id = $1 AND state_key LIKE 'material-scope/%' ORDER BY state_key ASC`,
+    [projectId],
   );
-  return {
-    materialId,
-    policyRevision: requireColumnRevision(row.revision, 1),
-    ...content,
-  };
+  const states: KnowledgeMaterialScopeState[] = [];
+  for (const row of rows) {
+    if (typeof row.state_key !== 'string' || !row.state_key.startsWith(MATERIAL_SCOPE_STATE_PREFIX)
+      || row.state_key.length <= MATERIAL_SCOPE_STATE_PREFIX.length) {
+      corrupt();
+    }
+    states.push(decodeMaterialScopeRow(row, row.state_key.slice(MATERIAL_SCOPE_STATE_PREFIX.length)));
+  }
+  return states;
 }
 
 export async function writeKnowledgeCard(tx: SqlDriver, projectId: string, card: KnowledgeCard): Promise<void> {

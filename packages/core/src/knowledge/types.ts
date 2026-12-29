@@ -482,10 +482,11 @@ export type KnowledgeMaterialSavedSelection = Readonly<{
  * Persisted read scope for one material in one project.
  *
  * maxPage is the largest page that a read policy may
- * read. policyRevision changes only when maxPage
- * changes. Saved selections stay stored when maxPage
- * narrows. A build reads a saved selection only when
- * its page is within maxPage.
+ * read. policyRevision changes when maxPage changes or
+ * when the effective saved selections change. Saved
+ * selections stay stored when maxPage narrows. A build
+ * reads a saved selection only when its page is within
+ * maxPage.
  */
 export type KnowledgeMaterialScopeState = Readonly<{
   materialId: string;
