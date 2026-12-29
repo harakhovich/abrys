@@ -2,6 +2,7 @@ import type { SqlDriver } from './db/sqlDriver';
 import type { FileStore } from './files/memoryFiles';
 import type { ProviderRegistry } from './llm/registry';
 import type { ContextConfig } from './context/config';
+import type { KnowledgeBuildChatContextFunction } from './knowledge/types';
 
 export interface CoreCtx {
   db: SqlDriver;
@@ -18,6 +19,12 @@ export interface CoreCtx {
    */
   applicationMemoryWritePrompt?: string;
   config?: ContextConfig;
+  /**
+   * Selected Knowledge chat-context builder supplied by the host at
+   * composition. Absent disables Knowledge chat context. Core
+   * never imports a learning engine.
+   */
+  buildKnowledgeChatContext?: KnowledgeBuildChatContextFunction;
   extractPdf?: (bytes: Uint8Array, signal?: AbortSignal) => Promise<import('./materials/parse').PdfExtraction>;
   webSearch?: import('./web/search').WebSearch;
 }

@@ -404,7 +404,8 @@ async function* streamInto(
   };
 
   const temperature = resolved.caps.reasoning ? undefined : resolved.params.temperature;
-  const memoryTools = input.allowMemoryWrites && supported ? createMemoryTools(ctx, assembled.memory, {
+  const memoryTools = input.allowMemoryWrites && supported && !assembled.hasKnowledgeContext
+    ? createMemoryTools(ctx, assembled.memory, {
     expectedProjectId: projectId,
     threadId: input.threadId,
     turnMessageId: input.turnMessageId,

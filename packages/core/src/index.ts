@@ -204,6 +204,7 @@ export { suggestChatTitle } from './chats/chatTitle';
 
 export type {
   KnowledgeBatchSource,
+  KnowledgeBuildChatContextFunction,
   KnowledgeBuildChatContextInput,
   KnowledgeBuildMapInput,
   KnowledgeCard,
@@ -287,6 +288,10 @@ export {
   type KnowledgeNoteStatus,
 } from './knowledge/knowledgeNotes';
 export { getKnowledgeChatOrigin, startKnowledgeDiscussion } from './knowledge/chatOrigin';
+export {
+  loadKnowledgeChatContext,
+  type KnowledgeChatContextLoadInput,
+} from './knowledge/chatContext';
 export {
   getKnowledgeCard,
   getKnowledgeChildren,

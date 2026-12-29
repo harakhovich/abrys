@@ -456,6 +456,9 @@ export type KnowledgeChatContextResult = Readonly<{
   clarificationQuestion?: string;
 }>;
 
+/** The selected engine function that builds chat context for one origin. */
+export type KnowledgeBuildChatContextFunction = KnowledgeEngine['buildChatContext'];
+
 /** The engine contract. It has exactly four named function properties. */
 export type KnowledgeEngine = Readonly<{
   buildMap: (ctx: KnowledgeEngineContext, input: KnowledgeBuildMapInput) => Promise<KnowledgeGraphPatch>;

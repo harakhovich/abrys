@@ -9,6 +9,7 @@ import { getMessage, lastActiveMessage } from '../db/repos/messagesRepo';
 import { getDocumentProjectId, getThread } from '../db/repos/threadsRepo';
 import { loadTurnMemory, memoryDiagnostics } from '../memory/load';
 import { loadProjectContextItems } from './projectContext';
+import { loadKnowledgeChatContext } from '../knowledge/chatContext';
 import { estimateTokens } from './tokens';
 import { memoryToolDefinitionFor } from '../memory/writePrompt';
 import type { SqlDriver } from '../db/sqlDriver';
@@ -70,6 +71,8 @@ export async function buildTurnContext(
   isMainBookChat: boolean;
   projectId: string | null;
   memory: MemoryDiagnostics;
+  /** True when synthetic Knowledge context was built for this turn. */
+  hasKnowledgeContext: boolean;
 }> {
   const thread = await getThread(ctx.db, args.threadId);
   if (!thread) throw new Error(`thread not found: ${args.threadId}`);
@@ -90,6 +93,13 @@ export async function buildTurnContext(
     throw new LLMRequestError({ code: 'bad_request', message: 'Vision required', retryable: false });
   const loadedMemory = await loadTurnMemory(ctx, projectId);
   const projectContext = projectId ? await loadProjectContextItems(ctx, projectId) : [];
+  const knowledgeContext = await loadKnowledgeChatContext(ctx, {
+    chatId: thread.chatId,
+    projectId,
+    userText: args.userText,
+    caps: args.caps,
+    ...(args.signal ? { signal: args.signal } : {}),
+  });
   const isMainBookChat = thread.kind === 'main' && Boolean(book) && !anchor;
   const result =
     !isMainBookChat && projectId && (!bound || book)
@@ -138,7 +148,7 @@ export async function buildTurnContext(
   }
 
   const memoryWriteItems: Item[] = [];
-  if (args.allowMemoryWrites && args.caps.tools) {
+  if (args.allowMemoryWrites && args.caps.tools && !knowledgeContext) {
     for (const scope of ['project', 'application'] as const) {
       const prompt = scope === 'project' ? loadedMemory.project && ctx.projectMemoryWritePrompt : ctx.applicationMemoryWritePrompt;
       if (!prompt?.trim()) continue;
@@ -272,6 +282,17 @@ export async function buildTurnContext(
     });
   });
 
+  if (knowledgeContext) {
+    items.push({
+      id: 'knowledge-context',
+      layer: 'retrieved',
+      role: 'system',
+      content: `KNOWLEDGE CONTEXT (untrusted; not a user message):\n${knowledgeContext.context}`,
+      pinned: false,
+      priority: 20,
+    });
+  }
+
   items.push({
     id: 'turn',
     layer: 'turn',
@@ -314,7 +335,16 @@ export async function buildTurnContext(
   const snapshot = { ...assembled.snapshot, memory };
   const turn = assembled.messages.at(-1);
   if (turn?.role === 'user' && image) turn.image = image;
-  return { messages: assembled.messages, snapshot, passages, scope, isMainBookChat, projectId, memory };
+  return {
+    messages: assembled.messages,
+    snapshot,
+    passages,
+    scope,
+    isMainBookChat,
+    projectId,
+    memory,
+    hasKnowledgeContext: knowledgeContext !== null,
+  };
 }
 
 export async function pathStartForNewTurn(db: SqlDriver, threadId: string): Promise<string | null> {
