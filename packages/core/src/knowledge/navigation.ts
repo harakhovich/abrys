@@ -3,7 +3,7 @@ import type { MessageRole } from '../domain/types';
 import { classifyKnowledgeMessageRef, classifyKnowledgeMessageRefs } from './sourceState';
 import { classifyKnowledgePassageRefs, resolveKnowledgeScopedSource } from './scopedSources';
 import { resolveKnowledgeMessage } from './sources';
-import { listKnowledgeCards, listKnowledgeConnections } from './storage';
+import { listKnowledgeCards, listKnowledgeConnections, listKnowledgeConnectionFeedback, knowledgeConnectionFeedbackKey } from './storage';
 import {
   collectKnowledgeVisibilityRefs,
   knowledgeVisibilityStatusByKey,
@@ -270,10 +270,14 @@ export async function loadVisibleGraph(
   db: SqlDriver,
   projectId: string,
   signal: AbortSignal | undefined,
+  connectionFilter: 'active' | 'suppressed' = 'active',
 ): Promise<KnowledgeVisibleGraph> {
   throwIfAborted(signal);
   const cards = await listKnowledgeCards(db, projectId);
-  const connections = await listKnowledgeConnections(db, projectId);
+  const feedback = await listKnowledgeConnectionFeedback(db, projectId);
+  const connections = (await listKnowledgeConnections(db, projectId)).filter(
+    (connection) => feedback.has(knowledgeConnectionFeedbackKey(connection)) === (connectionFilter === 'suppressed'),
+  );
   throwIfAborted(signal);
   const allRefs = collectKnowledgeVisibilityRefs(cards, connections);
   const classified = [

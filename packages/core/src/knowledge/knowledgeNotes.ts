@@ -25,7 +25,7 @@ import {
   getKnowledgeNote,
   getKnowledgeNoteEvidence,
   listKnowledgeCards,
-  listKnowledgeConnections,
+  listActiveKnowledgeConnections,
   writeKnowledgeNote,
   writeKnowledgeNoteEvidence,
 } from './storage';
@@ -431,7 +431,7 @@ export async function getKnowledgeNotes(
   const snapshot = await db.transaction(async (tx) => {
     throwIfAborted(signal);
     const cards = await listKnowledgeCards(tx, projectId);
-    const connections = await listKnowledgeConnections(tx, projectId);
+    const connections = await listActiveKnowledgeConnections(tx, projectId);
     const note = await getKnowledgeNote(tx, projectId, scope);
     throwIfAborted(signal);
     if (!note) {
@@ -544,7 +544,10 @@ export async function getKnowledgeNotes(
     }
     for (const connectionId of Object.keys(section.connections)) {
       const connection = dependencyConnectionById.get(connectionId);
-      if (!connection) continue;
+      if (!connection) {
+        dependencyLostAccess = true;
+        continue;
+      }
       for (const ref of connection.fromSources) inspectDependencyRef(ref);
       for (const ref of connection.toSources) inspectDependencyRef(ref);
     }
@@ -581,7 +584,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
       throwIfAborted(signal);
       const graph = await getKnowledgeGraphState(tx, projectId);
       const cards = await listKnowledgeCards(tx, projectId);
-      const connections = await listKnowledgeConnections(tx, projectId);
+      const connections = await listActiveKnowledgeConnections(tx, projectId);
       const note = await getKnowledgeNote(tx, projectId, scope);
       throwIfAborted(signal);
       return { graphRevision: graph.revision, cards, connections, note };
@@ -752,7 +755,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
       const graph = await getKnowledgeGraphState(tx, projectId);
       if (graph.revision !== snapshot.graphRevision) return { status: 'conflict' as const };
       const currentCards = await listKnowledgeCards(tx, projectId);
-      const currentConnections = await listKnowledgeConnections(tx, projectId);
+      const currentConnections = await listActiveKnowledgeConnections(tx, projectId);
       const currentNote = await getKnowledgeNote(tx, projectId, scope);
       if ((currentNote?.revision ?? null) !== (previous?.revision ?? null)) return { status: 'conflict' as const };
       const currentScoped = scopedGraph(currentCards, currentConnections, scope);

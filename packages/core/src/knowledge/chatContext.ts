@@ -13,7 +13,7 @@ import {
   loadKnowledgeMaterialPolicies,
 } from './scopedSources';
 import { knowledgeSourceRefKey } from './sourceState';
-import { listKnowledgeCards, listKnowledgeConnections } from './storage';
+import { listKnowledgeCards, listActiveKnowledgeConnections } from './storage';
 import type {
   KnowledgeBuildChatContextInput,
   KnowledgeChatContextOrigin,
@@ -144,7 +144,7 @@ export async function loadKnowledgeChatContext(
     const origin = stored.origin;
     const snapshot = await ctx.db.transaction(async (tx) => ({
       cards: await listKnowledgeCards(tx, projectId),
-      connections: await listKnowledgeConnections(tx, projectId),
+      connections: await listActiveKnowledgeConnections(tx, projectId),
     }));
     throwIfAborted(signal);
     const materialPolicies = await loadKnowledgeMaterialPolicies(ctx.db, projectId, { signal });

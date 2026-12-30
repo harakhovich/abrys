@@ -242,7 +242,7 @@ function normalizeLabel(label: string): string {
   return label.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function connectionKey(
+export function connectionKey(
   connection: Pick<KnowledgeConnection, 'fromId' | 'toId' | 'directed' | 'label' | 'origin'>,
 ): string {
   const endpoints = connection.directed

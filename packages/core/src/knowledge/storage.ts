@@ -1,3 +1,4 @@
+import { connectionKey } from './graph';
 import { z } from 'zod';
 import type { SqlDriver } from '../db/sqlDriver';
 import { knowledgeSourceRefKey } from './sourceState';
@@ -442,6 +443,53 @@ export async function listKnowledgeConnections(
     [projectId],
   );
   return rows.map(decodeConnectionRow);
+}
+
+const CONNECTION_FEEDBACK_PREFIX = 'connection-feedback/';
+
+export function knowledgeConnectionFeedbackKey(connection: KnowledgeConnection): string {
+  return CONNECTION_FEEDBACK_PREFIX + connectionKey(connection);
+}
+
+export async function listKnowledgeConnectionFeedback(db: SqlDriver, projectId: string): Promise<ReadonlySet<string>> {
+  const rows = await db.select<{ state_key: string }>(
+    'SELECT state_key FROM knowledge_state WHERE project_id = $1 AND state_key LIKE $2',
+    [projectId, CONNECTION_FEEDBACK_PREFIX + '%'],
+  );
+  return new Set(rows.map((row) => row.state_key));
+}
+
+export async function listActiveKnowledgeConnections(db: SqlDriver, projectId: string): Promise<readonly KnowledgeConnection[]> {
+  const connections = await listKnowledgeConnections(db, projectId);
+  const feedback = await listKnowledgeConnectionFeedback(db, projectId);
+  return connections.filter((connection) => !feedback.has(knowledgeConnectionFeedbackKey(connection)));
+}
+
+export async function setKnowledgeConnectionSuppressed(
+  db: SqlDriver,
+  projectId: string,
+  connectionId: string,
+  suppressed: boolean,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const connections = await listKnowledgeConnections(tx, projectId);
+    const connection = connections.find(({ id }) => id === connectionId);
+    if (!connection) return false;
+    const key = knowledgeConnectionFeedbackKey(connection);
+    const feedback = await listKnowledgeConnectionFeedback(tx, projectId);
+    if (feedback.has(key) === suppressed) return true;
+    if (suppressed) {
+      await tx.execute(
+        'INSERT INTO knowledge_state (project_id, state_key, revision, payload_json) VALUES ($1, $2, 1, $3)',
+        [projectId, key, JSON.stringify({ schemaVersion: 1 })],
+      );
+    } else {
+      await tx.execute('DELETE FROM knowledge_state WHERE project_id = $1 AND state_key = $2', [projectId, key]);
+    }
+    const graph = await getKnowledgeGraphState(tx, projectId);
+    await writeKnowledgeGraphState(tx, projectId, { revision: graph.revision + 1 });
+    return true;
+  });
 }
 
 function parseScopeKey(scopeKey: unknown): KnowledgeScope {

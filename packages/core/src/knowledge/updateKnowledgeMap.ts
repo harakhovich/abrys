@@ -23,6 +23,8 @@ import {
   getKnowledgeStreamCheckpoint,
   listKnowledgeCards,
   listKnowledgeConnections,
+  listKnowledgeConnectionFeedback,
+  knowledgeConnectionFeedbackKey,
 } from './storage';
 import type {
   KnowledgeBatchSource,
@@ -92,6 +94,7 @@ type Snapshot = Readonly<{
   sources: readonly KnowledgeBatchableSource[];
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
+  feedback: ReadonlySet<string>;
   graphRevision: number;
   streamRevisions: ReadonlyMap<string, number>;
   batch: KnowledgeBatch;
@@ -176,6 +179,7 @@ async function loadSnapshot(
     const graph = await getKnowledgeGraphState(tx, projectId);
     const cards = await listKnowledgeCards(tx, projectId);
     const connections = await listKnowledgeConnections(tx, projectId);
+    const feedback = await listKnowledgeConnectionFeedback(tx, projectId);
     const checkpoints: Record<string, Readonly<Record<string, string>>> = {};
     const streamRevisions = new Map<string, number>();
     for (const streamKey of streamKeys) {
@@ -188,6 +192,7 @@ async function loadSnapshot(
       graphRevision: graph.revision,
       cards,
       connections,
+      feedback,
       checkpoints,
       streamRevisions,
       projectContext: context && context.contextEnabled ? context.instructions : '',
@@ -200,6 +205,7 @@ async function loadSnapshot(
     sources,
     cards: state.cards,
     connections: state.connections,
+    feedback: state.feedback,
     graphRevision: state.graphRevision,
     streamRevisions: state.streamRevisions,
     batch,
@@ -291,7 +297,7 @@ async function attemptOnce(
       projectId,
       signal,
       budgets,
-      snapshot: { cards: snapshot.cards, connections: snapshot.connections },
+      snapshot: { cards: snapshot.cards, connections: snapshot.connections.filter((connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection))) },
       run,
     }),
     complete,
@@ -356,7 +362,9 @@ async function attemptOnce(
       expectedStreamRevision: snapshot.streamRevisions.get(streamKey) ?? 0,
       nextSourceVersions: snapshot.batch.nextSourceVersions,
       changedCards: applied.changedCards,
-      changedConnections: applied.changedConnections,
+      changedConnections: applied.changedConnections.filter(
+        (connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection)),
+      ),
     },
     async (tx) => {
       throwIfAborted(signal);

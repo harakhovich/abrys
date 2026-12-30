@@ -345,3 +345,6 @@ export {
   type KnowledgeNotePublicationInput,
   type KnowledgeNotePublicationResult,
 } from './knowledge/notePlan';
+
+export { setKnowledgeConnectionSuppressed } from './knowledge/storage';
+export { loadVisibleGraph } from './knowledge/navigation';

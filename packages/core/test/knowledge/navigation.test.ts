@@ -8,6 +8,8 @@ import {
   getKnowledgeMapOverview,
   getKnowledgeSourcePreview,
   searchKnowledgeCards,
+  setKnowledgeConnectionSuppressed,
+  loadVisibleGraph,
   type KnowledgeCard,
   type KnowledgeConnection,
   type KnowledgeSourceRef,
@@ -21,6 +23,7 @@ import {
   getKnowledgeCard as storageGetKnowledgeCard,
   writeKnowledgeCard,
   writeKnowledgeConnection,
+  listKnowledgeConnections,
 } from '../../src/knowledge/storage';
 import { testCtx, testDb } from '../helpers';
 import {
@@ -846,4 +849,19 @@ test('cursors are validated by scope and scope key', async () => {
   await expect(getKnowledgeMapOverview(s.db, s.projectId, { limit: 0 })).rejects.toThrow(
     'Knowledge navigation page limit is invalid.',
   );
+});
+
+test('connection feedback survives reads and restores the original connection', async () => {
+  const { db, projectId, foreignProjectId } = await setup();
+  const original = (await listKnowledgeConnections(db, projectId)).find(({ id }) => id === 'link-a');
+  expect(original).toBeDefined();
+  expect(await setKnowledgeConnectionSuppressed(db, foreignProjectId, 'link-a', true)).toBe(false);
+  expect(await setKnowledgeConnectionSuppressed(db, projectId, 'link-a', true)).toBe(true);
+  const reopened = await loadVisibleGraph(db, projectId, undefined);
+  expect(reopened.connectionById.has('link-a')).toBe(false);
+  expect(reopened.connectionById.has('link-b')).toBe(true);
+  const hidden = await loadVisibleGraph(db, projectId, undefined, 'suppressed');
+  expect(hidden.connectionById.get('link-a')).toEqual(original);
+  expect(await setKnowledgeConnectionSuppressed(db, projectId, 'link-a', false)).toBe(true);
+  expect((await loadVisibleGraph(db, projectId, undefined)).connectionById.get('link-a')).toEqual(original);
 });
