@@ -1,7 +1,6 @@
 import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
-import { resolveKnowledgeScopedSource } from './scopedSources';
-import { resolveKnowledgeMessage } from './sources';
+import { classifyKnowledgePassageRefs, resolveKnowledgeScopedSource } from './scopedSources';
 import { createKnowledgeSourceCatalog, type KnowledgeSourceCatalog, type KnowledgeCatalogSource } from './sourceCatalog';
 import {
   classifyKnowledgeMessageRefs,
@@ -34,9 +33,11 @@ import type {
  *
  * One run owns one source catalog and one set of budgets.
  * The caller supplies a project scoped snapshot of cards
- * and connections. Reads resolve stored message references
- * against the current project. Reads expose handles only.
- * They never expose stored source locators.
+ * and connections. Reads resolve stored message and
+ * passage references against the current project. A
+ * passage resolves only through its stored material
+ * policy. Reads expose handles only. They never expose
+ * stored source locators.
  *
  * A discussion view requires every source of the discussion.
  * A connection view requires every stored source on both
@@ -242,8 +243,8 @@ export async function checkKnowledgeModelSourcesCurrent(
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
   for (const ref of refs) {
-    if (ref.kind !== 'message') return false;
-    const resolved = await resolveKnowledgeMessage(db, projectId, ref, { signal });
+    signal?.throwIfAborted();
+    const resolved = await resolveKnowledgeScopedSource(db, projectId, ref, { signal });
     if (!resolved) return false;
   }
   return true;
@@ -258,12 +259,21 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
     if (!visibleGraphPromise) {
       visibleGraphPromise = (async (): Promise<KnowledgeVisibleGraph> => {
         throwIfAborted(signal);
-        const classified = await classifyKnowledgeMessageRefs(
-          db,
-          projectId,
-          collectKnowledgeVisibilityRefs(snapshot.cards, snapshot.connections),
-          { signal },
-        );
+        const allRefs = collectKnowledgeVisibilityRefs(snapshot.cards, snapshot.connections);
+        const classified = [
+          ...await classifyKnowledgeMessageRefs(
+            db,
+            projectId,
+            allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
+            { signal },
+          ),
+          ...await classifyKnowledgePassageRefs(
+            db,
+            projectId,
+            allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage'),
+            { signal },
+          ),
+        ];
         throwIfAborted(signal);
         return projectKnowledgeVisibility(
           snapshot.cards,

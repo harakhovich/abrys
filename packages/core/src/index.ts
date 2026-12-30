@@ -285,6 +285,7 @@ export {
 } from './knowledge/materialScope';
 export {
   checkKnowledgeScopedSourcesCurrent,
+  classifyKnowledgePassageRefs,
   loadKnowledgeAuthorizedPassages,
   loadKnowledgeMaterialPolicies,
   resolveKnowledgeScopedSource,

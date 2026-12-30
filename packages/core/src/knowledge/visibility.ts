@@ -24,8 +24,9 @@ import type {
  * as a whole. Title, description, and aliases have no
  * field level provenance. A current discussion cannot
  * prove those fields are safe. A hidden card hides every
- * incident connection. A passage reference has no
- * classification in this slice, so it hides its card.
+ * incident connection. Callers classify passage
+ * references through the stored material policy. A
+ * passage with no classification hides its card.
  *
  * A summary source loss withholds only the summary. The
  * card stays visible. Superseded only sources keep the
@@ -50,7 +51,6 @@ function sourceStatus(
   ref: KnowledgeSourceRef,
   statusByKey: ReadonlyMap<string, KnowledgeSourceStateStatus>,
 ): KnowledgeSourceStateStatus {
-  if (ref.kind !== 'message') return 'unavailable';
   return statusByKey.get(knowledgeSourceRefKey(ref)) ?? 'unavailable';
 }
 
@@ -151,10 +151,10 @@ function projectCard(
 }
 
 /**
- * Collect distinct message references that need
- * classification, in first occurrence order. Passage
- * references need no classification. They hide their
- * card by default.
+ * Collect distinct source references that need
+ * classification, in first occurrence order. Callers
+ * classify message references and passage references
+ * through their own scoped resolvers.
  */
 export function collectKnowledgeVisibilityRefs(
   cards: readonly KnowledgeCard[],
@@ -163,7 +163,6 @@ export function collectKnowledgeVisibilityRefs(
   const seen = new Set<string>();
   const refs: KnowledgeSourceRef[] = [];
   const add = (ref: KnowledgeSourceRef): void => {
-    if (ref.kind !== 'message') return;
     const key = knowledgeSourceRefKey(ref);
     if (seen.has(key)) return;
     seen.add(key);

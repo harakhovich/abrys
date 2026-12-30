@@ -1,6 +1,7 @@
 import type { SqlDriver } from '../db/sqlDriver';
 import type { MessageRole } from '../domain/types';
 import { classifyKnowledgeMessageRef, classifyKnowledgeMessageRefs } from './sourceState';
+import { classifyKnowledgePassageRefs, resolveKnowledgeScopedSource } from './scopedSources';
 import { resolveKnowledgeMessage } from './sources';
 import { listKnowledgeCards, listKnowledgeConnections } from './storage';
 import {
@@ -34,17 +35,18 @@ import type {
  * the card stale. A discussion source that is
  * unavailable, or has no classification, hides the
  * whole card and every incident connection. A
- * passage source has no classification in this slice,
- * so it hides its card. A summary source loss
- * withholds only the summary. A visible descendant
- * of a hidden parent is reparented to the nearest
- * visible ancestor in the projection. No read
- * exposes a hidden card title, description, alias,
- * discussion, summary, or neighbor title, and no
- * read mutates stored rows to enforce this rule.
+ * passage source is current only through the stored
+ * material policy and current page fingerprint. A
+ * narrowed or replaced policy hides its card. A
+ * summary source loss withholds only the summary. A
+ * visible descendant of a hidden parent is reparented
+ * to the nearest visible ancestor in the projection.
+ * No read exposes a hidden card title, description,
+ * alias, discussion, summary, or neighbor title, and
+ * no read mutates stored rows to enforce this rule.
  *
- * Material source preview returns unavailable until
- * the scoped material adapter in T19 exists.
+ * A material source preview resolves only through
+ * the stored material policy for its material.
  *
  * Pages use stable ID order. A cursor names one read
  * scope and one scope key. A cursor from another
@@ -96,7 +98,7 @@ export type KnowledgeSourcePreview =
       status: 'available';
       ref: KnowledgeSourceRef;
       text: string;
-      role: MessageRole;
+      role: MessageRole | 'material';
     }>
   | Readonly<{ status: 'superseded' }>
   | Readonly<{ status: 'unavailable' }>;
@@ -273,12 +275,21 @@ export async function loadVisibleGraph(
   const cards = await listKnowledgeCards(db, projectId);
   const connections = await listKnowledgeConnections(db, projectId);
   throwIfAborted(signal);
-  const classified = await classifyKnowledgeMessageRefs(
-    db,
-    projectId,
-    collectKnowledgeVisibilityRefs(cards, connections),
-    { signal },
-  );
+  const allRefs = collectKnowledgeVisibilityRefs(cards, connections);
+  const classified = [
+    ...await classifyKnowledgeMessageRefs(
+      db,
+      projectId,
+      allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
+      { signal },
+    ),
+    ...await classifyKnowledgePassageRefs(
+      db,
+      projectId,
+      allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage'),
+      { signal },
+    ),
+  ];
   throwIfAborted(signal);
   return projectKnowledgeVisibility(cards, connections, knowledgeVisibilityStatusByKey(classified));
 }
@@ -450,11 +461,27 @@ export async function getKnowledgeSourcePreview(
 ): Promise<KnowledgeSourcePreview> {
   requireDb(db);
   requireProjectId(projectId);
-  if (!ref || typeof ref !== 'object' || ref.kind !== 'message') {
+  if (!ref || typeof ref !== 'object') {
     return { status: 'unavailable' };
   }
   const signal = options?.signal;
   throwIfAborted(signal);
+  if (ref.kind === 'passage') {
+    const resolved = await resolveKnowledgeScopedSource(db, projectId, ref, { signal });
+    throwIfAborted(signal);
+    if (resolved && resolved.ref.kind === 'passage') {
+      return {
+        status: 'available',
+        ref: copySourceRef(resolved.ref),
+        text: resolved.text,
+        role: 'material',
+      };
+    }
+    return { status: 'unavailable' };
+  }
+  if (ref.kind !== 'message') {
+    return { status: 'unavailable' };
+  }
   const resolved = await resolveKnowledgeMessage(db, projectId, ref, { signal });
   throwIfAborted(signal);
   if (resolved) {

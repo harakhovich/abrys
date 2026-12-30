@@ -9,6 +9,7 @@ import {
   type KnowledgePassageSource,
 } from './materialSources';
 import { resolveKnowledgeMessage, type KnowledgeSource, type KnowledgeSourceOptions } from './sources';
+import { knowledgeSourceRefKey, type KnowledgeClassifiedSourceRef } from './sourceState';
 import { listKnowledgeMaterialScopeStates } from './storage';
 import type { KnowledgeSourceRef } from './types';
 
@@ -101,6 +102,50 @@ export async function loadKnowledgeAuthorizedPassages(
     passages.push(...await listAuthorizedKnowledgePassages(db, projectId, entry.policy, options));
   }
   return { policies, passages };
+}
+
+/**
+ * Classify distinct passage locators in one project.
+ * A passage is current only when the typed scoped
+ * resolver accepts the exact locator through a fresh
+ * stored policy. Every other passage is unavailable.
+ * Message locators are omitted. Input order is kept
+ * for the first occurrence of each distinct locator.
+ */
+export async function classifyKnowledgePassageRefs(
+  db: SqlDriver,
+  projectId: string,
+  refs: readonly KnowledgeSourceRef[],
+  options?: KnowledgeSourceOptions,
+): Promise<readonly KnowledgeClassifiedSourceRef[]> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
+  if (!Array.isArray(refs)) throw new Error('Knowledge source refs are required.');
+  const seen = new Set<string>();
+  const distinct: Extract<KnowledgeSourceRef, { kind: 'passage' }>[] = [];
+  for (const ref of refs) {
+    if (!ref || typeof ref !== 'object' || ref.kind !== 'passage') continue;
+    let key: string;
+    try {
+      key = knowledgeSourceRefKey(ref);
+    } catch {
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    distinct.push(ref);
+  }
+  const classified: KnowledgeClassifiedSourceRef[] = [];
+  for (const ref of distinct) {
+    throwIfAborted(signal);
+    const resolved = await resolveKnowledgeScopedSource(db, projectId, ref, { signal });
+    throwIfAborted(signal);
+    const current = resolved !== null && knowledgeSourceRefKey(resolved.ref) === knowledgeSourceRefKey(ref);
+    classified.push(current
+      ? { ref, status: 'current', reason: 'current' }
+      : { ref, status: 'unavailable', reason: 'missing' });
+  }
+  return classified;
 }
 
 /**
