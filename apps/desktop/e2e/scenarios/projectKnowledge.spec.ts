@@ -34,7 +34,7 @@ test('build a project map and publish notes from a saved conversation', async ({
   await tabs.getByRole('tab', { name: 'Notes', exact: true }).click();
   await expect(tabs.getByRole('tab', { name: 'Notes', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.getByRole('tab', { name: 'Map', exact: true })).toHaveAttribute('aria-selected', 'false');
-  await page.getByRole('region', { name: 'Knowledge notes' }).getByRole('button', { name: 'Refresh notes' }).click();
+  await page.getByTestId('project-knowledge-update').click();
   const note = page.getByRole('region', { name: 'Knowledge notes' });
   await expect(note).toContainText('I asked a colleague to take over the release.');
   await note.getByRole('button', { name: 'Source 1', exact: true }).click();

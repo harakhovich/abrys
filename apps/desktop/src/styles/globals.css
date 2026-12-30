@@ -226,14 +226,21 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
 .dialog-form { display: flex; flex-direction: column; gap: 16px; }
 .dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .dialog-actions > .muted { margin-right: auto; }
-.project-page { flex: 1; min-height: 0; overflow: auto; padding: 36px 32px 64px; }
-.project-shell { width: min(880px, 100%); margin: 0 auto; }
-.project-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.project-view { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+.project-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: 0 0 auto; min-height: 48px; margin: 0; padding: 12px 24px 0; }
+.project-tab-row { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; padding: 0 24px; border-bottom: 1px solid var(--border-subtle); }
+.project-tab-row .project-tabs { margin-bottom: 0; padding: 0; }
+.project-tab-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; margin-left: auto; }
+.project-view-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.project-view-body[data-project-tab='map'], .project-view-body[data-project-tab='notes'] { overflow: hidden; }
+.project-view-scroll { flex: 1; min-height: 0; overflow: auto; }
+.project-content-column { width: 100%; max-width: 840px; margin: 0 auto; padding: 24px; }
+.project-view-status { margin: 0; padding: 24px; }
 .project-identity { display: flex; align-items: center; min-width: 0; gap: 12px; }
 .project-identity h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-options { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
 .project-context-textarea { width: 100%; min-height: 140px; }
-.project-page .composer-wrap { width: 100%; padding: 0; margin-bottom: 20px; }
+.project-content-column .composer-wrap { width: 100%; padding: 0; margin-bottom: 20px; }
 .project-overflow-select {
   appearance: none;
   width: 28px;
@@ -253,6 +260,8 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
 .project-workspace-tabs a { display: inline-flex; align-items: center; text-decoration: none; }
 .project-tabs button:hover, .project-workspace-tabs a:hover { background: var(--bg-hover); }
 .project-tabs button[aria-selected='true'], .project-workspace-tabs a[aria-selected='true'] { color: var(--fg-primary); background: var(--bg-selected); font-weight: 500; }
+/* Keep every project tab the same width when the selection changes. */
+.project-workspace-tabs a { font-weight: 500; }
 .project-panel { display: flex; flex-direction: column; gap: 16px; }
 .project-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }.project-section-heading h2 { font-size: 18px; font-weight: 500; }
 .project-empty { padding: 32px 16px; border: 1px dashed var(--border-subtle); border-radius: 12px; text-align: center; color: var(--fg-muted); font-size: 14px; }
@@ -325,7 +334,9 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
 .render-error { border: 1px dashed var(--danger); border-radius: var(--radius-md); padding: var(--space-3); }
 .anchor-mark { background: var(--anchor-highlight); }
 @media (max-width: 800px) {
-  .project-page { padding: 60px 16px 32px; }
+  .project-heading { padding: 12px 16px 0; }
+  .project-tab-row { padding: 0 16px; }
+  .project-content-column { padding: 16px; }
   .project-section-heading { flex-wrap: wrap; }
   .shell { --sidebar-panel-width: min(var(--sidebar-w), 86vw); }
   .shell[data-sidebar-open='false'] > .main .chat:not(.thread-panel) > .topbar {

@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { useSession } from '../../session';
 
 const tabs = ['chats', 'materials', 'map', 'notes'] as const;
-type ProjectTab = (typeof tabs)[number];
+export type ProjectTab = (typeof tabs)[number];
 
 export function ProjectTabs({ projectId, title, active }: {
   projectId: string;
@@ -38,7 +38,9 @@ export function ProjectTabs({ projectId, title, active }: {
             const next = Object.hasOwn(targets, event.key) ? targets[event.key] : undefined;
             if (next) {
               event.preventDefault();
-              document.getElementById(`project-tab-${next}`)?.focus();
+              const target = document.getElementById(`project-tab-${next}`);
+              target?.focus();
+              target?.click();
             }
           }}
         >

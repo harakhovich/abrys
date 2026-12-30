@@ -4,8 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { KnowledgeErrorCode, KnowledgeScope, KnowledgeSourceRef } from '@abrys/core';
 import { knowledgeFor } from '../../app';
 import { useSession } from '../../session';
-import { ProjectHeader } from '../projects/ProjectHeader';
-import { ProjectTabs } from '../projects/ProjectTabs';
+import { ProjectShell } from '../projects/ProjectShell';
 import { Button } from '../ui/button';
 import { KnowledgeMap } from './KnowledgeMap';
 import { KnowledgeNotes } from './KnowledgeNotes';
@@ -130,39 +129,50 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
       });
     }
   };
-  if (project.isPending || graph.isPending || (scope && notes.isPending)) {
-    return <p role="status">{t('project.loading')}</p>;
+  const active = scope ? 'notes' : 'map';
+  const updateLabel = scope ? t('knowledgeNotes.refresh') : t('knowledgeActions.update');
+  if (project.isPending) {
+    return <main className="project-view">
+      <p className="project-view-status" role="status">{t('project.loading')}</p>
+    </main>;
   }
-  if (!project.data || !graph.data || (scope && notes.isError)) {
-    return <p role="alert">{t('error.generic')}</p>;
+  if (project.isError || !project.data) {
+    return <main className="project-view">
+      <p className="project-view-status" role="alert">{t('error.generic')}</p>
+    </main>;
+  }
+  const current = project.data;
+  if (graph.isPending || !graph.data || (scope && (notes.isPending || notes.isError))) {
+    return (
+      <ProjectShell current={current} active={active}>
+        {graph.isError || (scope && notes.isError)
+          ? <p className="project-view-status" role="alert">{t('error.generic')}</p>
+          : <p className="project-view-status" role="status">{t('project.loading')}</p>}
+      </ProjectShell>
+    );
   }
   const graphData = graph.data;
   const resolveSource = (ref: KnowledgeSourceRef): KnowledgeSourceResolution =>
     sources.data?.get(sourceKey(ref)) ?? { status: 'unavailable' };
   const title = scope?.kind === 'card' ? graphData.cardById.get(scope.cardId)?.title : undefined;
-  const updateLabel = scope ? t('knowledgeNotes.refresh') : t('knowledgeActions.update');
-  return (
-    <main className="project-knowledge-board">
-      <ProjectHeader current={project.data} />
-      <div className="knowledge-project-tab-row">
-        <ProjectTabs projectId={projectId} title={project.data.title} active={scope ? 'notes' : 'map'} />
-        <div className="knowledge-project-actions">
-          {!scope && graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
-            <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
-            <div className="knowledge-board-hidden-content">
-              {graphData.suppressed.map((edge) => <div key={edge.id}>
-                {graphData.cardById.get(edge.fromId)?.title} · {edge.label} · {graphData.cardById.get(edge.toId)?.title}
-                <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: edge.id, suppressed: false })}>{t('knowledgeActions.restore')}</Button>
-              </div>)}
-            </div>
-          </details>}
-          {generation.isPending
-            ? <Button variant="ghost" size="action" onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>
-            : !scope && <Button variant="secondary" size="action" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
-              <span aria-hidden="true">↻</span> {t('knowledgeActions.updateShort')}
-            </Button>}
-        </div>
+  const actions = <>
+    {!scope && graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
+      <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
+      <div className="knowledge-board-hidden-content">
+        {graphData.suppressed.map((edge) => <div key={edge.id}>
+          {graphData.cardById.get(edge.fromId)?.title} · {edge.label} · {graphData.cardById.get(edge.toId)?.title}
+          <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: edge.id, suppressed: false })}>{t('knowledgeActions.restore')}</Button>
+        </div>)}
       </div>
+    </details>}
+    {generation.isPending
+      ? <Button variant="ghost" size="action" data-testid="project-knowledge-cancel" onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>
+      : <Button variant="secondary" size="action" data-testid="project-knowledge-update" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
+        <span aria-hidden="true">↻</span> {t('knowledgeActions.updateShort')}
+      </Button>}
+  </>;
+  return (
+    <ProjectShell current={current} active={active} actions={actions}>
       <div className="knowledge-project-panel" role="tabpanel"
         id={scope ? 'project-panel-notes' : 'project-panel-map'}
         aria-labelledby={scope ? 'project-tab-notes' : 'project-tab-map'}>
@@ -175,7 +185,8 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
               projectId={projectId} scope={scope} note={note}
               freshness={notes.data?.status ?? 'missing'}
               staleSectionIds={notes.data?.status === 'stale' ? notes.data.staleSectionIds : []}
-              scopeTitle={scope.kind === 'project' ? project.data.title : title} refreshing={generation.isPending} refreshErrorCode={error}
+              scopeTitle={scope.kind === 'project' ? current.title : title} refreshing={generation.isPending} refreshErrorCode={error}
+              hideRefreshAction
               onRefresh={() => generation.mutate(null)}
               returnLink={scope.kind === 'card' ? <Link to="/projects/$projectId/notes" params={{ projectId }}>{t('knowledgeNotes.backToProject')}</Link> : undefined}
               renderSectionAction={scope.kind === 'project' ? (section) => {
@@ -226,6 +237,6 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
           />
         )}
       </div>
-    </main>
+    </ProjectShell>
   );
 }
