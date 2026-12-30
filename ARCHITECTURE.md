@@ -33,6 +33,12 @@ This distribution of responsibilities applies within existing modules. A simple 
 - A build can customize product identity, styling, and prompts at build time. Learning is the first default vertical in `verticals/learning/`.
 - A separate UI connects via domain operations. Changing transport preserves error, cancellation, and streaming behavior. For example, a local client may return an undo-delete action while a remote client binds the same action to a server ID.
 
+## Project Knowledge
+
+The desktop and browser hosts bind the selected engine in `apps/desktop/src/app.ts`. Views call project operations. Core selects sources, verifies their scope, validates engine output, and writes each publication in one transaction. The engine receives bounded reads and a completion function. It has no database or provider dependency.
+
+Core stores material evidence used to produce graph records, summaries, and note sections. It verifies the evidence before publication and checks its visibility on read. Connection feedback changes the graph revision so a completion started before the change cannot overwrite it.
+
 ## Change Verification
 
 Verify pure rules against data, application scenarios through public operations with a test DB, adapters at the boundary, and UI through observable behavior. When adding a new implementation of an existing contract, replay the same scenarios. Before finishing, run the architectural self-check from [AGENTS.md](AGENTS.md).

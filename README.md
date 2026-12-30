@@ -139,6 +139,14 @@ bun run dev                          # Tauri desktop; first Rust build takes a f
 
 Run `bun run dev` or `tauri:mlx dev` to open the desktop app as **Abrys-dev**.
 
+### Project Knowledge Map and Notes
+
+Open a project and select **Knowledge map**. Abrys processes new conversations when the map opens. Select **Update map** to check for more changes. Select a card to view evidence, refresh its summary, open its notes, or start a discussion. Select **Knowledge notes** for the project notes and use **Refresh notes** to publish an update.
+
+To use material excerpts, open a material and set its last allowed page under **Knowledge map access**. Select text in the reader, then select **Allow selected text**. A page limit alone gives Knowledge no access to the page text. You can lower the limit or clear the saved selections at any time.
+
+See the [design and acceptance results](docs/design/Projects/Project%20Knowledge%20Map%20and%20Notes.md).
+
 Optional: set `ABRYS_VERTICAL_DIR` to choose a vertical folder for Vite dev or build. The default is `verticals/learning`. Relative paths resolve from the repository root, and absolute paths can point outside the repository. The folder must contain `prompts/chatSystemPrompt.ts`. That file must contain one `export const CHAT_SYSTEM_PROMPT` declaration and no other statements. Initialize it directly with a non-empty string literal or a template literal without substitutions. The type annotation `: string` is optional. A missing, invalid, or empty prompt fails the build. Restart Vite dev after you edit the prompt file. The folder can also contain a static `config.json` file with exactly one field, `knowledgeEngine`, set to a package name from the static allowlist in `apps/desktop/vertical.ts`. The build emits one static import of the four Knowledge engine functions from the selected package only. A missing `config.json` in a prompt-only vertical uses the Learning engine and prints one diagnostic warning. An unknown package, malformed JSON, or extra field fails the build. Config files never run code.
 
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
