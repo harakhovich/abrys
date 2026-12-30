@@ -19,8 +19,7 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
 
   const canvas = page.getByTestId('knowledge-map-canvas');
   const bounds = await canvas.boundingBox();
-  const viewport = canvas.locator('.react-flow__viewport');
-  const before = await viewport.evaluate((element) => element.style.transform);
+  const zoom = await page.locator('.knowledge-map-canvas-controls output').innerText();
 
   await openPalette(page);
   await page.getByTestId('knowledge-list-item-performance').click();
@@ -28,9 +27,10 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   const inspector = page.getByTestId('knowledge-selected');
   await expect(inspector).toBeInViewport();
   expect(await canvas.boundingBox()).toEqual(bounds);
-  await expect.poll(() => viewport.evaluate((element) => element.style.transform)).not.toBe(before);
-  await expect(inspector).toContainText('Connections: 3');
+  await expect(page.locator('.knowledge-map-canvas-controls output')).toHaveText(zoom);
+  await expect(inspector).toContainText('Connections (3)');
   await expect(page.getByTestId('knowledge-node-scheduling')).toBeVisible();
+  await page.getByTestId('knowledge-inspector-close').click();
   await page.getByTestId('knowledge-show-neighborhood').click();
   await expect(page.getByTestId('knowledge-map-status')).toHaveText('Focused: Performance review');
   await expect(page.getByTestId('knowledge-node-performance')).toHaveAttribute('data-selected', 'true');
@@ -55,6 +55,7 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   await openPalette(page);
   await page.getByTestId('knowledge-list-item-fixture-added-1').click();
   await expect(inspector).toBeInViewport();
+  await page.getByTestId('knowledge-inspector-close').click();
   await page.getByTestId('knowledge-show-neighborhood').click();
   await expect(page.getByTestId('knowledge-node-fixture-added-1')).toBeVisible();
 
@@ -87,19 +88,24 @@ test('fixture inspectors open both connection sources and return to selection an
 
   await page.getByTestId('knowledge-map-fixture-return').click();
   await expect(page.getByTestId('knowledge-connection-inspector')).toBeVisible();
-  await expect(page.getByTestId('knowledge-connection-item-connection-incident')).toBeFocused();
+  await expect(page.getByTestId('knowledge-palette-toggle')).toHaveAttribute('aria-expanded', 'false');
 
   await page.getByTestId('knowledge-source-open-to-0').click();
   await expect(page.getByTestId('knowledge-map-fixture-source-text')).toContainText('I waited too long to intervene');
   await expect(page.getByTestId('knowledge-map-fixture-source-location')).toContainText('/chats/$chatId chat-c thread-c message-c-1');
   await page.getByTestId('knowledge-map-fixture-return').click();
-  await expect(page.getByTestId('knowledge-connection-item-connection-incident')).toBeFocused();
+  await expect(page.getByTestId('knowledge-palette-toggle')).toHaveAttribute('aria-expanded', 'false');
 
   await openPalette(page);
   await page.getByTestId('knowledge-list-item-release').click();
   await expect(page.getByTestId('knowledge-selected')).toContainText('The release calendar moved after the feature flag incident.');
+  await page.getByRole('tab', { name: /Sources/ }).click();
   await page.getByTestId('knowledge-source-open-discussion-0-0').click();
   await expect(page.getByTestId('knowledge-map-fixture-source-location')).toContainText('/projects/$projectId/read/$materialId fixture-interview fixture-material-release');
   await page.getByTestId('knowledge-map-fixture-return').click();
-  await expect(page.getByTestId('knowledge-list-item-release')).toBeFocused();
+  await expect(page.getByRole('tab', { name: /Sources/ })).toHaveAttribute('aria-selected', 'true');
+  await page.getByTestId('knowledge-inspector-close').click();
+  await expect(page.getByTestId('knowledge-node-release')).toBeFocused();
+  await expect(page.getByTestId('knowledge-node-release')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('knowledge-palette-toggle')).toHaveAttribute('aria-expanded', 'false');
 });

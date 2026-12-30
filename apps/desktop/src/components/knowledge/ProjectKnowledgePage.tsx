@@ -33,17 +33,35 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
   const note = notes.data && 'note' in notes.data ? notes.data.note ?? null : null;
   const refs = [
     ...(note?.sections.flatMap((section) => Object.values(section.citations)) ?? []),
-    ...(graph.data?.cards.flatMap((card) => card.discussions.flatMap((discussion) => discussion.sources)) ?? []),
+    ...(graph.data?.cards.flatMap((card) => [
+      ...card.discussions.flatMap((discussion) => discussion.sources), ...card.summary?.sources ?? [],
+    ]) ?? []),
     ...(graph.data?.connections.flatMap((edge) => [...edge.fromSources, ...edge.toSources]) ?? []),
   ];
   const sourceKey = (ref: KnowledgeSourceRef) => JSON.stringify(ref);
   const sources = useQuery({
     queryKey: [...key, 'sources', refs],
     queryFn: async ({ signal }) => {
+      const [chats, materials] = await Promise.all([
+        refs.some((ref) => ref.kind === 'message') ? api.sourceChats() : [],
+        refs.some((ref) => ref.kind === 'passage') ? api.sourceMaterials() : [],
+      ]);
+      const chatById = new Map(chats.map((chat) => [chat.id, chat]));
+      const materialById = new Map(materials.map((material) => [material.id, material.title]));
       const results = new Map<string, KnowledgeSourceResolution>();
       for (const [id, ref] of new Map(refs.map((ref) => [sourceKey(ref), ref]))) {
         const preview = await api.source(ref, signal);
-        results.set(id, preview.status === 'available' ? preview : { status: 'unavailable' });
+        if (preview.status !== 'available') {
+          results.set(id, { status: 'unavailable' });
+        } else if (ref.kind === 'passage') {
+          results.set(id, { ...preview, title: materialById.get(ref.materialId), group: 'books' });
+        } else {
+          const chat = ref.chatId ? chatById.get(ref.chatId) : undefined;
+          results.set(id, {
+            ...preview, title: chat?.title,
+            group: chat ? chat.mainThreadId === ref.threadId ? 'chats' : 'branches' : 'other',
+          });
+        }
       }
       return results;
     },
@@ -152,13 +170,15 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
         />
       ) : (
         <KnowledgeMap projectId={projectId} cards={graphData.cards} connections={graphData.connections}
-          renderCardActions={(selectedCard) => <div className="knowledge-notes-header">
-            <Link to="/projects/$projectId/notes/$cardId" params={{ projectId, cardId: selectedCard.id }}>{t('knowledgeNotes.title')}</Link>
-            <Button variant="secondary" disabled={generation.isPending} onClick={() => generation.mutate(selectedCard.id)}>{t('knowledgeActions.summary')}</Button>
-            <Button variant="secondary" disabled={discussion.isPending} onClick={() => discussion.mutate({ kind: 'card', cardId: selectedCard.id })}>{t('knowledgeActions.discuss')}</Button>
+          renderCardActions={(selectedCard, remember) => <div className="knowledge-notes-header">
+            <Link to="/projects/$projectId/notes/$cardId" params={{ projectId, cardId: selectedCard.id }} onClick={remember}>{t('knowledgeMap.readNotes')}</Link>
+            <Button variant="secondary" disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'card', cardId: selectedCard.id }); }}>{t('knowledgeActions.discuss')}</Button>
           </div>}
-          renderConnectionActions={(selectedConnection) => <div className="knowledge-notes-header">
-            <Button variant="secondary" disabled={discussion.isPending} onClick={() => discussion.mutate({ kind: 'connection', connectionId: selectedConnection.id })}>{t('knowledgeActions.discuss')}</Button>
+          renderSummaryAction={(card) => <Button variant="ghost" disabled={generation.isPending} onClick={() => generation.mutate(card.id)}>
+            {t('knowledgeActions.summary')}
+          </Button>}
+          renderConnectionActions={(selectedConnection, remember) => <div className="knowledge-notes-header">
+            <Button variant="secondary" disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'connection', connectionId: selectedConnection.id }); }}>{t('knowledgeMap.discussConnection')}</Button>
             <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: selectedConnection.id, suppressed: true })}>{t('knowledgeActions.hide')}</Button>
           </div>}
           resolveSource={resolveSource}

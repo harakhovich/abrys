@@ -15,12 +15,34 @@ export type KnowledgeMapSelection =
   | Readonly<{ kind: 'card'; cardId: string }>
   | Readonly<{ kind: 'connection'; connectionId: string }>;
 
+export type KnowledgeMapInspectorTab = 'content' | 'connections' | 'sources';
+
+export type KnowledgeMapInspectorEntry = Readonly<{
+  selection: KnowledgeMapSelection;
+  activeTab: KnowledgeMapInspectorTab;
+}>;
+
+type Bounds = Readonly<{ left: number; top: number; right: number; bottom: number }>;
+
+export function knowledgeMapPanOffset(card: Bounds, visible: Bounds): Readonly<{ x: number; y: number }> {
+  function offset(start: number, end: number, min: number, max: number): number {
+    if (start < min || end - start > max - min) return min - start;
+    if (end > max) return max - end;
+    return 0;
+  }
+  return {
+    x: offset(card.left, card.right, visible.left, visible.right),
+    y: offset(card.top, card.bottom, visible.top, visible.bottom),
+  };
+}
+
 /** State to restore when the map returns from a source. */
 export type KnowledgeMapReturnState = Readonly<{
   projectId: string;
   selection: KnowledgeMapSelection | null;
   view: KnowledgeMapView;
   viewport: KnowledgeMapViewport | null;
+  activeTab?: KnowledgeMapInspectorTab;
 }>;
 
 /** The control to focus when a return state is restored. */
@@ -72,9 +94,11 @@ export function createKnowledgeMapReturnState(input: Readonly<{
   selection: KnowledgeMapSelection | null;
   view: KnowledgeMapView;
   viewport: KnowledgeMapViewport | null;
+  activeTab?: KnowledgeMapInspectorTab;
 }>): KnowledgeMapReturnState {
   return {
     projectId: input.projectId,
+    ...(input.activeTab ? { activeTab: input.activeTab } : {}),
     selection: input.selection
       ? input.selection.kind === 'card'
         ? { kind: 'card', cardId: input.selection.cardId }
@@ -133,6 +157,7 @@ export function restoreKnowledgeMapReturnState(
       : { kind: 'overview' };
   return {
     projectId,
+    ...(state.activeTab ? { activeTab: state.activeTab } : {}),
     selection,
     view,
     viewport: state.viewport ? { x: state.viewport.x, y: state.viewport.y, zoom: state.viewport.zoom } : null,

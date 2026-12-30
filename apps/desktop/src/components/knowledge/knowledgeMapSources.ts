@@ -31,8 +31,10 @@ export type KnowledgeSourceLocator =
  * An available resolution carries verified excerpt text.
  * The text uses the reference span when the reference has one.
  */
+export type KnowledgeSourceGroup = 'chats' | 'branches' | 'books' | 'other';
+
 export type KnowledgeSourceResolution =
-  | Readonly<{ status: 'available'; text: string }>
+  | Readonly<{ status: 'available'; text: string; title?: string; group?: KnowledgeSourceGroup }>
   | Readonly<{ status: 'unavailable' }>;
 
 /** One request to open a verified source. */

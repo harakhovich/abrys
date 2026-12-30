@@ -18,6 +18,10 @@ test('build a project map and publish notes from a saved conversation', async ({
   const node = page.getByTestId(/^knowledge-node-/);
   await expect(node).toHaveCount(1);
   await node.click();
+  await expect(node).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('knowledge-selected')).toHaveCount(0);
+  await node.dblclick();
+  await page.getByRole('tab', { name: /Sources/ }).click();
   const source = page.getByTestId('knowledge-source-open-discussion-0-0');
   await expect(source).toBeEnabled();
   await source.click();

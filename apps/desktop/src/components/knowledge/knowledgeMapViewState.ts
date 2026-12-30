@@ -59,6 +59,7 @@ export function saveKnowledgeMapViewport(projectId: string, viewport: KnowledgeM
 export function saveKnowledgeMapReturnState(projectId: string, state: KnowledgeMapReturnState): void {
   returnStates.set(projectId, {
     projectId: state.projectId,
+    ...(state.activeTab ? { activeTab: state.activeTab } : {}),
     selection: state.selection
       ? state.selection.kind === 'card'
         ? { kind: 'card', cardId: state.selection.cardId }
@@ -67,6 +68,10 @@ export function saveKnowledgeMapReturnState(projectId: string, state: KnowledgeM
     view: state.view.kind === 'focus' ? { kind: 'focus', cardId: state.view.cardId } : { kind: 'overview' },
     viewport: state.viewport ? { x: state.viewport.x, y: state.viewport.y, zoom: state.viewport.zoom } : null,
   });
+}
+
+export function readKnowledgeMapReturnState(projectId: string): KnowledgeMapReturnState | null {
+  return returnStates.get(projectId) ?? null;
 }
 
 /**
@@ -79,6 +84,7 @@ export function takeKnowledgeMapReturnState(projectId: string): KnowledgeMapRetu
   returnStates.delete(projectId);
   return {
     projectId: state.projectId,
+    ...(state.activeTab ? { activeTab: state.activeTab } : {}),
     selection: state.selection
       ? state.selection.kind === 'card'
         ? { kind: 'card', cardId: state.selection.cardId }

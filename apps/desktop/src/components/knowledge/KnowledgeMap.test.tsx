@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../../i18n';
@@ -9,6 +9,7 @@ import {
   resolveFixtureKnowledgeSource,
 } from './knowledgeMapFixture';
 import { KnowledgeMap, type KnowledgeMapSourceOpenRequest } from './KnowledgeMap';
+import { knowledgeMapPanOffset } from './knowledgeMapSelection';
 import { KnowledgeMapFixturePage } from './KnowledgeMapFixturePage';
 import { resetKnowledgeMapViewports } from './knowledgeMapViewState';
 
@@ -51,16 +52,21 @@ describe('KnowledgeMap', () => {
     await user.click(screen.getByTestId('knowledge-list-item-performance'));
     expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.getByTestId('knowledge-selected').textContent).toContain('Performance review');
-    expect(screen.getByTestId('knowledge-selected').textContent).toContain('Connections: 3');
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('Connections (3)');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('data-selected')).toBe('true');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('knowledge-list-item-performance').getAttribute('data-selected')).toBe('true');
     expect(screen.getByTestId('knowledge-node-scheduling')).toBeTruthy();
     expect(screen.queryByTestId('knowledge-node-tenure')).toBeNull();
-    await user.click(screen.getByTestId('knowledge-show-neighborhood'));
+    await user.click(screen.getByTestId('knowledge-inspector-close'));
+    fireEvent.click(screen.getByTestId('knowledge-show-neighborhood'));
     expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
     expect(screen.getByTestId('knowledge-node-tenure')).toBeTruthy();
     expect(screen.queryByTestId('knowledge-node-scheduling')).toBeNull();
+    const pane = document.querySelector('.react-flow__pane');
+    if (!pane) throw new Error('Expected the board pane.');
+    fireEvent.click(pane);
+    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
     await user.click(screen.getByTestId('knowledge-show-overview'));
     expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.queryByTestId('knowledge-selected')).toBeNull();
@@ -110,6 +116,8 @@ describe('KnowledgeMap inspectors', () => {
     const inspector = screen.getByTestId('knowledge-selected');
     expect(inspector.textContent).toContain('Tenure was corrected from twelve months to about nine months.');
     expect(inspector.textContent).toContain('What was the eventual outcome?');
+    expect(inspector.textContent).toContain('Related concepts');
+    await user.click(screen.getByRole('tab', { name: /Sources/ }));
     expect(inspector.textContent).toContain('The junior engineer had twelve months of tenure and missed the feature flag.');
     expect(inspector.textContent).toContain('I asked a colleague to take over the release.');
     expect(screen.getByTestId('knowledge-source-open-discussion-0-0')).toBeTruthy();
@@ -130,6 +138,7 @@ describe('KnowledgeMap inspectors', () => {
     );
     await openPalette(user);
     await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    await user.click(screen.getByRole('tab', { name: /Sources/ }));
     await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
     expect(onOpenSource).toHaveBeenCalledTimes(1);
     const request = onOpenSource.mock.calls[0]?.[0];
@@ -231,6 +240,7 @@ describe('KnowledgeMap inspectors', () => {
     expect(screen.getByTestId('knowledge-selected').textContent).toContain(
       'The release calendar moved after the feature flag incident.',
     );
+    await user.click(screen.getByRole('tab', { name: /Sources/ }));
     await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
     expect(onOpenSource.mock.calls[0]?.[0].locator).toEqual({
       kind: 'passage',
@@ -255,12 +265,13 @@ describe('KnowledgeMap inspectors', () => {
     const first = render(element);
     await openPalette(user);
     await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    await user.click(screen.getByRole('tab', { name: /Sources/ }));
     await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
     first.unmount();
     render(element);
     expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.getByTestId('knowledge-selected')).toBeTruthy();
-    expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-list-item-performance');
+    expect(screen.getByRole('tab', { name: /Sources/ }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('restores connection selection and focus after a remount', async () => {
@@ -282,29 +293,60 @@ describe('KnowledgeMap inspectors', () => {
     first.unmount();
     render(element);
     expect(screen.getByTestId('knowledge-connection-inspector')).toBeTruthy();
-    expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-connection-item-connection-incident');
+    expect(screen.getByTestId('knowledge-palette-toggle').getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('closes the inspector with Escape and returns focus to the list item', async () => {
+  it.each(['close button', 'Escape'])('closes with %s and focuses the selected canvas card', async (trigger) => {
     const user = userEvent.setup();
-    render(
-      <KnowledgeMap
-        projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
-        cards={cards}
-        connections={connections}
-        resolveSource={resolveFixtureKnowledgeSource}
-      />,
-    );
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    render(<KnowledgeMap projectId="focus" cards={cards} connections={connections} />);
+    const card = screen.getByTestId('knowledge-node-performance');
+    fireEvent.doubleClick(card);
+    const close = screen.getByTestId('knowledge-inspector-close');
+    if (trigger === 'close button') await user.click(close);
+    else {
+      close.focus();
+      await user.keyboard('{Escape}');
+    }
+    expect(screen.queryByTestId('knowledge-selected')).toBeNull();
+    expect(card.getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(card);
+    expect(screen.getByTestId('knowledge-palette-toggle').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('selects on single click and opens with the toolbar or Enter', async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeMap projectId="interaction" cards={cards} connections={connections} />);
+    const card = screen.getByTestId('knowledge-node-performance');
+    fireEvent.click(card);
+    expect(card.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('knowledge-selected')).toBeNull();
+    fireEvent.click(screen.getByTestId('knowledge-open-card'));
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('Performance review');
+    fireEvent.click(screen.getByTestId('knowledge-node-release'));
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('Release calendar');
     await user.click(screen.getByTestId('knowledge-inspector-close'));
-    expect(screen.queryByTestId('knowledge-selected')).toBeNull();
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-performance'));
-    screen.getByTestId('knowledge-inspector-close').focus();
-    await user.keyboard('{Escape}');
-    expect(screen.queryByTestId('knowledge-selected')).toBeNull();
-    expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-list-item-performance');
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('Release calendar');
+  });
+
+  it('returns to the previous card and its Connections tab', async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeMap projectId="history" cards={cards} connections={connections} />);
+    fireEvent.doubleClick(screen.getByTestId('knowledge-node-performance'));
+    await user.click(screen.getByRole('tab', { name: 'Connections (3)' }));
+    await user.click(screen.getByTestId('knowledge-neighbor-connection-incident'));
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('Timing of managerial intervention');
+    expect(screen.getByRole('tab', { name: 'Content' }).getAttribute('aria-selected')).toBe('true');
+    await user.click(screen.getByTestId('knowledge-inspector-back'));
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('Performance review');
+    expect(screen.getByRole('tab', { name: 'Connections (3)' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('pans only enough to clear the available area', () => {
+    const area = { left: 10, top: 10, right: 620, bottom: 700 };
+    expect(knowledgeMapPanOffset({ left: 100, top: 100, right: 300, bottom: 230 }, area)).toEqual({ x: 0, y: 0 });
+    expect(knowledgeMapPanOffset({ left: 500, top: 100, right: 700, bottom: 230 }, area)).toEqual({ x: -80, y: 0 });
+    expect(knowledgeMapPanOffset({ left: -40, top: 720, right: 160, bottom: 850 }, area)).toEqual({ x: 50, y: -150 });
   });
 });
 

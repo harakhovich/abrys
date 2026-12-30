@@ -1,223 +1,208 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { KnowledgeCard, KnowledgeConnection, KnowledgeConnectionOrigin, KnowledgeSourceRef } from '@abrys/core';
 import { useSession } from '../../session';
 import { MarkdownRenderer } from '../Markdown';
 import { Button } from '../ui/button';
-import { isRootKnowledgeCard } from './knowledgeMapLayout';
+import type { KnowledgeMapInspectorTab } from './knowledgeMapSelection';
 import {
   knowledgeSourceLocator,
+  sameKnowledgeSourceRef,
   structuralKnowledgeSourceResolution,
+  type KnowledgeSourceGroup,
   type KnowledgeSourceOpenRequest,
   type KnowledgeSourceResolution,
 } from './knowledgeMapSources';
 
 type ResolveSource = (ref: KnowledgeSourceRef) => KnowledgeSourceResolution;
+type OpenSource = (request: KnowledgeSourceOpenRequest) => void;
 
 export type KnowledgeMapInspectorProps = Readonly<{
   actions?: ReactNode;
   byId: ReadonlyMap<string, KnowledgeCard>;
   resolveSource?: ResolveSource;
-  onOpenSource?: (request: KnowledgeSourceOpenRequest) => void;
+  onOpenSource?: OpenSource;
   onSelectCard: (cardId: string) => void;
   onClose: () => void;
+  onBack?: () => void;
 }>;
 
-function resolve(ref: KnowledgeSourceRef, resolveSource: ResolveSource | undefined): KnowledgeSourceResolution {
-  return resolveSource ? resolveSource(ref) : structuralKnowledgeSourceResolution(ref);
+type SourceEntry = Readonly<{
+  ref: KnowledgeSourceRef;
+  key: string;
+  locator: ReturnType<typeof knowledgeSourceLocator>;
+  title?: string;
+  group: KnowledgeSourceGroup;
+  text: string;
+}>;
+
+function verifiedSources(
+  refs: readonly Readonly<{ ref: KnowledgeSourceRef; key: string }>[],
+  resolveSource: ResolveSource = structuralKnowledgeSourceResolution,
+): SourceEntry[] {
+  const sources: SourceEntry[] = [];
+  for (const { ref, key } of refs) {
+    if (sources.some((source) => sameKnowledgeSourceRef(source.ref, ref))) continue;
+    const locator = knowledgeSourceLocator(ref);
+    const resolved = resolveSource(ref);
+    if (resolved.status !== 'available') continue;
+    sources.push({
+      ref, key, locator, title: resolved.title, text: resolved.text,
+      group: resolved.group ?? (locator?.kind === 'passage' ? 'books' : locator ? 'chats' : 'other'),
+    });
+  }
+  return sources;
 }
 
-/** One verified source. Unverified sources render nothing. */
-function KnowledgeMapSourceRow({
-  ref,
-  listId,
-  index,
-  resolveSource,
-  onOpenSource,
-  projectId,
-}: Readonly<{
-  ref: KnowledgeSourceRef;
-  listId: string;
-  index: number;
-  resolveSource: ResolveSource | undefined;
-  onOpenSource: ((request: KnowledgeSourceOpenRequest) => void) | undefined;
-  projectId: string;
+function sourceTitle(t: ReturnType<typeof useSession>['t'], source: SourceEntry) {
+  return source.title ?? (source.locator?.kind === 'passage'
+    ? t('knowledgeMap.sourcePage', { page: source.locator.page })
+    : t('knowledgeMap.openMessage'));
+}
+
+function SourceRows({
+  sources, projectId, onOpenSource,
+}: Readonly<{ sources: readonly SourceEntry[]; projectId: string; onOpenSource?: OpenSource }>) {
+  const { t } = useSession();
+  return <ul className="knowledge-map-source-list">
+    {sources.map((source) => {
+      const { locator } = source;
+      return <li key={source.key} data-testid={`knowledge-source-${source.key}`}>
+        {onOpenSource && locator ? <button type="button" className="knowledge-map-inspector-row"
+          data-testid={`knowledge-source-open-${source.key}`}
+          onClick={() => onOpenSource({ projectId, ref: source.ref, locator })}>
+          <strong>{sourceTitle(t, source)}</strong>
+          <span className="knowledge-map-inspector-snippet">{source.text}</span>
+        </button> : <details className="knowledge-map-inspector-row">
+          <summary>{sourceTitle(t, source)}</summary>
+          <p>{source.text}</p>
+        </details>}
+      </li>;
+    })}
+  </ul>;
+}
+
+function InspectorHeader({ title, onClose, onBack, children }: Readonly<{
+  title: string; onClose: () => void; onBack?: () => void; children?: ReactNode;
 }>) {
   const { t } = useSession();
-  const locator = knowledgeSourceLocator(ref);
-  const resolution = locator ? resolve(ref, resolveSource) : { status: 'unavailable' as const };
-  if (!locator || resolution.status !== 'available') return null;
-  const label = locator.kind === 'message' ? t('knowledgeMap.openMessage') : t('knowledgeMap.openPassage');
-  return (
-    <li className="knowledge-map-source-row" data-testid={`knowledge-source-${listId}-${index}`}>
-      {resolution.text.length > 0 ? <blockquote className="knowledge-map-source-text">{resolution.text}</blockquote> : null}
-      {onOpenSource ? (
-        <Button
-          variant="secondary"
-          data-testid={`knowledge-source-open-${listId}-${index}`}
-          onClick={() => onOpenSource({ projectId, ref, locator })}
-        >
-          {label}
-        </Button>
-      ) : null}
-    </li>
-  );
+  return <header className="knowledge-map-inspector-header">
+    <div className="knowledge-map-inspector-heading">
+      {onBack && <Button variant="ghost" size="icon" data-testid="knowledge-inspector-back"
+        aria-label={t('knowledgeMap.back')} onClick={onBack}>←</Button>}
+      <h3 tabIndex={-1}>{title}</h3>
+      <Button variant="ghost" size="icon" data-testid="knowledge-inspector-close" aria-label={t('knowledgeMap.closeInspector')}
+        title={t('knowledgeMap.closeWithEscape')} onClick={onClose}>×</Button>
+    </div>
+    {children}
+  </header>;
 }
 
-function KnowledgeMapSourceList({
-  listId,
-  refs,
-  resolveSource,
-  onOpenSource,
-  projectId,
-}: Readonly<{
-  listId: string;
-  refs: readonly KnowledgeSourceRef[];
-  resolveSource: ResolveSource | undefined;
-  onOpenSource: ((request: KnowledgeSourceOpenRequest) => void) | undefined;
-  projectId: string;
-}>) {
-  if (refs.length === 0) return null;
-  return (
-    <ul className="knowledge-map-source-list">
-      {refs.map((ref, index) => (
-        <KnowledgeMapSourceRow
-          key={`${ref.kind}-${index}`}
-          ref={ref}
-          listId={listId}
-          index={index}
-          resolveSource={resolveSource}
-          onOpenSource={onOpenSource}
-          projectId={projectId}
-        />
-      ))}
-    </ul>
-  );
-}
+const tabs: readonly KnowledgeMapInspectorTab[] = ['content', 'connections', 'sources'];
+const groups: readonly KnowledgeSourceGroup[] = ['chats', 'branches', 'books', 'other'];
 
 export function CardInspector({
-  card,
-  onShowNeighborhood,
-  projectId,
-  connections,
-  byId,
-  resolveSource,
-  onOpenSource,
-  onSelectCard,
-  onClose,
-  actions,
+  card, projectId, connections, byId, resolveSource, onOpenSource, onSelectCard, onClose, onBack,
+  actions, summaryAction, activeTab, onTabChange,
 }: KnowledgeMapInspectorProps & Readonly<{
   card: KnowledgeCard;
-  onShowNeighborhood: () => void;
   projectId: string;
   connections: readonly KnowledgeConnection[];
+  summaryAction?: ReactNode;
+  activeTab: KnowledgeMapInspectorTab;
+  onTabChange: (tab: KnowledgeMapInspectorTab) => void;
 }>) {
   const { t, locale } = useSession();
-  const parent = card.parentId !== null ? byId.get(card.parentId) : undefined;
-  const touching = connections.filter((connection) => connection.fromId === card.id || connection.toId === card.id);
-  return (
-    <section
-      className="knowledge-map-inspector knowledge-map-selected"
-      data-testid="knowledge-selected"
-      aria-label={t('knowledgeMap.selected', { title: card.title })}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <div className="knowledge-map-inspector-header">
-        <h3>{card.title}</h3>
-        <Button variant="ghost" data-testid="knowledge-inspector-close" onClick={onClose}>
-          {t('knowledgeMap.closeInspector')}
-        </Button>
-      </div>
-      <p>{card.description}</p>
-      {actions}
-      <div>
-        <Button variant="secondary" data-testid="knowledge-show-neighborhood" onClick={onShowNeighborhood}>
-          {t('knowledgeMap.showNeighborhood')}
-        </Button>
-      </div>
-      <p>
-        {isRootKnowledgeCard(card, byId) ? t('knowledgeMap.root') : t('knowledgeMap.child')}
-        {parent ? ` · ${t('knowledgeMap.parent', { title: parent.title })}` : ''}
-        {' · '}
-        {t('knowledgeMap.connections', { count: touching.length })}
-      </p>
-      {card.summary ? (
-        <section className="knowledge-map-inspector-block" aria-label={t('knowledgeMap.summary')}>
-          <h4>{t('knowledgeMap.summary')}</h4>
-          <MarkdownRenderer
-            text={card.summary.markdown}
-            locale={locale}
-            failed={t('render.failed')}
-            diagramLater={t('render.diagramLater')}
-          />
-          {card.summary.openQuestions.length > 0 ? (
-            <>
-              <h4>{t('knowledgeMap.openQuestions')}</h4>
-              <ul>
-                {card.summary.openQuestions.map((question) => (
-                  <li key={question}>{question}</li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-        </section>
-      ) : null}
-      <section className="knowledge-map-inspector-block" aria-label={t('knowledgeMap.discussions')}>
-        <h4>{t('knowledgeMap.discussions')}</h4>
-        {card.discussions.length === 0 ? (
-          <p className="knowledge-map-empty">{t('knowledgeMap.noDiscussions')}</p>
-        ) : (
-          <ul className="knowledge-map-discussion-list">
-            {card.discussions.map((discussion, index) => (
-              <li key={`${discussion.summary}-${index}`} className="knowledge-map-discussion">
-                <p>{discussion.summary}</p>
-                <KnowledgeMapSourceList
-                  listId={`discussion-${index}`}
-                  refs={discussion.sources}
-                  resolveSource={resolveSource}
-                  onOpenSource={onOpenSource}
-                  projectId={projectId}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section className="knowledge-map-inspector-block" aria-label={t('knowledgeMap.neighbors')}>
-        <h4>{t('knowledgeMap.neighbors')}</h4>
-        {touching.length === 0 ? (
-          <p className="knowledge-map-empty">{t('knowledgeMap.noNeighbors')}</p>
-        ) : (
-          <ul className="knowledge-map-neighbor-list">
-            {touching.map((connection) => {
-              const neighborId = connection.fromId === card.id ? connection.toId : connection.fromId;
-              const neighbor = byId.get(neighborId);
-              if (!neighbor) return null;
-              return (
-                <li key={connection.id}>
-                  <Button
-                    variant="secondary"
-                    data-testid={`knowledge-neighbor-${connection.id}`}
-                    onClick={() => onSelectCard(neighbor.id)}
-                  >
-                    {t('knowledgeMap.connectionItem', {
-                      label: connection.label,
-                      fromTitle: connection.fromId === card.id ? card.title : neighbor.title,
-                      toTitle: connection.fromId === card.id ? neighbor.title : card.title,
-                    })}
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-    </section>
+  const id = useId();
+  const touching = connections.flatMap((connection) => {
+    const neighborId = connection.fromId === card.id ? connection.toId : connection.toId === card.id ? connection.fromId : null;
+    const neighbor = neighborId === null ? undefined : byId.get(neighborId);
+    return neighbor ? [{ connection, neighbor }] : [];
+  });
+  const sources = verifiedSources([
+    ...card.discussions.flatMap((discussion, index) => discussion.sources.map((ref, source) => ({ ref, key: `discussion-${index}-${source}` }))),
+    ...card.summary?.sources.map((ref, index) => ({ ref, key: `summary-${index}` })) ?? [],
+  ], resolveSource);
+  const content = card.summary?.markdown.trim() || card.discussions[0]?.summary.trim() || card.description;
+  const citationRefs = card.summary?.sources ?? card.discussions[0]?.sources ?? [];
+  const citations = sources.flatMap((source) =>
+    source.locator && citationRefs.some((ref) => sameKnowledgeSourceRef(source.ref, ref))
+      ? [{ ...source, locator: source.locator }] : [],
   );
+  const tabLabels = {
+    content: t('knowledgeMap.content'),
+    connections: t('knowledgeMap.connectionsTab', { count: touching.length }),
+    sources: t('knowledgeMap.sourcesTab', { count: sources.length }),
+  };
+  const names = (tab: KnowledgeMapInspectorTab) => ({ id: `${id}-${tab}`, body: `${id}-body-${tab}` });
+  function renderConnections(limit: number) {
+    return <ul className="knowledge-map-neighbor-list">
+      {touching.slice(0, limit).map(({ connection, neighbor }) => <li key={connection.id}>
+        <button type="button" className="knowledge-map-inspector-row" data-testid={`knowledge-neighbor-${connection.id}`}
+          onClick={() => onSelectCard(neighbor.id)}>
+          <strong>{neighbor.title} {connection.origin === 'inference' &&
+            <span className="knowledge-map-origin" title={knowledgeMapOriginLabel(t, connection.origin)}>✦</span>}</strong>
+          <span>{connection.label}</span>
+          <span className="knowledge-map-inspector-snippet">{connection.explanation}</span>
+        </button>
+      </li>)}
+    </ul>;
+  }
+
+  return <section className="knowledge-map-inspector knowledge-map-selected" data-testid="knowledge-selected"
+    aria-label={t('knowledgeMap.selected', { title: card.title })}>
+    <InspectorHeader title={card.title} onClose={onClose} onBack={onBack}>
+      <div role="tablist" aria-label={t('knowledgeMap.cardDetails')} className="knowledge-map-inspector-tabs">
+        {tabs.map((tab, index) => <button key={tab} type="button" role="tab" id={names(tab).id}
+          aria-controls={names(tab).body} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1}
+          onClick={() => onTabChange(tab)}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            const direction = event.key === 'ArrowLeft' ? -1 : 1;
+            const next = tabs[(index + direction + tabs.length) % tabs.length];
+            if (!next) return;
+            event.preventDefault();
+            onTabChange(next);
+            document.getElementById(names(next).id)?.focus();
+          }}>{tabLabels[tab]}</button>)}
+      </div>
+    </InspectorHeader>
+    <div key={activeTab} className="knowledge-map-inspector-body" role="tabpanel" tabIndex={0}
+      id={names(activeTab).body} aria-labelledby={names(activeTab).id}>
+      {activeTab === 'content' && <>
+        {card.summary && card.summary.generatedFromRevision < card.revision &&
+          <p className="knowledge-map-origin" role="status">{t('knowledgeMap.summaryStale')}</p>}
+        {card.description.trim() && card.description.trim() !== content && <p>{card.description}</p>}
+        {content && <MarkdownRenderer text={content} locale={locale} failed={t('render.failed')} diagramLater={t('render.diagramLater')} />}
+        {onOpenSource && citations.length > 0 && <div className="knowledge-map-inline-citations" aria-label={t('knowledgeMap.sources')}>
+          {citations.map((source, index) => <button type="button" key={source.key} title={source.text || sourceTitle(t, source)}
+            data-testid={`knowledge-citation-${index + 1}`}
+            aria-label={t('knowledgeMap.citation', { index: index + 1, title: sourceTitle(t, source) })}
+            onClick={() => onOpenSource({ projectId, ref: source.ref, locator: source.locator })}>[{index + 1}]</button>)}
+        </div>}
+        {summaryAction}
+        {!!card.summary?.openQuestions.length && <section className="knowledge-map-inspector-block">
+          <h4>{t('knowledgeMap.openQuestions')}</h4>
+          <ul>{card.summary.openQuestions.map((question) => <li key={question}>{question}</li>)}</ul>
+        </section>}
+        {touching.length > 0 && <section className="knowledge-map-inspector-block">
+          <h4>{t('knowledgeMap.relatedConcepts')}</h4>
+          {renderConnections(3)}
+          <button type="button" className="knowledge-map-inline-action" onClick={() => onTabChange('connections')}>
+            {t('knowledgeMap.viewConnections', { count: touching.length })} →
+          </button>
+        </section>}
+      </>}
+      {activeTab === 'connections' && (touching.length > 0 ? renderConnections(touching.length) : <p>{t('knowledgeMap.noNeighbors')}</p>)}
+      {activeTab === 'sources' && (sources.length === 0 ? <p>{t('knowledgeMap.noSources')}</p> : groups.map((group) => {
+        const entries = sources.filter((source) => source.group === group);
+        return entries.length > 0 && <section key={group} className="knowledge-map-inspector-block">
+          <h4>{t(`knowledgeMap.sourceGroup.${group}`)}</h4>
+          <SourceRows sources={entries} projectId={projectId} onOpenSource={onOpenSource} />
+        </section>;
+      }))}
+    </div>
+    {actions && <footer className="knowledge-map-inspector-footer">{actions}</footer>}
+  </section>;
 }
 
 export function knowledgeMapOriginLabel(
@@ -228,81 +213,35 @@ export function knowledgeMapOriginLabel(
 }
 
 export function ConnectionInspector({
-  connection,
-  projectId,
-  byId,
-  resolveSource,
-  onOpenSource,
-  onSelectCard,
-  onClose,
-  actions,
-}: KnowledgeMapInspectorProps & Readonly<{
-  connection: KnowledgeConnection;
-  projectId: string;
-}>) {
+  connection, projectId, byId, resolveSource, onOpenSource, onSelectCard, onClose, onBack, actions,
+}: KnowledgeMapInspectorProps & Readonly<{ connection: KnowledgeConnection; projectId: string }>) {
   const { t } = useSession();
-  const fromCard = byId.get(connection.fromId);
-  const toCard = byId.get(connection.toId);
-  return (
-    <section
-      className="knowledge-map-inspector knowledge-map-selected"
-      data-testid="knowledge-connection-inspector"
-      aria-label={t('knowledgeMap.connectionSelected', { label: connection.label })}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <div className="knowledge-map-inspector-header">
-        <h3>{connection.label}</h3>
-        <Button variant="ghost" data-testid="knowledge-inspector-close" onClick={onClose}>
-          {t('knowledgeMap.closeInspector')}
-        </Button>
-      </div>
-      <p>
-        {t('knowledgeMap.direction')}: {connection.directed ? t('knowledgeMap.directed') : t('knowledgeMap.undirected')}
-        {' · '}
-        {t('knowledgeMap.origin')}: {knowledgeMapOriginLabel(t, connection.origin)}
-      </p>
-      {actions}
+  const from = byId.get(connection.fromId);
+  const to = byId.get(connection.toId);
+  const title = from && to ? `${from.title} ${connection.directed ? '→' : '↔'} ${to.title}` : connection.label;
+  const endpoints = [
+    { side: 'from', card: from, refs: connection.fromSources },
+    { side: 'to', card: to, refs: connection.toSources },
+  ];
+  return <section className="knowledge-map-inspector knowledge-map-selected" data-testid="knowledge-connection-inspector"
+    aria-label={t('knowledgeMap.connectionSelected', { label: connection.label })}>
+    <InspectorHeader title={title} onClose={onClose} onBack={onBack} />
+    <div className="knowledge-map-inspector-body">
       <section className="knowledge-map-inspector-block" aria-label={t('knowledgeMap.explanation')}>
-        <h4>{t('knowledgeMap.explanation')}</h4>
+        <h4>{connection.label}</h4>
+        <span className="knowledge-map-origin">{connection.origin === 'inference' && '✦ '}
+          {knowledgeMapOriginLabel(t, connection.origin)} · {connection.directed ? t('knowledgeMap.directed') : t('knowledgeMap.undirected')}
+        </span>
         <p>{connection.explanation}</p>
       </section>
-      <section className="knowledge-map-inspector-block" aria-label={t('knowledgeMap.from')}>
-        <h4>{t('knowledgeMap.from')}</h4>
-        {fromCard ? (
-          <Button variant="secondary" data-testid="knowledge-connection-from" onClick={() => onSelectCard(fromCard.id)}>
-            {fromCard.title}
-          </Button>
-        ) : null}
-        <h5>{t('knowledgeMap.sources')}</h5>
-        <KnowledgeMapSourceList
-          listId="from"
-          refs={connection.fromSources}
-          resolveSource={resolveSource}
-          onOpenSource={onOpenSource}
-          projectId={projectId}
-        />
-      </section>
-      <section className="knowledge-map-inspector-block" aria-label={t('knowledgeMap.to')}>
-        <h4>{t('knowledgeMap.to')}</h4>
-        {toCard ? (
-          <Button variant="secondary" data-testid="knowledge-connection-to" onClick={() => onSelectCard(toCard.id)}>
-            {toCard.title}
-          </Button>
-        ) : null}
-        <h5>{t('knowledgeMap.sources')}</h5>
-        <KnowledgeMapSourceList
-          listId="to"
-          refs={connection.toSources}
-          resolveSource={resolveSource}
-          onOpenSource={onOpenSource}
-          projectId={projectId}
-        />
-      </section>
-    </section>
-  );
+      {endpoints.map(({ side, card, refs }) => <section key={side} className="knowledge-map-inspector-block">
+        <h4>{t(`knowledgeMap.${side}`)}</h4>
+        {card && <button type="button" className="knowledge-map-inspector-row"
+          data-testid={`knowledge-connection-${side}`} onClick={() => onSelectCard(card.id)}>{card.title}</button>}
+        <SourceRows projectId={projectId} onOpenSource={onOpenSource}
+          sources={verifiedSources(refs.map((ref, index) => ({ ref, key: `${side}-${index}` })), resolveSource)} />
+      </section>)}
+    </div>
+    {actions && <footer className="knowledge-map-inspector-footer">{actions}</footer>}
+  </section>;
 }

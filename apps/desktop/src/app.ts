@@ -249,6 +249,8 @@ async function knowledgeGeneration(projectId: string, signal: AbortSignal) {
 export function knowledgeFor(projectId: string) {
   return {
     project: () => getProject(ctx.db, projectId),
+    sourceChats: () => projectChats(projectId),
+    sourceMaterials: () => materialsFor(projectId).list(),
     graph: async (signal: AbortSignal) => ({
       ...await loadVisibleGraph(ctx.db, projectId, signal),
       suppressed: (await loadVisibleGraph(ctx.db, projectId, signal, 'suppressed')).connections,
