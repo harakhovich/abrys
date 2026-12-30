@@ -458,6 +458,7 @@
   "knowledgeMap.connectionsTab": "Spojení ({{count}})",
   "knowledgeMap.sourcesTab": "Zdroje ({{count}})",
   "knowledgeMap.cardDetails": "Podrobnosti karty",
+  "knowledgeMap.refresh": "Obnovit",
   "knowledgeMap.summaryStale": "Jsou k dispozici nové zdroje.",
   "knowledgeMap.relatedConcepts": "Související pojmy",
   "knowledgeMap.viewConnections": "Zobrazit všechna spojení ({{count}})",

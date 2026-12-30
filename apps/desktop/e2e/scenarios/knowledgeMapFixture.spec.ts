@@ -98,7 +98,7 @@ test('fixture inspectors open both connection sources and return to selection an
 
   await openPalette(page);
   await page.getByTestId('knowledge-list-item-release').click();
-  await expect(page.getByTestId('knowledge-selected')).toContainText('The release calendar moved after the feature flag incident.');
+  await expect(page.getByTestId('knowledge-selected')).toContainText('When releases are planned. The same incident touched this calendar.');
   await page.getByRole('tab', { name: /Sources/ }).click();
   await page.getByTestId('knowledge-source-open-discussion-0-0').click();
   await expect(page.getByTestId('knowledge-map-fixture-source-location')).toContainText('/projects/$projectId/read/$materialId fixture-interview fixture-material-release');

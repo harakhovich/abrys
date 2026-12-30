@@ -170,17 +170,22 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
         />
       ) : (
         <KnowledgeMap projectId={projectId} cards={graphData.cards} connections={graphData.connections}
-          renderCardActions={(selectedCard, remember) => <div className="knowledge-notes-header">
-            <Link to="/projects/$projectId/notes/$cardId" params={{ projectId, cardId: selectedCard.id }} onClick={remember}>{t('knowledgeMap.readNotes')}</Link>
-            <Button variant="secondary" disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'card', cardId: selectedCard.id }); }}>{t('knowledgeActions.discuss')}</Button>
-          </div>}
-          renderSummaryAction={(card) => <Button variant="ghost" disabled={generation.isPending} onClick={() => generation.mutate(card.id)}>
-            {t('knowledgeActions.summary')}
+          renderCardActions={(card, remember) => <>
+            <Link className="ui-button btn secondary knowledge-map-notes-link" to="/projects/$projectId/notes/$cardId"
+              params={{ projectId, cardId: card.id }} onClick={remember}>{t('knowledgeMap.readNotes')}</Link>
+            <Button disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'card', cardId: card.id }); }}>
+              {t('knowledgeActions.discuss')}
+            </Button>
+          </>}
+          renderSummaryAction={(card) => <Button variant="secondary" className="knowledge-map-refresh"
+            aria-label={t('knowledgeActions.summary')} title={t('knowledgeActions.summary')}
+            disabled={generation.isPending} onClick={() => generation.mutate(card.id)}>
+            <span aria-hidden="true">↻</span> {t('knowledgeMap.refresh')}
           </Button>}
-          renderConnectionActions={(selectedConnection, remember) => <div className="knowledge-notes-header">
-            <Button variant="secondary" disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'connection', connectionId: selectedConnection.id }); }}>{t('knowledgeMap.discussConnection')}</Button>
+          renderConnectionActions={(selectedConnection, remember) => <>
+            <Button disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'connection', connectionId: selectedConnection.id }); }}>{t('knowledgeMap.discussConnection')}</Button>
             <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: selectedConnection.id, suppressed: true })}>{t('knowledgeActions.hide')}</Button>
-          </div>}
+          </>}
           resolveSource={resolveSource}
           onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
         />

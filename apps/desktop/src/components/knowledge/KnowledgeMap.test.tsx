@@ -125,6 +125,8 @@ describe('KnowledgeMap inspectors', () => {
     expect(inspector.textContent).toContain('Tenure was corrected from twelve months to about nine months.');
     expect(inspector.textContent).toContain('What was the eventual outcome?');
     expect(inspector.textContent).toContain('Related concepts');
+    expect(inspector.textContent).not.toContain('A junior engineer missed a feature flag.');
+    expect(screen.queryByRole('button', { name: /View all/ })).toBeNull();
     await user.click(screen.getByRole('tab', { name: /Sources/ }));
     expect(inspector.textContent).toContain('The junior engineer had twelve months of tenure and missed the feature flag.');
     expect(inspector.textContent).toContain('I asked a colleague to take over the release.');
@@ -226,7 +228,7 @@ describe('KnowledgeMap inspectors', () => {
     );
     await openPalette(user);
     await user.click(screen.getByTestId('knowledge-list-item-tenure'));
-    expect(screen.getByTestId('knowledge-selected').textContent).toContain('A reader discussion about expectations.');
+    expect(screen.getByTestId('knowledge-selected').textContent).toContain('What tenure implied for expectations in the first interview answer.');
     expect(screen.queryByTestId('knowledge-source-discussion-0-0')).toBeNull();
     expect(screen.queryByTestId('knowledge-source-open-discussion-0-0')).toBeNull();
   });
@@ -246,7 +248,7 @@ describe('KnowledgeMap inspectors', () => {
     await openPalette(user);
     await user.click(screen.getByTestId('knowledge-list-item-release'));
     expect(screen.getByTestId('knowledge-selected').textContent).toContain(
-      'The release calendar moved after the feature flag incident.',
+      'When releases are planned. The same incident touched this calendar.',
     );
     await user.click(screen.getByRole('tab', { name: /Sources/ }));
     await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));

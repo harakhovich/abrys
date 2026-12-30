@@ -90,7 +90,7 @@ function InspectorHeader({ title, onClose, onBack, children }: Readonly<{
       {onBack && <Button variant="ghost" size="icon" data-testid="knowledge-inspector-back"
         aria-label={t('knowledgeMap.back')} onClick={onBack}>←</Button>}
       <h3 tabIndex={-1}>{title}</h3>
-      <Button variant="ghost" size="icon" data-testid="knowledge-inspector-close" aria-label={t('knowledgeMap.closeInspector')}
+      <Button variant="ghost" size="icon" className="knowledge-map-inspector-close" data-testid="knowledge-inspector-close" aria-label={t('knowledgeMap.closeInspector')}
         title={t('knowledgeMap.closeWithEscape')} onClick={onClose}>×</Button>
     </div>
     {children}
@@ -122,7 +122,9 @@ export function CardInspector({
     ...card.discussions.flatMap((discussion, index) => discussion.sources.map((ref, source) => ({ ref, key: `discussion-${index}-${source}` }))),
     ...card.summary?.sources.map((ref, index) => ({ ref, key: `summary-${index}` })) ?? [],
   ], resolveSource);
-  const content = card.summary?.markdown.trim() || card.discussions[0]?.summary.trim() || card.description;
+  const content = card.summary ? card.summary.markdown : card.description;
+  const summaryStale = Boolean(card.summary && card.summary.generatedFromRevision < card.revision);
+  const canRefresh = Boolean(summaryAction && sources.length > 0 && (!card.summary || summaryStale));
   const citationRefs = card.summary?.sources ?? card.discussions[0]?.sources ?? [];
   const citations = sources.flatMap((source) =>
     source.locator && citationRefs.some((ref) => sameKnowledgeSourceRef(source.ref, ref))
@@ -169,27 +171,34 @@ export function CardInspector({
     <div key={activeTab} className="knowledge-map-inspector-body" role="tabpanel" tabIndex={0}
       id={names(activeTab).body} aria-labelledby={names(activeTab).id}>
       {activeTab === 'content' && <>
-        {card.summary && card.summary.generatedFromRevision < card.revision &&
-          <p className="knowledge-map-origin" role="status">{t('knowledgeMap.summaryStale')}</p>}
-        {card.description.trim() && card.description.trim() !== content && <p>{card.description}</p>}
-        {content && <MarkdownRenderer text={content} locale={locale} failed={t('render.failed')} diagramLater={t('render.diagramLater')} />}
-        {onOpenSource && citations.length > 0 && <div className="knowledge-map-inline-citations" aria-label={t('knowledgeMap.sources')}>
-          {citations.map((source, index) => <button type="button" key={source.key} title={source.text || sourceTitle(t, source)}
-            data-testid={`knowledge-citation-${index + 1}`}
-            aria-label={t('knowledgeMap.citation', { index: index + 1, title: sourceTitle(t, source) })}
-            onClick={() => onOpenSource({ projectId, ref: source.ref, locator: source.locator })}>[{index + 1}]</button>)}
-        </div>}
-        {summaryAction}
-        {!!card.summary?.openQuestions.length && <section className="knowledge-map-inspector-block">
+        <div className="knowledge-map-inspector-lead">
+          {card.summary
+            ? <MarkdownRenderer text={content} locale={locale} failed={t('render.failed')} diagramLater={t('render.diagramLater')} />
+            : content && <p>{content}</p>}
+          {(canRefresh || summaryStale || (onOpenSource && citations.length > 0)) && (
+            <div className="knowledge-map-lead-meta">
+              {onOpenSource && citations.length > 0 && <div className="knowledge-map-inline-citations" aria-label={t('knowledgeMap.sources')}>
+                <span>{t('knowledgeMap.sources')}</span>
+                {citations.map((source, index) => <button type="button" key={source.key} title={source.text || sourceTitle(t, source)}
+                  data-testid={`knowledge-citation-${index + 1}`}
+                  aria-label={t('knowledgeMap.citation', { index: index + 1, title: sourceTitle(t, source) })}
+                  onClick={() => onOpenSource({ projectId, ref: source.ref, locator: source.locator })}>[{index + 1}]</button>)}
+              </div>}
+              {summaryStale && <span className="knowledge-map-origin" role="status">{t('knowledgeMap.summaryStale')}</span>}
+              {canRefresh && summaryAction}
+            </div>
+          )}
+        </div>
+        {!!card.summary?.openQuestions.length && <section className="knowledge-map-inspector-block knowledge-map-inspector-secondary">
           <h4>{t('knowledgeMap.openQuestions')}</h4>
-          <ul>{card.summary.openQuestions.map((question) => <li key={question}>{question}</li>)}</ul>
+          <ul className="knowledge-map-open-questions">{card.summary.openQuestions.map((question) => <li key={question}>{question}</li>)}</ul>
         </section>}
-        {touching.length > 0 && <section className="knowledge-map-inspector-block">
+        {touching.length > 0 && <section className="knowledge-map-inspector-block knowledge-map-inspector-secondary">
           <h4>{t('knowledgeMap.relatedConcepts')}</h4>
           {renderConnections(3)}
-          <button type="button" className="knowledge-map-inline-action" onClick={() => onTabChange('connections')}>
+          {touching.length > 3 && <button type="button" className="knowledge-map-inline-action" onClick={() => onTabChange('connections')}>
             {t('knowledgeMap.viewConnections', { count: touching.length })} →
-          </button>
+          </button>}
         </section>}
       </>}
       {activeTab === 'connections' && (touching.length > 0 ? renderConnections(touching.length) : <p>{t('knowledgeMap.noNeighbors')}</p>)}

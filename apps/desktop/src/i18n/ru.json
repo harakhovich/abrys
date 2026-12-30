@@ -458,6 +458,7 @@
   "knowledgeMap.connectionsTab": "Связи ({{count}})",
   "knowledgeMap.sourcesTab": "Источники ({{count}})",
   "knowledgeMap.cardDetails": "Детали карточки",
+  "knowledgeMap.refresh": "Обновить",
   "knowledgeMap.summaryStale": "Появились новые источники.",
   "knowledgeMap.relatedConcepts": "Связанные темы",
   "knowledgeMap.viewConnections": "Показать все связи ({{count}})",

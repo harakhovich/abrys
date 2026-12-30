@@ -458,6 +458,7 @@
   "knowledgeMap.connectionsTab": "Connections ({{count}})",
   "knowledgeMap.sourcesTab": "Sources ({{count}})",
   "knowledgeMap.cardDetails": "Card details",
+  "knowledgeMap.refresh": "Refresh",
   "knowledgeMap.summaryStale": "New evidence is available.",
   "knowledgeMap.relatedConcepts": "Related concepts",
   "knowledgeMap.viewConnections": "View all {{count}} connections",
