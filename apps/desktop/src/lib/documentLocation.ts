@@ -10,6 +10,10 @@ export interface DocumentSearch {
   discussion?: string;
   source?: string;
   marker?: number;
+  knowledgeVersion?: string;
+  knowledgePage?: number;
+  knowledgeStart?: number;
+  knowledgeEnd?: number;
 }
 
 export interface BookId {

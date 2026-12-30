@@ -1,0 +1,30 @@
+import { expect, test } from '@playwright/test';
+import { AbrysApp } from '../pages/abrys';
+
+test('build a project map and publish notes from a saved conversation', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.getByTestId('new-project').click();
+  await page.getByTestId('project-name').fill('Interview');
+  await page.getByTestId('project-submit').click();
+  await page.getByRole('link', { name: 'Knowledge map' }).click();
+  await expect(page.getByTestId(/^knowledge-node-/)).toHaveCount(0);
+  await page.getByRole('link', { name: 'Interview' }).click();
+  await page.getByTestId('composer').fill('I asked a colleague to take over the release.');
+  await page.getByTestId('project-chat').click();
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await page.getByTestId('project-link').click();
+  await page.getByRole('link', { name: 'Knowledge map' }).click();
+  const node = page.getByTestId(/^knowledge-node-/);
+  await expect(node).toHaveCount(1);
+  await node.click();
+  const source = page.getByTestId('knowledge-source-open-discussion-0-0');
+  await expect(source).toBeEnabled();
+  await source.click();
+  await expect(page.getByTestId('user-message').locator('.reading')).toHaveText('I asked a colleague to take over the release.');
+  await page.goBack();
+  await expect(source).toBeVisible();
+  await page.getByRole('navigation', { name: 'Knowledge map' }).getByRole('link', { name: 'Knowledge notes' }).click();
+  await page.getByRole('button', { name: 'Refresh notes' }).click();
+  await expect(page.getByText('I asked a colleague to take over the release.', { exact: false })).toBeVisible();
+});

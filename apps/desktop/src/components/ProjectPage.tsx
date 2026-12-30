@@ -1,6 +1,6 @@
 import { createChat, getProject, type ModelRef } from '@abrys/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { ctx, selectProjectModel } from '../app';
 import { useCreatedProjectFocus } from '../createdProjectFocus';
@@ -98,6 +98,8 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
             <h1 ref={heading} tabIndex={-1}>{current.title}</h1>
           </div>
           <div className="project-options">
+            <Link to="/projects/$projectId/map" params={{ projectId }}>{t('knowledgeMap.title')}</Link>
+            <Link to="/projects/$projectId/notes" params={{ projectId }}>{t('knowledgeNotes.title')}</Link>
             <Button variant="secondary" size="action" data-testid="project-context-action" onClick={() => setContextOpen(true)}>
               {t('project.contextAction')}
             </Button>

@@ -107,6 +107,40 @@ const projectRoute = createRoute({
   },
 });
 
+const ProjectKnowledgePage = lazy(() =>
+  import('./components/knowledge/ProjectKnowledgePage').then((module) => ({ default: module.ProjectKnowledgePage })),
+);
+
+const mapRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId/map',
+  component: function MapRoute() {
+    const { projectId } = mapRoute.useParams();
+    const { t } = useSession();
+    return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId} projectId={projectId} /></Suspense>;
+  },
+});
+
+const notesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId/notes',
+  component: function NotesRoute() {
+    const { projectId } = notesRoute.useParams();
+    const { t } = useSession();
+    return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId} projectId={projectId} scope={{ kind: 'project' }} /></Suspense>;
+  },
+});
+
+const cardNotesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$projectId/notes/$cardId',
+  component: function CardNotesRoute() {
+    const { projectId, cardId } = cardNotesRoute.useParams();
+    const { t } = useSession();
+    return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId + ':' + cardId} projectId={projectId} scope={{ kind: 'card', cardId }} /></Suspense>;
+  },
+});
+
 function HomeRedirect() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -128,7 +162,12 @@ const readerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects/$projectId/read/$materialId',
   validateSearch: (q: Record<string,unknown>): DocumentSearch => ({
-    ...(q.view === 'chat' ? { view: 'chat' } : {}),
+    ...(q.view === 'chat' || q.view === 'document' ? { view: q.view } : {}),
+    ...(typeof q.knowledgeVersion === 'string' && typeof q.knowledgePage === 'number' &&
+      typeof q.knowledgeStart === 'number' && typeof q.knowledgeEnd === 'number' &&
+      [q.knowledgePage, q.knowledgeStart, q.knowledgeEnd].every(Number.isSafeInteger) &&
+      q.knowledgePage > 0 && q.knowledgeStart >= 0 && q.knowledgeEnd > q.knowledgeStart
+      ? { knowledgeVersion: q.knowledgeVersion, knowledgePage: q.knowledgePage, knowledgeStart: q.knowledgeStart, knowledgeEnd: q.knowledgeEnd } : {}),
     ...(typeof q.chatId === 'string' ? { chatId: q.chatId } : {}),
     ...(typeof q.threadId === 'string' ? { threadId: q.threadId } : {}),
     ...(typeof q.messageId === 'string' ? { messageId: q.messageId } : {}),
@@ -181,6 +220,9 @@ const routeTree = rootRoute.addChildren([
   settingsRoute,
   onboardingRoute,
   projectRoute,
+  mapRoute,
+  notesRoute,
+  cardNotesRoute,
   artifactRoute,
   ...(knowledgeMapFixtureRoute ? [knowledgeMapFixtureRoute] : []),
   ...(knowledgeNotesFixtureRoute ? [knowledgeNotesFixtureRoute] : []),

@@ -1,4 +1,24 @@
 import {
+  complete,
+  getProject,
+  getKnowledgeNotes,
+  getKnowledgeMaterialScope,
+  setKnowledgeMaterialPageLimit,
+  saveKnowledgeMaterialSelections,
+  replaceKnowledgeMaterialSelections,
+  reconcileKnowledgeProject,
+  type KnowledgeMaterialSelectionInput,
+  getKnowledgeSourcePreview,
+  loadVisibleGraph,
+  refreshKnowledgeNotes,
+  refreshKnowledgeSummary,
+  setKnowledgeConnectionSuppressed,
+  startKnowledgeDiscussion,
+  updateKnowledgeMap,
+  type KnowledgeChatOrigin,
+  type KnowledgeMapUpdateInput,
+  type KnowledgeScope,
+  type KnowledgeSourceRef,
   recoverPdfImports,
   chatBook,
   listChats,
@@ -42,7 +62,7 @@ import { localInferenceAvailable, localInferenceProvider } from './platform/loca
 import { useStreaming } from './stores/streaming';
 import { APP_ID } from './brand';
 import { systemLocale } from './i18n';
-import { CHAT_SYSTEM_PROMPT } from 'virtual:abrys/vertical';
+import { CHAT_SYSTEM_PROMPT, buildMap, buildChatContext, generateNotes, generateSummary } from 'virtual:abrys/vertical';
 
 export let ctx: CoreCtx;
 
@@ -205,6 +225,76 @@ export function materialsFor(projectId: string) {
   });
 }
 
+async function knowledgeGeneration(projectId: string, signal: AbortSignal) {
+  const { provider, model, caps } = await ctx.providers.resolve('chat', { projectId });
+  const outputTokens = Math.max(1, Math.min(4096, caps.maxOutputTokens, Math.floor(caps.contextWindow / 4)));
+  return {
+    budgets: { inputTokens: caps.contextWindow - outputTokens, outputTokens, maxReadCalls: 24, maxReadTextChars: 24000 },
+    complete: async ({ system, input, maxOutputTokens }: Parameters<KnowledgeMapUpdateInput['complete']>[0]) => {
+      if (import.meta.env.VITE_MOCK === '1') {
+        signal.throwIfAborted();
+        const { mockKnowledgeCompletion } = await import('./platform/mockKnowledgeCompletion');
+        return mockKnowledgeCompletion({ system, input, maxOutputTokens });
+      }
+      const result = await complete(provider, {
+        model, signal, maxOutputTokens,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: input }],
+      });
+      if (result.finishReason !== 'stop') throw new Error('Knowledge completion did not finish.');
+      return result.text;
+    },
+  };
+}
+
+export function knowledgeFor(projectId: string) {
+  return {
+    project: () => getProject(ctx.db, projectId),
+    graph: async (signal: AbortSignal) => ({
+      ...await loadVisibleGraph(ctx.db, projectId, signal),
+      suppressed: (await loadVisibleGraph(ctx.db, projectId, signal, 'suppressed')).connections,
+    }),
+    source: (ref: KnowledgeSourceRef, signal?: AbortSignal) =>
+      getKnowledgeSourcePreview(ctx.db, projectId, ref, signal ? { signal } : undefined),
+    update: async (signal: AbortSignal, onProgress: KnowledgeMapUpdateInput['onProgress']) =>
+      updateKnowledgeMap({
+        db: ctx.db, projectId, engine: buildMap, signal, ...(onProgress ? { onProgress } : {}),
+        ...await knowledgeGeneration(projectId, signal),
+      }),
+    notes: (scope: KnowledgeScope) => getKnowledgeNotes(ctx.db, projectId, scope),
+    refreshNotes: async (scope: KnowledgeScope, signal: AbortSignal) =>
+      refreshKnowledgeNotes({
+        db: ctx.db, projectId, engine: generateNotes, scope, signal, now: ctx.now().toISOString(),
+        ...await knowledgeGeneration(projectId, signal),
+      }),
+    refreshSummary: async (cardId: string, signal: AbortSignal) =>
+      refreshKnowledgeSummary({
+        db: ctx.db, projectId, engine: generateSummary, cardId, signal,
+        ...await knowledgeGeneration(projectId, signal),
+      }),
+    discuss: (origin: KnowledgeChatOrigin) => startKnowledgeDiscussion(ctx, { projectId, origin }),
+    suppress: (connectionId: string, suppressed: boolean) =>
+      setKnowledgeConnectionSuppressed(ctx.db, projectId, connectionId, suppressed),
+  };
+}
+
+export function knowledgeMaterialFor(projectId: string, materialId: string) {
+  return {
+    scope: () => getKnowledgeMaterialScope(ctx.db, projectId, materialId),
+    setLimit: async (page: number) => {
+      const result = await setKnowledgeMaterialPageLimit(ctx.db, projectId, materialId, page);
+      if (result.status === 'saved') await reconcileKnowledgeProject({ db: ctx.db, projectId });
+      return result;
+    },
+    saveSelection: (selections: readonly KnowledgeMaterialSelectionInput[]) =>
+      saveKnowledgeMaterialSelections(ctx.db, projectId, materialId, { kind: 'explicit', selections }),
+    clear: async () => {
+      const result = await replaceKnowledgeMaterialSelections(ctx.db, projectId, materialId, { kind: 'explicit', selections: [] });
+      if (result.status === 'saved') await reconcileKnowledgeProject({ db: ctx.db, projectId });
+      return result;
+    },
+  };
+}
+
 let opening: Promise<CoreCtx> | null = null;
 
 export function initApp(): Promise<CoreCtx> {
@@ -255,6 +345,7 @@ async function openApp(): Promise<CoreCtx> {
       chatSystemPrompt: CHAT_SYSTEM_PROMPT,
     };
   }
+  ctx.buildKnowledgeChatContext = buildChatContext;
   ctx.projectMemoryWritePrompt = PROJECT_MEMORY_WRITE_PROMPT;
   ctx.extractPdf = async (bytes, signal) => (await import('./platform/pdfReader')).extractPdf(bytes, signal);
   ctx.config = readContextConfig({ CHAT_RECENT_MESSAGES: import.meta.env.CHAT_RECENT_MESSAGES });
