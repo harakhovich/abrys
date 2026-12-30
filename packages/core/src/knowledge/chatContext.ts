@@ -6,9 +6,12 @@ import { getKnowledgeSummary } from './cardSummary';
 import { getKnowledgeChatOrigin } from './chatOrigin';
 import {
   buildKnowledgeModelReads,
-  checkKnowledgeModelSourcesCurrent,
   createKnowledgeModelRun,
 } from './modelReads';
+import {
+  checkKnowledgeScopedSourcesCurrent,
+  loadKnowledgeMaterialPolicies,
+} from './scopedSources';
 import { knowledgeSourceRefKey } from './sourceState';
 import { listKnowledgeCards, listKnowledgeConnections } from './storage';
 import type {
@@ -38,8 +41,9 @@ import type {
  *
  * Immediately before the loader returns, it rechecks
  * the chat project, the stored origin, the fresh
- * summaries, and every source the engine opened. A
- * change at any step returns null.
+ * summaries, and every source the engine opened
+ * against the snapshot material policies. A narrowed
+ * or replaced policy returns null.
  */
 
 export type KnowledgeChatContextLoadInput = Readonly<{
@@ -143,6 +147,8 @@ export async function loadKnowledgeChatContext(
       connections: await listKnowledgeConnections(tx, projectId),
     }));
     throwIfAborted(signal);
+    const materialPolicies = await loadKnowledgeMaterialPolicies(ctx.db, projectId, { signal });
+    throwIfAborted(signal);
     const freshSummaries = await collectFreshSummaries(
       ctx.db,
       projectId,
@@ -186,7 +192,9 @@ export async function loadKnowledgeChatContext(
     );
     if (!sameFreshSummaries(freshSummaries, currentSummaries)) return null;
     if (run.usedRefs.size > 0
-      && !(await checkKnowledgeModelSourcesCurrent(ctx.db, projectId, run.usedRefs.values(), signal))) {
+      && !(await checkKnowledgeScopedSourcesCurrent(
+        ctx.db, projectId, run.usedRefs.values(), materialPolicies, { signal },
+      ))) {
       return null;
     }
     for (const source of result.sources) {
