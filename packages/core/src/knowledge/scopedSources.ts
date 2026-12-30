@@ -61,6 +61,28 @@ function policiesEqual(left: KnowledgeMaterialReadPolicy, right: KnowledgeMateri
   });
 }
 
+/** Dedupe refs by exact locator key, keeping first occurrence order. */
+export function dedupeKnowledgeSourceRefs(refs: Iterable<KnowledgeSourceRef>): KnowledgeSourceRef[] {
+  const seen = new Set<string>();
+  const deduped: KnowledgeSourceRef[] = [];
+  for (const ref of refs) {
+    const key = knowledgeSourceRefKey(ref);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(ref);
+  }
+  return deduped;
+}
+
+/** Map each snapshot material policy to its policy revision. */
+export function knowledgePolicyRevisions(
+  policies: readonly KnowledgeScopedMaterialPolicy[],
+): Record<string, number> {
+  const revisions: Record<string, number> = {};
+  for (const entry of policies) revisions[entry.materialId] = entry.policyRevision;
+  return revisions;
+}
+
 /**
  * Load one built stored policy per material that has a
  * saved scope. Materials whose stored selections no
