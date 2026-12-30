@@ -39,16 +39,20 @@ describe('KnowledgeMap', () => {
     expect(screen.getByTestId('knowledge-zoom-out')).toBeTruthy();
   });
 
-  it('focuses a card from the keyboard list and marks it selected', async () => {
+  it('shows card details without narrowing the map until the user asks', async () => {
     const user = userEvent.setup();
     render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
     await user.click(screen.getByTestId('knowledge-list-item-performance'));
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
+    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.getByTestId('knowledge-selected').textContent).toContain('Performance review');
     expect(screen.getByTestId('knowledge-selected').textContent).toContain('Connections: 3');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('data-selected')).toBe('true');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('knowledge-list-item-performance').getAttribute('data-selected')).toBe('true');
+    expect(screen.getByTestId('knowledge-node-scheduling')).toBeTruthy();
+    expect(screen.queryByTestId('knowledge-node-tenure')).toBeNull();
+    await user.click(screen.getByTestId('knowledge-show-neighborhood'));
+    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
     expect(screen.getByTestId('knowledge-node-tenure')).toBeTruthy();
     expect(screen.queryByTestId('knowledge-node-scheduling')).toBeNull();
     await user.click(screen.getByTestId('knowledge-show-overview'));
@@ -132,7 +136,7 @@ describe('KnowledgeMap inspectors', () => {
     });
     expect(request.locator).toMatchObject({ kind: 'message', chatId: 'chat-a', threadId: 'thread-a', messageId: 'message-a-1' });
     expect(request.returnState.selection).toEqual({ kind: 'card', cardId: 'performance' });
-    expect(request.returnState.view).toEqual({ kind: 'focus', cardId: 'performance' });
+    expect(request.returnState.view).toEqual({ kind: 'overview' });
   });
 
   it('shows a connection inspector with origin, direction, explanation, and both endpoint sources', async () => {
@@ -241,7 +245,7 @@ describe('KnowledgeMap inspectors', () => {
     await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
     first.unmount();
     render(element);
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
+    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.getByTestId('knowledge-selected')).toBeTruthy();
     expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-list-item-performance');
   });

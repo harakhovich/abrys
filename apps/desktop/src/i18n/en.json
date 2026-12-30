@@ -432,6 +432,7 @@
   "knowledgeMap.search": "Search cards",
   "knowledgeMap.clearSearch": "Clear search",
   "knowledgeMap.list": "Cards",
+  "knowledgeMap.showNeighborhood": "Show neighborhood",
   "knowledgeMap.overview": "Overview",
   "knowledgeMap.focused": "Focused: {{title}}",
   "knowledgeMap.empty": "No cards yet.",

@@ -432,6 +432,7 @@
   "knowledgeMap.search": "Hledat karty",
   "knowledgeMap.clearSearch": "Vymazat hledání",
   "knowledgeMap.list": "Karty",
+  "knowledgeMap.showNeighborhood": "Zobrazit okolí",
   "knowledgeMap.overview": "Přehled",
   "knowledgeMap.focused": "Zaměřeno: {{title}}",
   "knowledgeMap.empty": "Zatím žádné karty.",

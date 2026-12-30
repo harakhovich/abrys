@@ -432,6 +432,7 @@
   "knowledgeMap.search": "Поиск карточек",
   "knowledgeMap.clearSearch": "Очистить поиск",
   "knowledgeMap.list": "Карточки",
+  "knowledgeMap.showNeighborhood": "Показать окружение",
   "knowledgeMap.overview": "Обзор",
   "knowledgeMap.focused": "Фокус: {{title}}",
   "knowledgeMap.empty": "Карточек пока нет.",

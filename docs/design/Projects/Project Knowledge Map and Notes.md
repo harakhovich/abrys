@@ -12,6 +12,10 @@ The [V1 plan](../../roadmap/Knowledge%20Map%20and%20Notes%20V1.md) records the p
 
 The static Learning engine is the default. The desktop and browser use the same project operations. The CLI and headless tests can call Core with the same engine and an injected completion function.
 
+## Card selection
+
+Selecting a card keeps the current map view. It opens the details panel and highlights related cards and connections. Show the details beside the canvas when space permits. On narrow screens, show them before the canvas. Use **Show neighborhood** to limit the canvas to the selected card and its surroundings.
+
 ## Acceptance evidence
 
 Paths below are relative to the repository root. Several rows combine focused tests. The browser test opens the real project routes and the headless tests use a SQLite project.

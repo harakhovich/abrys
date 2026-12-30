@@ -94,6 +94,7 @@ function KnowledgeMapSourceList({
 
 export function CardInspector({
   card,
+  onShowNeighborhood,
   projectId,
   connections,
   byId,
@@ -103,6 +104,7 @@ export function CardInspector({
   onClose,
 }: KnowledgeMapInspectorProps & Readonly<{
   card: KnowledgeCard;
+  onShowNeighborhood: () => void;
   projectId: string;
   connections: readonly KnowledgeConnection[];
 }>) {
@@ -128,6 +130,11 @@ export function CardInspector({
         </Button>
       </div>
       <p>{card.description}</p>
+      <div>
+        <Button variant="secondary" data-testid="knowledge-show-neighborhood" onClick={onShowNeighborhood}>
+          {t('knowledgeMap.showNeighborhood')}
+        </Button>
+      </div>
       <p>
         {isRootKnowledgeCard(card, byId) ? t('knowledgeMap.root') : t('knowledgeMap.child')}
         {parent ? ` · ${t('knowledgeMap.parent', { title: parent.title })}` : ''}

@@ -11,7 +11,7 @@ import {
   type NodeTypes,
 } from '@xyflow/react';
 import '@xyflow/react/style.css';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useSession } from '../../session';
 import { Button } from '../ui/button';
 import { Field } from '../ui/Field';
@@ -148,6 +148,11 @@ export function KnowledgeMap({
     const target = initialReturn ? knowledgeMapFocusTarget(initialReturn.selection) : null;
     return target ? knowledgeMapFocusTestId(target) : null;
   });
+  const inspector = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selection) inspector.current?.querySelector('h3')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selection]);
+
   const [query, setQuery] = useState('');
   const [positions, setPositions] = useState<ReadonlyMap<string, KnowledgeMapPoint>>(() =>
     layoutKnowledgeMap(cards, new Map()),
@@ -214,7 +219,6 @@ export function KnowledgeMap({
   function selectCard(cardId: string) {
     if (!byId.has(cardId)) return;
     setSelection(knowledgeMapCardSelection(cardId));
-    setView({ kind: 'focus', cardId });
     onSelectCard?.(cardId);
     onSelectConnection?.(null);
   }
@@ -338,53 +342,57 @@ export function KnowledgeMap({
         ) : null}
       </div>
 
-      <div className="knowledge-map-canvas" data-testid="knowledge-map-canvas" aria-label={t('knowledgeMap.canvas')}>
-        <ReactFlow
-          key={projectId}
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          edgesReconnectable={false}
-          deleteKeyCode={null}
-          fitView={savedViewport === null}
-          defaultViewport={savedViewport ?? undefined}
-          fitViewOptions={{ padding: 0.15 }}
-          minZoom={0.25}
-          maxZoom={2}
-          onNodeClick={(_event, node) => selectCard(node.id)}
-          onEdgeClick={(_event, edge) => selectConnection(edge.id)}
-          onPaneClick={showOverview}
-          onMoveEnd={(_event, viewport) => saveKnowledgeMapViewport(projectId, viewport)}
-        >
-          <Background gap={24} color="var(--border-subtle)" />
-          <KnowledgeMapCanvasControls />
-        </ReactFlow>
+      <div className="knowledge-map-workspace">
+        <div className="knowledge-map-details" ref={inspector} hidden={!selectedCard && !selectedConnection}>
+          {selectedCard ? (
+            <CardInspector
+              onShowNeighborhood={() => setView({ kind: 'focus', cardId: selectedCard.id })}
+              card={selectedCard}
+              projectId={projectId}
+              connections={connections}
+              byId={byId}
+              resolveSource={resolveSource}
+              onOpenSource={handleOpenSource}
+              onSelectCard={selectCard}
+              onClose={closeInspector}
+            />
+          ) : selectedConnection ? (
+            <ConnectionInspector
+              connection={selectedConnection}
+              projectId={projectId}
+              byId={byId}
+              resolveSource={resolveSource}
+              onOpenSource={handleOpenSource}
+              onSelectCard={selectCard}
+              onClose={closeInspector}
+            />
+          ) : null}
+        </div>
+        <div className="knowledge-map-canvas" data-testid="knowledge-map-canvas" aria-label={t('knowledgeMap.canvas')}>
+          <ReactFlow
+            key={projectId}
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            edgesReconnectable={false}
+            deleteKeyCode={null}
+            fitView={savedViewport === null}
+            defaultViewport={savedViewport ?? undefined}
+            fitViewOptions={{ padding: 0.15 }}
+            minZoom={0.25}
+            maxZoom={2}
+            onNodeClick={(_event, node) => selectCard(node.id)}
+            onEdgeClick={(_event, edge) => selectConnection(edge.id)}
+            onPaneClick={showOverview}
+            onMoveEnd={(_event, viewport) => saveKnowledgeMapViewport(projectId, viewport)}
+          >
+            <Background gap={24} color="var(--border-subtle)" />
+            <KnowledgeMapCanvasControls />
+          </ReactFlow>
+        </div>
       </div>
-
-      {selectedCard ? (
-        <CardInspector
-          card={selectedCard}
-          projectId={projectId}
-          connections={connections}
-          byId={byId}
-          resolveSource={resolveSource}
-          onOpenSource={handleOpenSource}
-          onSelectCard={selectCard}
-          onClose={closeInspector}
-        />
-      ) : selectedConnection ? (
-        <ConnectionInspector
-          connection={selectedConnection}
-          projectId={projectId}
-          byId={byId}
-          resolveSource={resolveSource}
-          onOpenSource={handleOpenSource}
-          onSelectCard={selectCard}
-          onClose={closeInspector}
-        />
-      ) : null}
 
       {visible.connections.length > 0 ? (
         <section className="knowledge-map-list-section" aria-label={t('knowledgeMap.connectionsList')}>

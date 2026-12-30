@@ -5,6 +5,7 @@
   padding: var(--space-4);
   min-height: 100%;
   box-sizing: border-box;
+  container-type: inline-size;
   color: var(--fg-primary);
 }
 
@@ -32,6 +33,35 @@
   flex: 1 1 260px;
   min-width: 200px;
   max-width: 420px;
+}
+
+.knowledge-map-workspace {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.knowledge-map-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container (min-width: 780px) {
+  .knowledge-map-workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 34%);
+    align-items: start;
+  }
+
+  .knowledge-map-details {
+    grid-column: 2;
+    grid-row: 1;
+    max-height: 560px;
+    overflow: auto;
+  }
+
+  .knowledge-map-canvas {
+    grid-column: 1;
+    grid-row: 1;
+  }
 }
 
 .knowledge-map-canvas {

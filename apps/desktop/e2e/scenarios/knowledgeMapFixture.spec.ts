@@ -13,8 +13,13 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 
   await page.getByTestId('knowledge-list-item-performance').click();
+  await expect(page.getByTestId('knowledge-map-status')).toHaveText('Overview');
+  const inspector = page.getByTestId('knowledge-selected');
+  await expect(inspector).toBeInViewport();
+  await expect(inspector).toContainText('Connections: 3');
+  await expect(page.getByTestId('knowledge-node-scheduling')).toBeVisible();
+  await page.getByTestId('knowledge-show-neighborhood').click();
   await expect(page.getByTestId('knowledge-map-status')).toHaveText('Focused: Performance review');
-  await expect(page.getByTestId('knowledge-selected')).toContainText('Connections: 3');
   await expect(page.getByTestId('knowledge-node-performance')).toHaveAttribute('data-selected', 'true');
   await expect(page.getByTestId('knowledge-node-tenure')).toBeVisible();
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
@@ -24,6 +29,7 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   await page.getByTestId('knowledge-zoom-out').click();
   await expect(page.getByTestId('knowledge-map-canvas')).toBeVisible();
 
+  await page.getByTestId('knowledge-show-overview').click();
   await page.getByTestId('knowledge-search').fill('calendar');
   await expect(page.getByTestId('knowledge-list-item-scheduling')).toBeVisible();
   await expect(page.getByTestId('knowledge-list-item-performance')).toHaveCount(0);
@@ -32,6 +38,8 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   await page.getByTestId('knowledge-map-fixture-add-node').click();
   await expect(page.getByTestId('knowledge-list-item-fixture-added-1')).toBeVisible();
   await page.getByTestId('knowledge-list-item-fixture-added-1').click();
+  await expect(inspector).toBeInViewport();
+  await page.getByTestId('knowledge-show-neighborhood').click();
   await expect(page.getByTestId('knowledge-node-fixture-added-1')).toBeVisible();
 
   await page.getByTestId('knowledge-map-fixture-project').selectOption('fixture-empty');
