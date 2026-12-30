@@ -38,6 +38,7 @@ export type KnowledgeNotesProps = Readonly<{
   refreshing?: boolean;
   refreshErrorCode?: KnowledgeErrorCode | null;
   onRefresh?: () => void;
+  hideRefreshAction?: boolean;
   resolveSource?: (ref: KnowledgeSourceRef) => KnowledgeSourceResolution;
   onOpenSource?: (request: KnowledgeNotesSourceOpenRequest) => void;
   onSelectSection?: (sectionId: string | null) => void;
@@ -55,6 +56,7 @@ export function KnowledgeNotes({
   refreshing = false,
   refreshErrorCode = null,
   onRefresh,
+  hideRefreshAction = false,
   resolveSource,
   onOpenSource,
   onSelectSection,
@@ -154,9 +156,9 @@ export function KnowledgeNotes({
             {t('knowledgeNotes.generatedAt', { date: note.generatedAt })} · {t('knowledgeNotes.revision', { revision: note.revision })}
           </p>
         ) : null}
-        <Button variant="secondary" data-testid="knowledge-notes-refresh" disabled={refreshing} onClick={() => onRefresh?.()}>
+        {!hideRefreshAction && <Button variant="secondary" data-testid="knowledge-notes-refresh" disabled={refreshing} onClick={() => onRefresh?.()}>
           {t('knowledgeNotes.refresh')}
-        </Button>
+        </Button>}
       </div>
       {refreshing ? (
         <p role="status" className="knowledge-notes-status" data-testid="knowledge-notes-refreshing">

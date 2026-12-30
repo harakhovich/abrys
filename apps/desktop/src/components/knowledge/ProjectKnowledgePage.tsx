@@ -139,35 +139,51 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
   const resolveSource = (ref: KnowledgeSourceRef): KnowledgeSourceResolution =>
     sources.data?.get(sourceKey(ref)) ?? { status: 'unavailable' };
   const title = scope?.kind === 'card' ? graphData.cardById.get(scope.cardId)?.title : undefined;
+  const updateLabel = scope ? t('knowledgeNotes.refresh') : t('knowledgeActions.update');
   return (
-    <main className={scope ? 'project-page' : 'project-knowledge-board'}>
-      <nav className={scope ? 'knowledge-notes-header' : 'knowledge-board-project-bar'} aria-label={t('knowledgeMap.title')}>
-        <Link to="/projects/$projectId" params={params}>{project.data.title}</Link>
-        <Link to="/projects/$projectId/map" params={params}>{t('knowledgeMap.title')}</Link>
-        <Link to="/projects/$projectId/notes" params={params}>{t('knowledgeNotes.title')}</Link>
-        {!scope && <Button onClick={() => generation.mutate(null)} disabled={generation.isPending}>{t('knowledgeActions.update')}</Button>}
-        {generation.isPending && <Button variant="secondary" onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>}
-        {!scope && generation.isPending && <span role="status">{t('knowledgeActions.progress', { count: progress })}</span>}
-        {!scope && graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
-          <summary>{t('knowledgeActions.hidden')}</summary>
-          <div className="knowledge-board-hidden-content">
-            {graphData.suppressed.map((edge) => <div key={edge.id}>
-              {graphData.cardById.get(edge.fromId)?.title} · {edge.label} · {graphData.cardById.get(edge.toId)?.title}
-              <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: edge.id, suppressed: false })}>{t('knowledgeActions.restore')}</Button>
-            </div>)}
-          </div>
-        </details>}
+    <main className="project-knowledge-board">
+      <nav className="knowledge-board-project-bar knowledge-project-nav" aria-label={t('knowledgeMap.title')}>
+        <Link className="knowledge-project-title" to="/projects/$projectId" params={params} title={project.data.title}>
+          {project.data.title}
+        </Link>
+        <div className="knowledge-project-segments">
+          <Link to="/projects/$projectId/map" params={params} data-active={!scope} aria-current={scope ? undefined : 'page'}>
+            {t('knowledgeMap.navMap')}
+          </Link>
+          <Link to="/projects/$projectId/notes" params={params} data-active={Boolean(scope)} aria-current={scope ? 'page' : undefined}>
+            {t('knowledgeMap.navNotes')}
+          </Link>
+        </div>
+        <div className="knowledge-project-actions">
+          {!scope && graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
+            <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
+            <div className="knowledge-board-hidden-content">
+              {graphData.suppressed.map((edge) => <div key={edge.id}>
+                {graphData.cardById.get(edge.fromId)?.title} · {edge.label} · {graphData.cardById.get(edge.toId)?.title}
+                <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: edge.id, suppressed: false })}>{t('knowledgeActions.restore')}</Button>
+              </div>)}
+            </div>
+          </details>}
+          {generation.isPending
+            ? <Button variant="ghost" size="action" onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>
+            : <Button variant="secondary" size="action" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
+              <span aria-hidden="true">↻</span> {t('knowledgeActions.updateShort')}
+            </Button>}
+        </div>
       </nav>
+      {!scope && generation.isPending && <span className="knowledge-project-progress" role="status">{t('knowledgeActions.progress', { count: progress })}</span>}
       {(!scope && error || feedback.isError || discussion.isError) && <p role="alert">{t('error.generic')}</p>}
       {scope ? (
-        <KnowledgeNotes
-          projectId={projectId} scope={scope} note={note}
-          freshness={notes.data?.status ?? 'missing'}
-          staleSectionIds={notes.data?.status === 'stale' ? notes.data.staleSectionIds : []}
-          scopeTitle={title ?? null} refreshing={generation.isPending} refreshErrorCode={error}
-          onRefresh={() => generation.mutate(null)} resolveSource={resolveSource}
-          onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
-        />
+        <div className="knowledge-project-notes-content">
+          <KnowledgeNotes
+            projectId={projectId} scope={scope} note={note}
+            freshness={notes.data?.status ?? 'missing'}
+            staleSectionIds={notes.data?.status === 'stale' ? notes.data.staleSectionIds : []}
+            scopeTitle={title ?? null} refreshing={generation.isPending} refreshErrorCode={error}
+            hideRefreshAction resolveSource={resolveSource}
+            onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
+          />
+        </div>
       ) : (
         <KnowledgeMap projectId={projectId} cards={graphData.cards} connections={graphData.connections}
           renderCardActions={(card, remember) => <>
