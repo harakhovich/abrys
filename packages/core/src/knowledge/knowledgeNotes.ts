@@ -3,12 +3,18 @@ import { ulid } from '../domain/ulid';
 import { getProject } from '../db/repos/projectsRepo';
 import {
   buildKnowledgeModelReads,
-  checkKnowledgeModelSourcesCurrent,
   createKnowledgeModelRun,
   resolveKnowledgeModelSelection,
   type KnowledgeModelRun,
 } from './modelReads';
 import { planKnowledgeNotePublication, publishKnowledgeNote } from './notePlan';
+import {
+  checkKnowledgeScopedSourcesCurrent,
+  classifyKnowledgePassageRefs,
+  dedupeKnowledgeSourceRefs,
+  knowledgePolicyRevisions,
+  loadKnowledgeMaterialPolicies,
+} from './scopedSources';
 import {
   classifyKnowledgeMessageRefs,
   knowledgeSourceRefKey,
@@ -17,9 +23,11 @@ import {
 import {
   getKnowledgeGraphState,
   getKnowledgeNote,
+  getKnowledgeNoteEvidence,
   listKnowledgeCards,
   listKnowledgeConnections,
   writeKnowledgeNote,
+  writeKnowledgeNoteEvidence,
 } from './storage';
 import type {
   KnowledgeCard,
@@ -44,15 +52,17 @@ import type {
  * Project scoped Knowledge Notes reads and refresh for T13d.
  *
  * The getter is read only. It reads the graph and the stored
- * note in one local transaction. It classifies every message
+ * note in one local transaction. It classifies every
  * citation and every current discussion or connection source
- * of a section dependency. A section with a citation or a
- * dependency source that lost access or has no classification
- * never reaches the caller, even when the section cites
- * another source. A superseded or revision stale section
- * stays visible with a stale status. Fresh requires every
- * section to use current dependencies and current citations
- * and to cover exactly the current candidate set.
+ * of a section dependency. Passage sources classify only
+ * through the stored material policy. A section with a
+ * citation, a dependency source, or a lineage source that
+ * lost access or has no classification never reaches the
+ * caller, even when the section cites another source. A
+ * superseded or revision stale section stays visible with
+ * a stale status. Fresh requires every section to use
+ * current dependencies and current citations and to cover
+ * exactly the current candidate set.
  *
  * Refresh reads one consistent snapshot. It classifies
  * candidate evidence before generation. Lost access or a
@@ -69,10 +79,14 @@ import type {
  * when the engine opened the handle through reads.source
  * in this run. One short final transaction rechecks project
  * scope, graph revision, candidate objects and revisions,
- * every actual input source version and every output
- * citation, and the publication revision before it writes
- * one note row. Summary reads and writes play no part in
- * this flow.
+ * snapshot material policies, every actual input source
+ * version, every opened source, every output citation,
+ * retained lineage, and the publication revision before
+ * it writes one note row and its evidence lineage. The
+ * lineage records every source sent to the model for a
+ * section, including material passages the draft did not
+ * cite. Summary reads and writes play no part in this
+ * flow.
  */
 
 export type KnowledgeGenerateNotesFunction = KnowledgeEngine['generateNotes'];
@@ -303,11 +317,11 @@ type CandidateInputCheck =
   | Readonly<{ status: 'blocked' }>;
 
 /**
- * Pure candidate input rule. A non-message ref has no
- * classification in this slice. An unavailable message ref
- * blocks generation. A superseded ref does not block and
- * does not count as a current input. Only current refs
- * stay in the input list.
+ * Pure candidate input rule. An unavailable or
+ * unclassified ref blocks generation. A superseded ref
+ * does not block and does not count as a current input.
+ * Only current refs stay in the input list. Passage refs
+ * classify only through the stored material policy.
  */
 function candidateInputDecision(
   refs: readonly KnowledgeSourceRef[],
@@ -316,7 +330,6 @@ function candidateInputDecision(
   const statusByKey = new Map(classified.map((entry) => [knowledgeSourceRefKey(entry.ref), entry.status]));
   const currentRefs: KnowledgeSourceRef[] = [];
   for (const ref of refs) {
-    if (ref.kind !== 'message') return { status: 'blocked' };
     const status = statusByKey.get(knowledgeSourceRefKey(ref));
     if (status === undefined || status === 'unavailable') return { status: 'blocked' };
     if (status === 'current') currentRefs.push(ref);
@@ -330,10 +343,18 @@ async function checkCandidateInputs(
   refs: readonly KnowledgeSourceRef[],
   signal: AbortSignal | undefined,
 ): Promise<CandidateInputCheck> {
-  const messageRefs = refs.filter(
-    (ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message',
-  );
-  const classified = await classifyKnowledgeMessageRefs(db, projectId, messageRefs, { signal });
+  const classified = [
+    ...await classifyKnowledgeMessageRefs(
+      db, projectId,
+      refs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
+      { signal },
+    ),
+    ...await classifyKnowledgePassageRefs(
+      db, projectId,
+      refs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage'),
+      { signal },
+    ),
+  ];
   return candidateInputDecision(refs, classified);
 }
 
@@ -374,6 +395,26 @@ async function invokeGenerateNotes(
   }
 }
 
+type TrackedModelCall = Readonly<{
+  outcome: ModelCallOutcome;
+  openedRefs: readonly KnowledgeSourceRef[];
+}>;
+
+async function invokeTrackedGenerateNotes(
+  generateNotes: KnowledgeGenerateNotesFunction,
+  ctx: KnowledgeEngineContext,
+  input: KnowledgeGenerateNotesInput,
+  run: KnowledgeModelRun,
+  signal: AbortSignal | undefined,
+): Promise<TrackedModelCall> {
+  const before = new Set(run.usedRefs.keys());
+  const outcome = await invokeGenerateNotes(generateNotes, ctx, input, signal);
+  const openedRefs = outcome.status === 'ok'
+    ? [...run.usedRefs.values()].filter((ref) => !before.has(knowledgeSourceRefKey(ref)))
+    : [];
+  return { outcome, openedRefs };
+}
+
 export async function getKnowledgeNotes(
   db: SqlDriver,
   projectId: string,
@@ -393,37 +434,59 @@ export async function getKnowledgeNotes(
     const connections = await listKnowledgeConnections(tx, projectId);
     const note = await getKnowledgeNote(tx, projectId, scope);
     throwIfAborted(signal);
-    if (!note) return { cards, connections, note: null, classified: [] as readonly KnowledgeClassifiedSourceRef[] };
+    if (!note) {
+      return {
+        cards, connections, note: null,
+        classified: [] as readonly KnowledgeClassifiedSourceRef[], evidence: null,
+      };
+    }
     const cardById = new Map(cards.map((card) => [card.id, card]));
     const connectionById = new Map(connections.map((connection) => [connection.id, connection]));
-    const messageRefs: KnowledgeSourceRef[] = [];
+    const allRefs: KnowledgeSourceRef[] = [];
     const seen = new Set<string>();
-    const addMessageRef = (ref: KnowledgeSourceRef): void => {
-      if (ref.kind !== 'message') return;
+    const addRef = (ref: KnowledgeSourceRef): void => {
       const key = knowledgeSourceRefKey(ref);
       if (seen.has(key)) return;
       seen.add(key);
-      messageRefs.push(ref);
+      allRefs.push(ref);
     };
     for (const section of note.sections) {
-      for (const ref of Object.values(section.citations)) addMessageRef(ref);
+      for (const ref of Object.values(section.citations)) addRef(ref);
       for (const cardId of Object.keys(section.cards)) {
         const card = cardById.get(cardId);
         if (!card) continue;
         for (const discussion of card.discussions) {
-          for (const ref of discussion.sources) addMessageRef(ref);
+          for (const ref of discussion.sources) addRef(ref);
         }
       }
       for (const connectionId of Object.keys(section.connections)) {
         const connection = connectionById.get(connectionId);
         if (!connection) continue;
-        for (const ref of connection.fromSources) addMessageRef(ref);
-        for (const ref of connection.toSources) addMessageRef(ref);
+        for (const ref of connection.fromSources) addRef(ref);
+        for (const ref of connection.toSources) addRef(ref);
       }
     }
-    const classified = await classifyKnowledgeMessageRefs(tx, projectId, messageRefs, { signal });
+    const evidence = await getKnowledgeNoteEvidence(tx, projectId, scope);
     throwIfAborted(signal);
-    return { cards, connections, note, classified };
+    if (evidence) {
+      for (const entry of Object.values(evidence.sections)) {
+        for (const ref of entry.refs) addRef(ref);
+      }
+    }
+    const classified = [
+      ...await classifyKnowledgeMessageRefs(
+        tx, projectId,
+        allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
+        { signal },
+      ),
+      ...await classifyKnowledgePassageRefs(
+        tx, projectId,
+        allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage'),
+        { signal },
+      ),
+    ];
+    throwIfAborted(signal);
+    return { cards, connections, note, classified, evidence };
   });
   throwIfAborted(signal);
   if (!snapshot.note) return { status: 'missing', scope: copyScope(scope) };
@@ -451,25 +514,27 @@ export async function getKnowledgeNotes(
     let citationLostAccess = false;
     let citationSuperseded = false;
     for (const ref of Object.values(section.citations)) {
-      if (ref.kind !== 'message') {
-        citationLostAccess = true;
-        continue;
-      }
       const status = statusByKey.get(knowledgeSourceRefKey(ref)) ?? 'unavailable';
       if (status === 'unavailable') citationLostAccess = true;
       if (status === 'superseded') citationSuperseded = true;
     }
     let dependencyLostAccess = false;
     let dependencySuperseded = false;
+    let lineageLostAccess = false;
+    let lineageSuperseded = false;
     const inspectDependencyRef = (ref: KnowledgeSourceRef): void => {
-      if (ref.kind !== 'message') {
-        dependencyLostAccess = true;
-        return;
-      }
       const status = statusByKey.get(knowledgeSourceRefKey(ref)) ?? 'unavailable';
       if (status === 'unavailable') dependencyLostAccess = true;
       if (status === 'superseded') dependencySuperseded = true;
     };
+    const lineageEntry = snapshot.evidence?.sections[section.id];
+    if (lineageEntry) {
+      for (const ref of lineageEntry.refs) {
+        const status = statusByKey.get(knowledgeSourceRefKey(ref)) ?? 'unavailable';
+        if (status === 'unavailable') lineageLostAccess = true;
+        if (status === 'superseded') lineageSuperseded = true;
+      }
+    }
     for (const cardId of Object.keys(section.cards)) {
       const card = dependencyCardById.get(cardId);
       if (!card) continue;
@@ -483,11 +548,11 @@ export async function getKnowledgeNotes(
       for (const ref of connection.fromSources) inspectDependencyRef(ref);
       for (const ref of connection.toSources) inspectDependencyRef(ref);
     }
-    if (citationLostAccess || dependencyLostAccess) {
+    if (citationLostAccess || dependencyLostAccess || lineageLostAccess) {
       staleSectionIds.push(section.id);
       continue;
     }
-    if (!dependencyFresh || citationSuperseded || dependencySuperseded) staleSectionIds.push(section.id);
+    if (!dependencyFresh || citationSuperseded || dependencySuperseded || lineageSuperseded) staleSectionIds.push(section.id);
     accessibleSections.push(section);
   }
   const coverageExact = sameStringSet([...coveredCards], Object.keys(cardRevisions))
@@ -522,6 +587,10 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
       return { graphRevision: graph.revision, cards, connections, note };
     });
     throwIfAborted(signal);
+    const previous = snapshot.note;
+    const materialPolicies = await loadKnowledgeMaterialPolicies(db, projectId, { signal });
+    const previousEvidence = previous === null ? null : await getKnowledgeNoteEvidence(db, projectId, scope);
+    throwIfAborted(signal);
     const scoped = scopedGraph(snapshot.cards, snapshot.connections, scope);
     if (scope.kind === 'card' && scoped.cards.length === 0) {
       return errorResult('source-unavailable', 'Knowledge card is unavailable.', false);
@@ -533,7 +602,6 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
     const connectionRevisions = revisionMap(scoped.connections);
     const cardIds = scoped.cards.map((card) => card.id);
     const connectionIds = scoped.connections.map((connection) => connection.id);
-    const previous = snapshot.note;
     const candidateCheck = await checkCandidateInputs(
       db,
       projectId,
@@ -566,6 +634,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
     const useComplete = previous === null
       && scoped.cards.length + scoped.connections.length <= COMPLETE_MAX_CANDIDATES;
 
+    const openedRefsByKey = new Map<string, readonly KnowledgeSourceRef[]>();
     let items: readonly KnowledgeNotesPlanItem[];
     let drafts: readonly KnowledgeNotesSectionDraft[];
     if (useComplete) {
@@ -612,18 +681,19 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
         if (entry.disposition === 'retained') continue;
         const item = items.find((candidate) => candidate.key === entry.key);
         if (!item) return errorResult('invalid-output', 'Invalid knowledge note plan.', true);
-        const sectionOutcome = await invokeGenerateNotes(generateNotes, ctx, {
+        const tracked = await invokeTrackedGenerateNotes(generateNotes, ctx, {
           mode: 'section',
           scope: copyScope(scope),
           cardIds: item.cardIds,
           connectionIds: item.connectionIds,
           item,
-        }, signal);
-        if (sectionOutcome.status === 'error') return sectionOutcome;
-        if (sectionOutcome.result.mode !== 'section') {
+        }, run, signal);
+        if (tracked.outcome.status === 'error') return tracked.outcome;
+        if (tracked.outcome.result.mode !== 'section') {
           return errorResult('invalid-output', 'Knowledge notes mode does not match the request.', true);
         }
-        collectedDrafts.push(sectionOutcome.result.section);
+        openedRefsByKey.set(entry.key, tracked.openedRefs);
+        collectedDrafts.push(tracked.outcome.result.section);
       }
       drafts = collectedDrafts;
     }
@@ -641,6 +711,39 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
     });
     if (published.status !== 'ok') return { status: 'error', error: published.error };
     const publishedNote = published.note;
+    const cardById = new Map(scoped.cards.map((card) => [card.id, card]));
+    const connectionById = new Map(scoped.connections.map((connection) => [connection.id, connection]));
+    const dependencyRefsOf = (section: KnowledgeSection): KnowledgeSourceRef[] => {
+      const refs: KnowledgeSourceRef[] = [];
+      for (const cardId of Object.keys(section.cards)) {
+        const card = cardById.get(cardId);
+        if (card) for (const discussion of card.discussions) refs.push(...discussion.sources);
+      }
+      for (const connectionId of Object.keys(section.connections)) {
+        const connection = connectionById.get(connectionId);
+        if (connection) refs.push(...connection.fromSources, ...connection.toSources);
+      }
+      return refs;
+    };
+    const snapshotRevisions = knowledgePolicyRevisions(materialPolicies);
+    const keyBySectionId = new Map(published.entries.map((entry) => [entry.sectionId, entry.key]));
+    const sectionsEvidence: Record<string, { refs: KnowledgeSourceRef[]; policyRevisions: Record<string, number> }> = {};
+    for (const section of publishedNote.sections) {
+      const carried = previousEvidence?.sections[section.id];
+      if (carried) {
+        sectionsEvidence[section.id] = { refs: [...carried.refs], policyRevisions: { ...carried.policyRevisions } };
+        continue;
+      }
+      const key = keyBySectionId.get(section.id);
+      sectionsEvidence[section.id] = {
+        refs: dedupeKnowledgeSourceRefs([
+          ...(key ? (openedRefsByKey.get(key) ?? []) : []),
+          ...Object.values(section.citations),
+          ...dependencyRefsOf(section),
+        ]),
+        policyRevisions: { ...snapshotRevisions },
+      };
+    }
     throwIfAborted(signal);
 
     const outcome = await db.transaction(async (tx) => {
@@ -654,22 +757,18 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
       if ((currentNote?.revision ?? null) !== (previous?.revision ?? null)) return { status: 'conflict' as const };
       const currentScoped = scopedGraph(currentCards, currentConnections, scope);
       if (!sameScopedGraph(scoped, currentScoped)) return { status: 'conflict' as const };
-      const finalRefs: KnowledgeSourceRef[] = [];
-      const finalKeys = new Set<string>();
-      for (const ref of [
+      const finalRefs = dedupeKnowledgeSourceRefs([
         ...inputRefs,
         ...run.usedRefs.values(),
         ...publishedNote.sections.flatMap((section) => Object.values(section.citations)),
-      ]) {
-        const key = knowledgeSourceRefKey(ref);
-        if (!finalKeys.has(key)) {
-          finalKeys.add(key);
-          finalRefs.push(ref);
-        }
-      }
-      const sourcesCurrent = await checkKnowledgeModelSourcesCurrent(tx, projectId, finalRefs, signal);
+        ...Object.values(sectionsEvidence).flatMap((entry) => entry.refs),
+      ]);
+      const sourcesCurrent = await checkKnowledgeScopedSourcesCurrent(
+        tx, projectId, finalRefs, materialPolicies, { signal },
+      );
       if (!sourcesCurrent) return { status: 'conflict' as const };
       await writeKnowledgeNote(tx, projectId, publishedNote);
+      await writeKnowledgeNoteEvidence(tx, projectId, scope, { sections: sectionsEvidence });
       return { status: 'committed' as const, note: publishedNote };
     });
     if (outcome.status === 'conflict') {
