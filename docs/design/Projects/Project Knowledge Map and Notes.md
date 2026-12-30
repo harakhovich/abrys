@@ -16,7 +16,7 @@ The static Learning engine is the default. The desktop and browser use the same 
 
 One click selects a card and highlights its direct connections. Cards in the selected section stay at full opacity. The board keeps its current viewport. Open the card with a double click, Enter, or the Open button. A single click switches cards when the details drawer is open. An edge opens its connection details directly.
 
-The drawer has Content, Connections, and Sources tabs. The Back button restores the previous card and tab. Closing the drawer keeps the selected card and returns focus to it. Clicking empty space clears the selection and keeps the current board view.
+The drawer has Content, Connections, and Sources tabs. The Back button restores the previous card and tab. Closing the drawer keeps the selected card and returns focus to it. Clicking empty space clears the selection and keeps the current viewport. The board keeps cards at every level visible.
 
 Search and related-card navigation pan only when needed to show the card. Locate centers it. Root sections group related cards. The browser stores dragged positions for each project.
 

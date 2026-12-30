@@ -1,4 +1,4 @@
-import type { KnowledgeCard, KnowledgeConnection } from '@abrys/core';
+import type { KnowledgeCard } from '@abrys/core';
 import { describe, expect, it } from 'vitest';
 import {
   filterKnowledgeCards,
@@ -6,19 +6,11 @@ import {
   KNOWLEDGE_MAP_NODE_WIDTH,
   layoutKnowledgeMap,
   knowledgeMapSections,
-  selectVisibleKnowledgeMap,
   type KnowledgeMapPoint,
 } from './knowledgeMapLayout';
 
 function card(id: string, parentId: string | null): KnowledgeCard {
   return { id, parentId, title: id, description: `${id} description`, aliases: [], discussions: [], revision: 1 };
-}
-
-function connection(id: string, fromId: string, toId: string): KnowledgeConnection {
-  return {
-    id, fromId, toId, directed: false, label: id, explanation: `${id} explanation`,
-    origin: 'inference', fromSources: [], toSources: [], revision: 1,
-  };
 }
 
 const baseCards: readonly KnowledgeCard[] = [
@@ -28,12 +20,6 @@ const baseCards: readonly KnowledgeCard[] = [
   card('intervention', 'people'),
   card('release', 'scheduling'),
   card('tenure', 'performance'),
-];
-
-const baseConnections: readonly KnowledgeConnection[] = [
-  connection('incident', 'performance', 'intervention'),
-  connection('release-link', 'performance', 'release'),
-  connection('tenure-link', 'tenure', 'performance'),
 ];
 
 function overlaps(left: KnowledgeMapPoint, right: KnowledgeMapPoint): boolean {
@@ -109,25 +95,6 @@ describe('layoutKnowledgeMap', () => {
   it('places a card with a missing parent on the grid without throwing', () => {
     const result = layoutKnowledgeMap([card('orphan', 'missing')], new Map());
     expect(result.get('orphan')).toEqual({ x: 0, y: 0 });
-  });
-});
-
-describe('selectVisibleKnowledgeMap', () => {
-  it('overview shows roots and direct children with their real connections', () => {
-    const visible = selectVisibleKnowledgeMap(baseCards, baseConnections, { kind: 'overview' });
-    expect(visible.cards.map((entry) => entry.id)).toEqual(['people', 'scheduling', 'performance', 'intervention', 'release']);
-    expect(visible.connections.map((entry) => entry.id)).toEqual(['incident', 'release-link']);
-  });
-
-  it('focus shows the card, parent, children and connection neighbors', () => {
-    const visible = selectVisibleKnowledgeMap(baseCards, baseConnections, { kind: 'focus', cardId: 'performance' });
-    expect(visible.cards.map((entry) => entry.id)).toEqual(['people', 'performance', 'intervention', 'release', 'tenure']);
-    expect(visible.connections.map((entry) => entry.id)).toEqual(['incident', 'release-link', 'tenure-link']);
-  });
-
-  it('focus on a missing card falls back to overview', () => {
-    const visible = selectVisibleKnowledgeMap(baseCards, baseConnections, { kind: 'focus', cardId: 'missing' });
-    expect(visible.cards.map((entry) => entry.id)).toEqual(['people', 'scheduling', 'performance', 'intervention', 'release']);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { KnowledgeCard, KnowledgeConnection } from '@abrys/core';
+import type { KnowledgeCard } from '@abrys/core';
 
 export const KNOWLEDGE_MAP_NODE_WIDTH = 236;
 export const KNOWLEDGE_MAP_NODE_HEIGHT = 148;
@@ -9,15 +9,6 @@ const SECTION_WIDTH = KNOWLEDGE_MAP_NODE_WIDTH * 2 + GAP;
 export type KnowledgeMapPoint = Readonly<{ x: number; y: number }>;
 
 export type KnowledgeMapViewport = Readonly<{ x: number; y: number; zoom: number }>;
-
-export type KnowledgeMapView =
-  | Readonly<{ kind: 'overview' }>
-  | Readonly<{ kind: 'focus'; cardId: string }>;
-
-export type KnowledgeMapVisibleGraph = Readonly<{
-  cards: readonly KnowledgeCard[];
-  connections: readonly KnowledgeConnection[];
-}>;
 
 function cardById(cards: readonly KnowledgeCard[]): ReadonlyMap<string, KnowledgeCard> {
   const map = new Map<string, KnowledgeCard>();
@@ -133,48 +124,6 @@ export function knowledgeMapSections(
     const height = Math.max(...points.map((point) => point.y)) + KNOWLEDGE_MAP_NODE_HEIGHT + 24 - y;
     return [{ rootId, title: root.title, position: { x, y }, width, height }];
   });
-}
-
-/**
- * Cards and connections for one view. Overview shows roots and their
- * direct children. Focus shows a card, its parent, its direct children
- * and the other endpoint of each connection that touches it. A
- * connection is shown only when both endpoints are visible.
- */
-export function selectVisibleKnowledgeMap(
-  cards: readonly KnowledgeCard[],
-  connections: readonly KnowledgeConnection[],
-  view: KnowledgeMapView,
-): KnowledgeMapVisibleGraph {
-  const byId = cardById(cards);
-  let visibleIds: ReadonlySet<string>;
-  if (view.kind === 'focus' && byId.has(view.cardId)) {
-    const ids = new Set<string>([view.cardId]);
-    const focused = byId.get(view.cardId);
-    if (focused?.parentId !== null && focused?.parentId !== undefined && byId.has(focused.parentId)) {
-      ids.add(focused.parentId);
-    }
-    for (const card of cards) {
-      if (card.parentId === view.cardId) ids.add(card.id);
-    }
-    for (const connection of connections) {
-      if (connection.fromId === view.cardId) ids.add(connection.toId);
-      if (connection.toId === view.cardId) ids.add(connection.fromId);
-    }
-    visibleIds = ids;
-  } else {
-    visibleIds = new Set(
-      cards
-        .filter((card) => knowledgeCardDepth(card, byId) <= 1)
-        .map((card) => card.id),
-    );
-  }
-  return {
-    cards: cards.filter((card) => visibleIds.has(card.id)),
-    connections: connections.filter(
-      (connection) => visibleIds.has(connection.fromId) && visibleIds.has(connection.toId),
-    ),
-  };
 }
 
 /** Cards whose title, description or alias contains the query. Order is kept. */

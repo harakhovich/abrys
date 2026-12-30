@@ -33,19 +33,19 @@ async function openPalette(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('KnowledgeMap', () => {
-  it('shows roots and direct children in overview and keeps depth two cards in the list', () => {
+  it('shows every level of cards in overview', () => {
     render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
     expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.getByTestId('knowledge-node-people').getAttribute('data-kind')).toBe('root');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('data-kind')).toBe('child');
-    expect(screen.queryByTestId('knowledge-node-tenure')).toBeNull();
+    expect(screen.getByTestId('knowledge-node-tenure')).toBeTruthy();
     expect(screen.getByTestId('knowledge-list-item-tenure')).toBeTruthy();
     expect(screen.getByTestId('knowledge-fit-view')).toBeTruthy();
     expect(screen.getByTestId('knowledge-zoom-in')).toBeTruthy();
     expect(screen.getByTestId('knowledge-zoom-out')).toBeTruthy();
   });
 
-  it('shows card details without narrowing the map until the user asks', async () => {
+  it('keeps all cards visible when opening details and clearing selection', async () => {
     const user = userEvent.setup();
     render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
     await openPalette(user);
@@ -57,17 +57,12 @@ describe('KnowledgeMap', () => {
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('knowledge-list-item-performance').getAttribute('data-selected')).toBe('true');
     expect(screen.getByTestId('knowledge-node-scheduling')).toBeTruthy();
-    expect(screen.queryByTestId('knowledge-node-tenure')).toBeNull();
-    await user.click(screen.getByTestId('knowledge-inspector-close'));
-    fireEvent.click(screen.getByTestId('knowledge-show-neighborhood'));
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
     expect(screen.getByTestId('knowledge-node-tenure')).toBeTruthy();
-    expect(screen.queryByTestId('knowledge-node-scheduling')).toBeNull();
+    await user.click(screen.getByTestId('knowledge-inspector-close'));
+    expect(screen.queryByTestId('knowledge-show-neighborhood')).toBeNull();
     const pane = document.querySelector('.react-flow__pane');
     if (!pane) throw new Error('Expected the board pane.');
     fireEvent.click(pane);
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Focused: Performance review');
-    await user.click(screen.getByTestId('knowledge-show-overview'));
     expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.queryByTestId('knowledge-selected')).toBeNull();
   });
@@ -163,7 +158,6 @@ describe('KnowledgeMap inspectors', () => {
     });
     expect(request.locator).toMatchObject({ kind: 'message', chatId: 'chat-a', threadId: 'thread-a', messageId: 'message-a-1' });
     expect(request.returnState.selection).toEqual({ kind: 'card', cardId: 'performance' });
-    expect(request.returnState.view).toEqual({ kind: 'overview' });
   });
 
   it('shows a connection inspector with origin, direction, explanation, and both endpoint sources', async () => {

@@ -23,13 +23,11 @@ describe('knowledge map selection return state', () => {
     const state = createKnowledgeMapReturnState({
       projectId,
       selection: knowledgeMapCardSelection('performance'),
-      view: { kind: 'focus', cardId: 'performance' },
       viewport: { x: 10, y: 20, zoom: 1.5 },
     });
     expect(state).toEqual({
       projectId,
       selection: { kind: 'card', cardId: 'performance' },
-      view: { kind: 'focus', cardId: 'performance' },
       viewport: { x: 10, y: 20, zoom: 1.5 },
     });
     expect(state.selection).not.toBe(knowledgeMapCardSelection('performance'));
@@ -55,7 +53,7 @@ describe('knowledge map selection return state', () => {
     expect(restoreKnowledgeMapSelection(cards, connections, null)).toBeNull();
   });
 
-  it('restores a return state and falls back to the overview for a missing focus card', () => {
+  it('restores a return state with its saved viewport', () => {
     const restored = restoreKnowledgeMapReturnState(
       projectId,
       cards,
@@ -63,19 +61,17 @@ describe('knowledge map selection return state', () => {
       createKnowledgeMapReturnState({
         projectId,
         selection: knowledgeMapConnectionSelection('connection-incident'),
-        view: { kind: 'focus', cardId: 'missing' },
         viewport: { x: 1, y: 2, zoom: 1 },
       }),
     );
     expect(restored?.selection).toEqual({ kind: 'connection', connectionId: 'connection-incident' });
-    expect(restored?.view).toEqual({ kind: 'overview' });
+    expect(restored?.viewport).toEqual({ x: 1, y: 2, zoom: 1 });
   });
 
   it('rejects a return state for another project or a missing selection', () => {
     const state = createKnowledgeMapReturnState({
       projectId,
       selection: knowledgeMapCardSelection('performance'),
-      view: { kind: 'focus', cardId: 'performance' },
       viewport: null,
     });
     expect(restoreKnowledgeMapReturnState('other-project', cards, connections, state)).toBeNull();

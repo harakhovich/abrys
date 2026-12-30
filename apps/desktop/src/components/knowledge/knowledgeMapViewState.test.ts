@@ -22,13 +22,11 @@ describe('knowledge map viewport client state', () => {
     saveKnowledgeMapReturnState('project-a', {
       projectId: 'project-a',
       selection: { kind: 'connection', connectionId: 'connection-incident' },
-      view: { kind: 'focus', cardId: 'performance' },
       viewport: { x: 3, y: 4, zoom: 1.25 },
     });
     expect(takeKnowledgeMapReturnState('project-a')).toEqual({
       projectId: 'project-a',
       selection: { kind: 'connection', connectionId: 'connection-incident' },
-      view: { kind: 'focus', cardId: 'performance' },
       viewport: { x: 3, y: 4, zoom: 1.25 },
     });
     expect(takeKnowledgeMapReturnState('project-a')).toBeNull();

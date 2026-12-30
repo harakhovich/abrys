@@ -65,7 +65,6 @@ export function saveKnowledgeMapReturnState(projectId: string, state: KnowledgeM
         ? { kind: 'card', cardId: state.selection.cardId }
         : { kind: 'connection', connectionId: state.selection.connectionId }
       : null,
-    view: state.view.kind === 'focus' ? { kind: 'focus', cardId: state.view.cardId } : { kind: 'overview' },
     viewport: state.viewport ? { x: state.viewport.x, y: state.viewport.y, zoom: state.viewport.zoom } : null,
   });
 }
@@ -90,7 +89,6 @@ export function takeKnowledgeMapReturnState(projectId: string): KnowledgeMapRetu
         ? { kind: 'card', cardId: state.selection.cardId }
         : { kind: 'connection', connectionId: state.selection.connectionId }
       : null,
-    view: state.view.kind === 'focus' ? { kind: 'focus', cardId: state.view.cardId } : { kind: 'overview' },
     viewport: state.viewport ? { x: state.viewport.x, y: state.viewport.y, zoom: state.viewport.zoom } : null,
   };
 }

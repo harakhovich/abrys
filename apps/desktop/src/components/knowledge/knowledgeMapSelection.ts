@@ -1,11 +1,11 @@
 import type { KnowledgeCard, KnowledgeConnection } from '@abrys/core';
-import type { KnowledgeMapView, KnowledgeMapViewport } from './knowledgeMapLayout';
+import type { KnowledgeMapViewport } from './knowledgeMapLayout';
 
 /**
  * Pure selection and return-state rules for the knowledge map.
  *
  * A selection names one card or one connection. A return
- * state names the selection, view, and viewport to restore
+ * state names the selection and viewport to restore
  * after a source visit. These functions do not mutate
  * their inputs and do not read hidden state.
  */
@@ -40,7 +40,6 @@ export function knowledgeMapPanOffset(card: Bounds, visible: Bounds): Readonly<{
 export type KnowledgeMapReturnState = Readonly<{
   projectId: string;
   selection: KnowledgeMapSelection | null;
-  view: KnowledgeMapView;
   viewport: KnowledgeMapViewport | null;
   activeTab?: KnowledgeMapInspectorTab;
 }>;
@@ -87,12 +86,11 @@ export function knowledgeMapFocusTestId(target: KnowledgeMapFocusTarget): string
 
 /**
  * Build a return state from the current map state.
- * The selection and view are copied by value.
+ * The selection and viewport are copied by value.
  */
 export function createKnowledgeMapReturnState(input: Readonly<{
   projectId: string;
   selection: KnowledgeMapSelection | null;
-  view: KnowledgeMapView;
   viewport: KnowledgeMapViewport | null;
   activeTab?: KnowledgeMapInspectorTab;
 }>): KnowledgeMapReturnState {
@@ -104,10 +102,6 @@ export function createKnowledgeMapReturnState(input: Readonly<{
         ? { kind: 'card', cardId: input.selection.cardId }
         : { kind: 'connection', connectionId: input.selection.connectionId }
       : null,
-    view:
-      input.view.kind === 'focus'
-        ? { kind: 'focus', cardId: input.view.cardId }
-        : { kind: 'overview' },
     viewport: input.viewport
       ? { x: input.viewport.x, y: input.viewport.y, zoom: input.viewport.zoom }
       : null,
@@ -137,9 +131,7 @@ export function restoreKnowledgeMapSelection(
  * Restore a return state against current data.
  *
  * Returns null when the project differs or when the
- * selection names a missing card or connection. The
- * view falls back to the overview when it names a
- * missing card.
+ * selection names a missing card or connection.
  */
 export function restoreKnowledgeMapReturnState(
   projectId: string,
@@ -150,16 +142,10 @@ export function restoreKnowledgeMapReturnState(
   if (state.projectId !== projectId) return null;
   const selection = restoreKnowledgeMapSelection(cards, connections, state.selection);
   if (selection === null && state.selection !== null) return null;
-  const focusCardId = state.view.kind === 'focus' ? state.view.cardId : null;
-  const view: KnowledgeMapView =
-    focusCardId !== null && cards.some((card) => card.id === focusCardId)
-      ? { kind: 'focus', cardId: focusCardId }
-      : { kind: 'overview' };
   return {
     projectId,
     ...(state.activeTab ? { activeTab: state.activeTab } : {}),
     selection,
-    view,
     viewport: state.viewport ? { x: state.viewport.x, y: state.viewport.y, zoom: state.viewport.zoom } : null,
   };
 }
