@@ -1,16 +1,24 @@
 import { z } from 'zod';
 import type { SqlDriver } from '../db/sqlDriver';
 import {
-  checkKnowledgeModelSourcesCurrent,
   buildKnowledgeModelReads,
   createKnowledgeModelRun,
   resolveKnowledgeModelSource,
   type KnowledgeModelRun,
 } from './modelReads';
+import {
+  checkKnowledgeScopedSourcesCurrent,
+  classifyKnowledgePassageRefs,
+  dedupeKnowledgeSourceRefs,
+  knowledgePolicyRevisions,
+  loadKnowledgeMaterialPolicies,
+} from './scopedSources';
 import { classifyKnowledgeMessageRefs, knowledgeSourceRefKey } from './sourceState';
 import {
   getKnowledgeCard,
+  getKnowledgeSummaryEvidence,
   writeKnowledgeCard,
+  writeKnowledgeSummaryEvidence,
 } from './storage';
 import type {
   KnowledgeCard,
@@ -40,14 +48,22 @@ import type {
  *
  * Refresh reads one scoped snapshot for the one card. It
  * builds discussion drafts from current sources, and calls
- * the model outside every SQLite transaction. It verifies
- * the draft against handles in fully supported drafts only.
- * It writes only the one card in one final transaction.
- * The final transaction re-reads the card and rechecks
- * every resolved draft source and every verified source.
- * A conflict or abort leaves the saved summary untouched.
- * A summary write preserves the card revision and all other
- * card fields.
+ * the model outside every SQLite transaction. Passage
+ * sources resolve only through the stored material
+ * policy. It verifies the draft against handles in
+ * fully supported drafts only. It writes only the one
+ * card and its evidence lineage in one final
+ * transaction. The final transaction re-reads the card,
+ * rechecks every snapshot material policy, and rechecks
+ * every resolved draft source, opened source, and
+ * verified source. A narrowed or replaced policy
+ * rejects the in-flight result. The lineage records
+ * every source sent to the model, including material
+ * passages the draft did not cite. A conflict or abort
+ * leaves the saved summary untouched. A summary write
+ * preserves the card revision and all other card fields.
+ * A getter withholds text when any lineage source loses
+ * access, even when the summary cites no such source.
  */
 
 export type KnowledgeGenerateSummaryFunction = KnowledgeEngine['generateSummary'];
@@ -165,17 +181,50 @@ export async function getKnowledgeSummary(
       generatedFromRevision: summary.generatedFromRevision,
     };
   }
-  const allRefs: KnowledgeSourceRef[] = [
+  const allRefs: KnowledgeSourceRef[] = dedupeKnowledgeSourceRefs([
     ...card.discussions.flatMap((discussion) => discussion.sources),
     ...summary.sources,
+  ]);
+  const classified = [
+    ...await classifyKnowledgeMessageRefs(
+      db, projectId,
+      allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
+      { signal },
+    ),
+    ...await classifyKnowledgePassageRefs(
+      db, projectId,
+      allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage'),
+      { signal },
+    ),
   ];
-  const messageRefs = allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message');
-  const classified = await classifyKnowledgeMessageRefs(db, projectId, messageRefs, { signal });
   throwIfAborted(signal);
   const byKey = new Map(classified.map((entry) => [knowledgeSourceRefKey(entry.ref), entry.status]));
-  const statusOf = (ref: KnowledgeSourceRef): string | undefined => (
-    ref.kind === 'message' ? byKey.get(knowledgeSourceRefKey(ref)) : undefined
-  );
+  const evidence = await getKnowledgeSummaryEvidence(db, projectId, cardId);
+  throwIfAborted(signal);
+  if (evidence) {
+    const extraRefs = dedupeKnowledgeSourceRefs(evidence.refs)
+      .filter((ref) => !byKey.has(knowledgeSourceRefKey(ref)));
+    if (extraRefs.length > 0) {
+      const extraClassified = [
+        ...await classifyKnowledgeMessageRefs(
+          db, projectId,
+          extraRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
+          { signal },
+        ),
+        ...await classifyKnowledgePassageRefs(
+          db, projectId,
+          extraRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage'),
+          { signal },
+        ),
+      ];
+      throwIfAborted(signal);
+      for (const entry of extraClassified) byKey.set(knowledgeSourceRefKey(entry.ref), entry.status);
+    }
+    allRefs.push(...dedupeKnowledgeSourceRefs(evidence.refs).filter((ref) => !classified.some(
+      (entry) => knowledgeSourceRefKey(entry.ref) === knowledgeSourceRefKey(ref),
+    )));
+  }
+  const statusOf = (ref: KnowledgeSourceRef): string | undefined => byKey.get(knowledgeSourceRefKey(ref));
   const lostAccess = allRefs.some((ref) => statusOf(ref) === undefined || statusOf(ref) === 'unavailable');
   const superseded = allRefs.some((ref) => statusOf(ref) === 'superseded');
   const revisionMatches = summary.generatedFromRevision === card.revision;
@@ -308,6 +357,8 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
       return errorResult('source-unavailable', 'Knowledge card is unavailable.', false);
     }
     const initialCard = snapshot;
+    const materialPolicies = await loadKnowledgeMaterialPolicies(db, projectId, { signal });
+    throwIfAborted(signal);
 
     const run = createKnowledgeModelRun();
     const reads = buildKnowledgeModelReads({
@@ -388,20 +439,22 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
       if (!current || !sameCardPublication(initialCard, current)) {
         return { status: 'conflict' as const };
       }
-      const finalRefs: KnowledgeSourceRef[] = [];
-      const finalKeys = new Set<string>();
-      for (const ref of [...resolvedRefs, ...verified.sources]) {
-        const key = knowledgeSourceRefKey(ref);
-        if (!finalKeys.has(key)) {
-          finalKeys.add(key);
-          finalRefs.push(ref);
-        }
-      }
-      const currentSources = await checkKnowledgeModelSourcesCurrent(tx, projectId, finalRefs, signal);
+      const finalRefs = dedupeKnowledgeSourceRefs([
+        ...resolvedRefs,
+        ...verified.sources,
+        ...run.usedRefs.values(),
+      ]);
+      const currentSources = await checkKnowledgeScopedSourcesCurrent(
+        tx, projectId, finalRefs, materialPolicies, { signal },
+      );
       if (!currentSources) {
         return { status: 'conflict' as const };
       }
       await writeKnowledgeCard(tx, projectId, { ...current, summary });
+      await writeKnowledgeSummaryEvidence(tx, projectId, cardId, {
+        refs: finalRefs,
+        policyRevisions: knowledgePolicyRevisions(materialPolicies),
+      });
       return { status: 'committed' as const, summary };
     });
     if (outcome.status === 'conflict') {
