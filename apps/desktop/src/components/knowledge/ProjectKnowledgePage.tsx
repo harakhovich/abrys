@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { KnowledgeErrorCode, KnowledgeScope, KnowledgeSourceRef } from '@abrys/core';
 import { knowledgeFor } from '../../app';
 import { useSession } from '../../session';
+import { ProjectHeader } from '../projects/ProjectHeader';
+import { ProjectTabs } from '../projects/ProjectTabs';
 import { Button } from '../ui/button';
 import { KnowledgeMap } from './KnowledgeMap';
 import { KnowledgeNotes } from './KnowledgeNotes';
@@ -17,7 +19,6 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const key = ['knowledge', projectId];
-  const params = { projectId };
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<KnowledgeErrorCode | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -142,18 +143,9 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
   const updateLabel = scope ? t('knowledgeNotes.refresh') : t('knowledgeActions.update');
   return (
     <main className="project-knowledge-board">
-      <nav className="knowledge-board-project-bar knowledge-project-nav" aria-label={t('knowledgeMap.title')}>
-        <Link className="knowledge-project-title" to="/projects/$projectId" params={params} title={project.data.title}>
-          {project.data.title}
-        </Link>
-        <div className="knowledge-project-segments">
-          <Link to="/projects/$projectId/map" params={params} data-active={!scope} aria-current={scope ? undefined : 'page'}>
-            {t('knowledgeMap.navMap')}
-          </Link>
-          <Link to="/projects/$projectId/notes" params={params} data-active={Boolean(scope)} aria-current={scope ? 'page' : undefined}>
-            {t('knowledgeMap.navNotes')}
-          </Link>
-        </div>
+      <ProjectHeader current={project.data} />
+      <div className="knowledge-project-tab-row">
+        <ProjectTabs projectId={projectId} title={project.data.title} active={scope ? 'notes' : 'map'} />
         <div className="knowledge-project-actions">
           {!scope && graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
             <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
@@ -170,66 +162,70 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
               <span aria-hidden="true">↻</span> {t('knowledgeActions.updateShort')}
             </Button>}
         </div>
-      </nav>
-      {!scope && generation.isPending && <span className="knowledge-project-progress" role="status">{t('knowledgeActions.progress', { count: progress })}</span>}
-      {(!scope && error || feedback.isError || discussion.isError) && <p role="alert">{t('error.generic')}</p>}
-      {scope ? (
-        <div className="knowledge-project-notes-content">
-          <KnowledgeNotes
-            key={scope.kind === 'card' ? scope.cardId : projectId}
-            projectId={projectId} scope={scope} note={note}
-            freshness={notes.data?.status ?? 'missing'}
-            staleSectionIds={notes.data?.status === 'stale' ? notes.data.staleSectionIds : []}
-            scopeTitle={scope.kind === 'project' ? project.data.title : title} refreshing={generation.isPending} refreshErrorCode={error}
-            onRefresh={() => generation.mutate(null)}
-            returnLink={scope.kind === 'card' ? <Link to="/projects/$projectId/notes" params={params}>{t('knowledgeNotes.backToProject')}</Link> : undefined}
-            renderSectionAction={scope.kind === 'project' ? (section) => {
-              const cards = Object.keys(section.cards).flatMap((cardId) => {
-                const card = graphData.cardById.get(cardId);
-                return card ? [card] : [];
-              });
-              return cards.length ? <details className="knowledge-notes-section-actions">
-                <summary>{t('knowledgeNotes.relatedCards')}</summary>
-                <ul>{cards.map((card) => <li key={card.id}><Link to="/projects/$projectId/notes/$cardId"
-                  params={{ projectId, cardId: card.id }}>{card.title}</Link></li>)}</ul>
-              </details> : null;
-            } : undefined}
-            loadSource={(ref) => client.fetchQuery({
-              queryKey: [...key, 'note-citation', ref],
-              queryFn: async ({ signal }) => {
-                const preview = await api.source(ref, signal);
-                if (preview.status !== 'available') return { status: 'unavailable' };
-                const title = ref.kind === 'passage'
-                  ? (await api.sourceMaterials()).find(({ id }) => id === ref.materialId)?.title
-                  : (await api.sourceChats()).find(({ id }) => id === ref.chatId)?.title;
-                return { status: 'available', text: preview.text, title };
-              },
-            })}
+      </div>
+      <div className="knowledge-project-panel" role="tabpanel"
+        id={scope ? 'project-panel-notes' : 'project-panel-map'}
+        aria-labelledby={scope ? 'project-tab-notes' : 'project-tab-map'}>
+        {!scope && generation.isPending && <span className="knowledge-project-progress" role="status">{t('knowledgeActions.progress', { count: progress })}</span>}
+        {(!scope && error || feedback.isError || discussion.isError) && <p role="alert">{t('error.generic')}</p>}
+        {scope ? (
+          <div className="knowledge-project-notes-content">
+            <KnowledgeNotes
+              key={scope.kind === 'card' ? scope.cardId : projectId}
+              projectId={projectId} scope={scope} note={note}
+              freshness={notes.data?.status ?? 'missing'}
+              staleSectionIds={notes.data?.status === 'stale' ? notes.data.staleSectionIds : []}
+              scopeTitle={scope.kind === 'project' ? project.data.title : title} refreshing={generation.isPending} refreshErrorCode={error}
+              onRefresh={() => generation.mutate(null)}
+              returnLink={scope.kind === 'card' ? <Link to="/projects/$projectId/notes" params={{ projectId }}>{t('knowledgeNotes.backToProject')}</Link> : undefined}
+              renderSectionAction={scope.kind === 'project' ? (section) => {
+                const cards = Object.keys(section.cards).flatMap((cardId) => {
+                  const card = graphData.cardById.get(cardId);
+                  return card ? [card] : [];
+                });
+                return cards.length ? <details className="knowledge-notes-section-actions">
+                  <summary>{t('knowledgeNotes.relatedCards')}</summary>
+                  <ul>{cards.map((card) => <li key={card.id}><Link to="/projects/$projectId/notes/$cardId"
+                    params={{ projectId, cardId: card.id }}>{card.title}</Link></li>)}</ul>
+                </details> : null;
+              } : undefined}
+              loadSource={(ref) => client.fetchQuery({
+                queryKey: [...key, 'note-citation', ref],
+                queryFn: async ({ signal }) => {
+                  const preview = await api.source(ref, signal);
+                  if (preview.status !== 'available') return { status: 'unavailable' };
+                  const title = ref.kind === 'passage'
+                    ? (await api.sourceMaterials()).find(({ id }) => id === ref.materialId)?.title
+                    : (await api.sourceChats()).find(({ id }) => id === ref.chatId)?.title;
+                  return { status: 'available', text: preview.text, title };
+                },
+              })}
+              onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
+            />
+          </div>
+        ) : (
+          <KnowledgeMap projectId={projectId} cards={graphData.cards} connections={graphData.connections}
+            renderCardActions={(card, remember) => <>
+              <Link className="ui-button btn secondary knowledge-map-notes-link" to="/projects/$projectId/notes/$cardId"
+                params={{ projectId, cardId: card.id }} onClick={remember}>{t('knowledgeMap.readNotes')}</Link>
+              <Button disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'card', cardId: card.id }); }}>
+                {t('knowledgeActions.discuss')}
+              </Button>
+            </>}
+            renderSummaryAction={(card) => <Button variant="secondary" className="knowledge-map-refresh"
+              aria-label={t('knowledgeActions.summary')} title={t('knowledgeActions.summary')}
+              disabled={generation.isPending} onClick={() => generation.mutate(card.id)}>
+              <span aria-hidden="true">↻</span> {t('knowledgeMap.refresh')}
+            </Button>}
+            renderConnectionActions={(selectedConnection, remember) => <>
+              <Button disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'connection', connectionId: selectedConnection.id }); }}>{t('knowledgeMap.discussConnection')}</Button>
+              <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: selectedConnection.id, suppressed: true })}>{t('knowledgeActions.hide')}</Button>
+            </>}
+            resolveSource={resolveSource}
             onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
           />
-        </div>
-      ) : (
-        <KnowledgeMap projectId={projectId} cards={graphData.cards} connections={graphData.connections}
-          renderCardActions={(card, remember) => <>
-            <Link className="ui-button btn secondary knowledge-map-notes-link" to="/projects/$projectId/notes/$cardId"
-              params={{ projectId, cardId: card.id }} onClick={remember}>{t('knowledgeMap.readNotes')}</Link>
-            <Button disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'card', cardId: card.id }); }}>
-              {t('knowledgeActions.discuss')}
-            </Button>
-          </>}
-          renderSummaryAction={(card) => <Button variant="secondary" className="knowledge-map-refresh"
-            aria-label={t('knowledgeActions.summary')} title={t('knowledgeActions.summary')}
-            disabled={generation.isPending} onClick={() => generation.mutate(card.id)}>
-            <span aria-hidden="true">↻</span> {t('knowledgeMap.refresh')}
-          </Button>}
-          renderConnectionActions={(selectedConnection, remember) => <>
-            <Button disabled={discussion.isPending} onClick={() => { remember(); discussion.mutate({ kind: 'connection', connectionId: selectedConnection.id }); }}>{t('knowledgeMap.discussConnection')}</Button>
-            <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: selectedConnection.id, suppressed: true })}>{t('knowledgeActions.hide')}</Button>
-          </>}
-          resolveSource={resolveSource}
-          onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
-        />
-      )}
+        )}
+      </div>
     </main>
   );
 }

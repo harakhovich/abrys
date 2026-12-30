@@ -2,6 +2,8 @@
 
 The [V1 plan](../../roadmap/Knowledge%20Map%20and%20Notes%20V1.md) records the product decisions and the implementation sequence.
 
+The project shows Chats, Materials, Map, and Notes in one tab row. The header shows the project title and configuration actions.
+
 ## Operations
 
 - Open the project map to process new chat messages and approved material excerpts. Each batch commits its graph updates and checkpoint together. Each update checks source versions and material scope before it commits.
