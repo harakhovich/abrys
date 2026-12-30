@@ -9,7 +9,7 @@ test('fixture knowledge notes show outline, freshness, refresh failure, then suc
   await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('Needs refresh: 1 section');
   await expect(page.getByTestId('knowledge-notes-outline-sec-incident-primary')).toBeVisible();
   await expect(page.getByTestId('knowledge-notes-section-sec-intervention')).toContainText('The manager waited too long');
-  await expect(page.getByTestId('knowledge-notes')).toContainText('Revision 1');
+  await expect(page.getByTestId('knowledge-notes')).not.toContainText('Revision 1');
 
   await page.getByTestId('knowledge-notes-fixture-refresh-outcome').selectOption('failure');
   await page.getByTestId('knowledge-notes-refresh').click();
@@ -22,7 +22,7 @@ test('fixture knowledge notes show outline, freshness, refresh failure, then suc
   await page.getByTestId('knowledge-notes-refresh').click();
   await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('Up to date');
   await expect(page.getByTestId('knowledge-notes')).toContainText('Weekly check-ins were agreed after the incident.');
-  await expect(page.getByTestId('knowledge-notes')).toContainText('Revision 2');
+  await expect(page.getByTestId('knowledge-notes')).not.toContainText('Revision 2');
 });
 
 test('fixture card notes open a source and return to the same section and scroll position', async ({ page }) => {
@@ -30,7 +30,7 @@ test('fixture card notes open a source and return to the same section and scroll
   await app.startPractice();
   await page.goto('/knowledge-notes-fixture');
   await page.getByTestId('knowledge-notes-fixture-scope').selectOption('card:performance');
-  await expect(page.getByRole('heading', { name: 'Notes: Performance review' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Performance review', level: 1 })).toBeVisible();
   await expect(page.getByTestId('knowledge-notes-section-sec-performance-detail')).toContainText('const tenureMonths = 9;');
   await expect(page.getByTestId('knowledge-notes-section-sec-performance-detail').locator('[data-testid="katex"]')).toHaveCount(1);
 
@@ -40,20 +40,43 @@ test('fixture card notes open a source and return to the same section and scroll
   await page.getByTestId('knowledge-notes-reading').evaluate((element) => {
     element.scrollTop = 60;
   });
-  // Click without scrolling into view, so the saved scroll offset stays 60.
+  const savedOffset = await page.getByTestId('knowledge-notes-reading').evaluate((element) => element.scrollTop);
   await page
     .getByTestId('knowledge-notes-section-sec-performance-context')
-    .getByRole('link', { name: 'Intervention' })
+    .getByRole('button', { name: /Source/ })
     .evaluate((element) => element.click());
   await expect(page.getByTestId('knowledge-notes-fixture-source-page')).toBeVisible();
   await expect(page.getByTestId('knowledge-notes-fixture-source-text')).toContainText('I waited too long to intervene');
   await expect(page.getByTestId('knowledge-notes-fixture-source-location')).toContainText('/chats/$chatId chat-c thread-c message-c-1');
   await expect(page.getByTestId('knowledge-notes-fixture-return-state')).toContainText('sec-performance-context');
-  await expect(page.getByTestId('knowledge-notes-fixture-return-state')).toContainText('60');
+  await expect(page.getByTestId('knowledge-notes-fixture-return-state')).toContainText(String(savedOffset));
 
   await page.getByTestId('knowledge-notes-fixture-return').click();
   await expect(page.getByTestId('knowledge-notes-section-sec-performance-context')).toBeFocused();
   await expect(
     page.getByTestId('knowledge-notes-reading').evaluate((element) => element.scrollTop),
-  ).resolves.toBe(60);
+  ).resolves.toBe(savedOffset);
+});
+
+test('long Notes navigate to a Markdown subsection and keep repeated citations compact', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.goto('/knowledge-notes-fixture?document=interview');
+  await expect(page.getByRole('heading', { level: 1, name: 'Engineering Manager Interview Preparation' })).toBeVisible();
+  const reading = page.getByTestId('knowledge-notes-reading');
+  const outline = page.getByTestId('knowledge-notes-outline');
+  const item = outline.getByRole('link', { name: '2.1 Managing underperformance' });
+  await item.click();
+  await expect(page.getByRole('heading', { name: '2.1 Managing underperformance' })).toBeFocused();
+  await expect(item).toHaveAttribute('aria-current', 'location');
+  await expect(page.getByRole('button', { name: 'Source 2', exact: true })).toHaveCount(2);
+  const position = await reading.evaluate((element) => element.scrollTop);
+  expect(position).toBeGreaterThan(300);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const heading = page.getByRole('heading', { name: '2.1 Managing underperformance' });
+  const before = await heading.boundingBox();
+  await page.getByTestId('knowledge-notes-outline-toggle').click();
+  await expect(outline).toBeHidden();
+  const after = await heading.boundingBox();
+  expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(3);
 });

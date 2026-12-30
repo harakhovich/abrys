@@ -32,6 +32,7 @@ export function saveKnowledgeNotesReturnState(
       scope,
       sectionId: state.sectionId,
       scrollOffset: state.scrollOffset,
+      sectionOffset: state.sectionOffset,
     }),
   );
 }
@@ -50,6 +51,7 @@ export function takeKnowledgeNotesReturnState(
     scope: state.scope,
     sectionId: state.sectionId,
     scrollOffset: state.scrollOffset,
+    sectionOffset: state.sectionOffset,
   });
 }
 

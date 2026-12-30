@@ -18,6 +18,7 @@ interface RenderingContext {
   diagramLater: string;
   locale: Locale;
   allowedUrls?: ReadonlySet<string>;
+  renderLocalLink?: (href: string) => ReactNode;
 }
 const Rendering = createContext<RenderingContext>({ source: '', mathByStart: {}, failed: '', diagramLater: '', locale: 'en' });
 
@@ -88,20 +89,33 @@ function MarkdownTable({ children, node: _node, ...props }: ComponentProps<'tabl
 }
 
 function MarkdownLink({ href, children }: ComponentProps<'a'> & ExtraProps) {
-  const { locale, allowedUrls } = useContext(Rendering);
+  const { locale, allowedUrls, renderLocalLink } = useContext(Rendering);
+  if (href?.startsWith('#')) {
+    const rendered = renderLocalLink?.(href);
+    if (rendered !== undefined) return rendered;
+  }
   if (href?.startsWith('#') || (href?.startsWith('/') && !href.startsWith('//') && !href.includes('\\'))) return <a href={href}>{children}</a>;
   return <ExternalLink href={href} locale={locale} allowedUrls={allowedUrls}>{children}</ExternalLink>;
 }
 
 const components: Components = { a: MarkdownLink, code: MarkdownCode, pre: MarkdownPre, table: MarkdownTable };
 
-export const MarkdownRenderer = memo(function MarkdownRenderer({ text, failed, diagramLater, locale = 'en', sourceUrls }: {
-  text: string; failed: string; diagramLater: string; streaming?: boolean; locale?: Locale; sourceUrls?: string[];
+const documentComponents: Components = {
+  ...components,
+  h1: ({ children }) => <h3>{children}</h3>,
+  h2: ({ children }) => <h3>{children}</h3>,
+  h3: ({ children }) => <h4>{children}</h4>,
+  h4: ({ children }) => <h5>{children}</h5>,
+  h5: ({ children }) => <h6>{children}</h6>,
+};
+
+export const MarkdownRenderer = memo(function MarkdownRenderer({ text, failed, diagramLater, locale = 'en', sourceUrls, renderLocalLink, documentSection }: {
+  text: string; failed: string; diagramLater: string; streaming?: boolean; locale?: Locale; sourceUrls?: string[]; renderLocalLink?: (href: string) => ReactNode; documentSection?: boolean;
 }) {
   const prepared = useMemo(() => prepareMarkdown(text), [text]);
   const allowedUrls = useMemo(() => sourceUrls ? new Set(sourceUrls.flatMap((url) => { const safe = httpUrl(url); return safe ? [safe] : []; })) : undefined, [sourceUrls]);
-  const context = useMemo(() => ({ source: prepared.text, mathByStart: prepared.mathByStart, failed, diagramLater, locale, allowedUrls }), [prepared, failed, diagramLater, locale, allowedUrls]);
+  const context = useMemo(() => ({ source: prepared.text, mathByStart: prepared.mathByStart, failed, diagramLater, locale, allowedUrls, renderLocalLink }), [prepared, failed, diagramLater, locale, allowedUrls, renderLocalLink]);
   return <Rendering.Provider value={context}>
-    <div className="reading"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkMathPunctuation]} rehypePlugins={[[rehypeSourceAnchors, { offsets: prepared.sourceOffsets }]]} components={components} skipHtml>{prepared.text}</ReactMarkdown></div>
+    <div className="reading"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkMathPunctuation]} rehypePlugins={[[rehypeSourceAnchors, { offsets: prepared.sourceOffsets }]]} components={documentSection ? documentComponents : components} skipHtml>{prepared.text}</ReactMarkdown></div>
   </Rendering.Provider>;
 });

@@ -32,7 +32,6 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
   });
   const note = notes.data && 'note' in notes.data ? notes.data.note ?? null : null;
   const refs = [
-    ...(note?.sections.flatMap((section) => Object.values(section.citations)) ?? []),
     ...(graph.data?.cards.flatMap((card) => [
       ...card.discussions.flatMap((discussion) => discussion.sources), ...card.summary?.sources ?? [],
     ]) ?? []),
@@ -41,6 +40,7 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
   const sourceKey = (ref: KnowledgeSourceRef) => JSON.stringify(ref);
   const sources = useQuery({
     queryKey: [...key, 'sources', refs],
+    enabled: !scope,
     queryFn: async ({ signal }) => {
       const [chats, materials] = await Promise.all([
         refs.some((ref) => ref.kind === 'message') ? api.sourceChats() : [],
@@ -166,7 +166,7 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
           </details>}
           {generation.isPending
             ? <Button variant="ghost" size="action" onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>
-            : <Button variant="secondary" size="action" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
+            : !scope && <Button variant="secondary" size="action" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
               <span aria-hidden="true">↻</span> {t('knowledgeActions.updateShort')}
             </Button>}
         </div>
@@ -176,11 +176,35 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
       {scope ? (
         <div className="knowledge-project-notes-content">
           <KnowledgeNotes
+            key={scope.kind === 'card' ? scope.cardId : projectId}
             projectId={projectId} scope={scope} note={note}
             freshness={notes.data?.status ?? 'missing'}
             staleSectionIds={notes.data?.status === 'stale' ? notes.data.staleSectionIds : []}
-            scopeTitle={title ?? null} refreshing={generation.isPending} refreshErrorCode={error}
-            hideRefreshAction resolveSource={resolveSource}
+            scopeTitle={scope.kind === 'project' ? project.data.title : title} refreshing={generation.isPending} refreshErrorCode={error}
+            onRefresh={() => generation.mutate(null)}
+            returnLink={scope.kind === 'card' ? <Link to="/projects/$projectId/notes" params={params}>{t('knowledgeNotes.backToProject')}</Link> : undefined}
+            renderSectionAction={scope.kind === 'project' ? (section) => {
+              const cards = Object.keys(section.cards).flatMap((cardId) => {
+                const card = graphData.cardById.get(cardId);
+                return card ? [card] : [];
+              });
+              return cards.length ? <details className="knowledge-notes-section-actions">
+                <summary>{t('knowledgeNotes.relatedCards')}</summary>
+                <ul>{cards.map((card) => <li key={card.id}><Link to="/projects/$projectId/notes/$cardId"
+                  params={{ projectId, cardId: card.id }}>{card.title}</Link></li>)}</ul>
+              </details> : null;
+            } : undefined}
+            loadSource={(ref) => client.fetchQuery({
+              queryKey: [...key, 'note-citation', ref],
+              queryFn: async ({ signal }) => {
+                const preview = await api.source(ref, signal);
+                if (preview.status !== 'available') return { status: 'unavailable' };
+                const title = ref.kind === 'passage'
+                  ? (await api.sourceMaterials()).find(({ id }) => id === ref.materialId)?.title
+                  : (await api.sourceChats()).find(({ id }) => id === ref.chatId)?.title;
+                return { status: 'available', text: preview.text, title };
+              },
+            })}
             onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
           />
         </div>

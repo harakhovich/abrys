@@ -8,6 +8,7 @@ import type {
 } from '@abrys/core';
 import {
   knowledgeSourceOpenRequest,
+  sameKnowledgeSourceRef,
   type KnowledgeSourceOpenRequest,
 } from './knowledgeMapSources';
 
@@ -28,6 +29,7 @@ export type KnowledgeNotesReturnState = Readonly<{
   scope: KnowledgeScope;
   sectionId: string | null;
   scrollOffset: number;
+  sectionOffset?: number;
 }>;
 
 /** One request to open a verified source, with the note state to restore. */
@@ -139,11 +141,13 @@ export function createKnowledgeNotesReturnState(input: Readonly<{
   scope: KnowledgeScope;
   sectionId: string | null;
   scrollOffset: number;
+  sectionOffset?: number;
 }>): KnowledgeNotesReturnState {
   return {
     projectId: input.projectId,
     scope: copyKnowledgeScope(input.scope),
     sectionId: input.sectionId && input.sectionId.length > 0 ? input.sectionId : null,
+    ...(input.sectionOffset !== undefined && Number.isFinite(input.sectionOffset) ? { sectionOffset: input.sectionOffset } : {}),
     scrollOffset: Number.isFinite(input.scrollOffset) && input.scrollOffset > 0 ? input.scrollOffset : 0,
   };
 }
@@ -167,6 +171,7 @@ export function restoreKnowledgeNotesReturnState(
     scope: copyKnowledgeScope(scope),
     sectionId: state.sectionId,
     scrollOffset: state.scrollOffset,
+    sectionOffset: state.sectionOffset,
   });
 }
 
@@ -190,6 +195,29 @@ export function knowledgeNotesSourceOpenRequest(
       scope: returnState.scope,
       sectionId: returnState.sectionId,
       scrollOffset: returnState.scrollOffset,
+      sectionOffset: returnState.sectionOffset,
     }),
   };
+}
+
+export function knowledgeNotesCitationNumbers(note: KnowledgeNote | null) {
+  const sources: KnowledgeSourceRef[] = [];
+  const sections = new Map<string, ReadonlyMap<string, number>>();
+  for (const section of note?.sections ?? []) {
+    const numbered = new Map<string, number>();
+    const ordered = Object.entries(section.citations)
+      .map(([key, ref]) => ({ key, ref, offset: section.markdown.indexOf(knowledgeNotesCitationHref(key)) }))
+      .filter(({ offset }) => offset >= 0)
+      .sort((left, right) => left.offset - right.offset);
+    for (const { key, ref } of ordered) {
+      let index = sources.findIndex((source) => sameKnowledgeSourceRef(source, ref));
+      if (index < 0) {
+        index = sources.length;
+        sources.push(ref);
+      }
+      numbered.set(key, index + 1);
+    }
+    sections.set(section.id, numbered);
+  }
+  return sections;
 }

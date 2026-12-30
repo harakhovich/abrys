@@ -20,6 +20,14 @@ The drawer has Content, Connections, and Sources tabs. The Back button restores 
 
 Search and related-card navigation pan only when needed to show the card. Locate centers it. Root sections group related cards. The browser stores dragged positions for each project.
 
+## Notes reader
+
+Project Notes and card Notes share an open document layout. The reader uses the existing Markdown renderer for headings, code, tables, and mathematics. The outline includes document sections and rendered subsection headings. It follows the active heading and can collapse on narrow screens.
+
+The reader numbers matching source references once per document. It checks excerpts on demand and opens the existing chat or material route. Browser Back restores the section and its local scroll offset. Refresh status and affected-section counts come from Core. Reading a published note does not start generation.
+
+The browser fixture accepts `?document=interview` for the long interview guide and `?document=technical` for a short technical note. Add `&scope=card` or `&state=stale` to check the card reader or an update state.
+
 ## Acceptance evidence
 
 Paths below are relative to the repository root. Several rows combine focused tests. The browser test opens the real project routes and the headless tests use a SQLite project.

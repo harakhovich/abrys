@@ -45,6 +45,42 @@ function renderCardNotes(overrides: Partial<Parameters<typeof KnowledgeNotes>[0]
 }
 
 describe('KnowledgeNotes reader', () => {
+  it('uses the project name and navigates to nested Markdown headings', async () => {
+    const user = userEvent.setup();
+    const [first, ...others] = projectNote.sections;
+    if (!first) throw new Error('Expected a project section.');
+    render(<KnowledgeNotes projectId="sample-project" scope={projectScope} scopeTitle="Engineering Manager Interview"
+      note={{ ...projectNote, sections: [{ ...first, markdown: first.markdown + '\n\n## Interview approach\n\n### Discuss evidence' }, ...others] }}
+      freshness="fresh" />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Engineering Manager Interview' })).toBeTruthy();
+    const outline = screen.getByTestId('knowledge-notes-outline');
+    await user.click(screen.getByRole('link', { name: 'Discuss evidence' }));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Discuss evidence', level: 4 }));
+    expect(screen.getByRole('link', { name: 'Discuss evidence' }).getAttribute('aria-current')).toBe('location');
+    await user.click(screen.getByTestId('knowledge-notes-outline-toggle'));
+    expect(outline.hidden).toBe(true);
+    expect(screen.queryByTestId('knowledge-notes-refresh')).toBeNull();
+  });
+
+  it('numbers repeated citations once and checks a source only when requested', async () => {
+    const user = userEvent.setup();
+    const section = cardNote.sections[0];
+    const ref = section?.citations.correction;
+    if (!section || !ref) throw new Error('Expected fixture evidence.');
+    const loadSource = vi.fn(async () => ({ status: 'available' as const, title: 'Rehearsal chat', text: 'Example excerpt' }));
+    renderCardNotes({ resolveSource: undefined, loadSource, note: { ...cardNote, sections: [section, {
+      ...section, id: 'repeat', markdown: 'Repeated evidence [Again](#knowledge-source-again).', citations: { again: ref },
+    }] } });
+    const citations = screen.getAllByRole('button', { name: /^Source 1$/ });
+    expect(citations).toHaveLength(3);
+    expect(loadSource).not.toHaveBeenCalled();
+    const first = citations[0];
+    if (!first) throw new Error('Expected a citation.');
+    await user.hover(first);
+    expect(await screen.findByText('Example excerpt')).toBeTruthy();
+    expect(loadSource).toHaveBeenCalledTimes(1);
+  });
+
   it('renders the project scope with outline, freshness, formula, and section links', () => {
     render(
       <KnowledgeNotes
@@ -66,18 +102,18 @@ describe('KnowledgeNotes reader', () => {
 
   it('renders the card scope with Markdown, formula, and code from the shared renderer', () => {
     renderCardNotes();
-    expect(screen.getByRole('heading', { name: 'Notes: Performance review' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Performance review' })).toBeTruthy();
     expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('Up to date');
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').textContent).toContain('const tenureMonths = 9;');
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('[data-testid="katex"]')).toBeTruthy();
-    expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('a[href="#knowledge-source-correction"]')).toBeTruthy();
+    expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('.knowledge-notes-citation-mark')).toBeTruthy();
   });
 
   it('moves active section and focus from the outline with the keyboard', async () => {
     const user = userEvent.setup();
     renderCardNotes();
     await user.click(screen.getByTestId('knowledge-notes-outline-sec-performance-context'));
-    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-context').getAttribute('aria-current')).toBe('true');
+    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-context').getAttribute('aria-current')).toBe('location');
     expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-notes-section-sec-performance-context');
   });
 
@@ -89,7 +125,7 @@ describe('KnowledgeNotes reader', () => {
       .querySelector('a[href="#section-sec-performance-detail"]');
     expect(link).toBeTruthy();
     if (link) await user.click(link);
-    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-detail').getAttribute('aria-current')).toBe('true');
+    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-detail').getAttribute('aria-current')).toBe('location');
     expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-notes-section-sec-performance-detail');
   });
 
@@ -101,14 +137,14 @@ describe('KnowledgeNotes reader', () => {
     scroller.scrollTop = 42;
     const link = screen
       .getByTestId('knowledge-notes-section-sec-performance-context')
-      .querySelector('a[href="#knowledge-source-correction"]');
+      .querySelector('.knowledge-notes-citation-mark');
     expect(link).toBeTruthy();
     if (link) await user.click(link);
     expect(onOpenSource).toHaveBeenCalledTimes(1);
     const request = onOpenSource.mock.calls[0]?.[0];
     expect(request?.ref).toMatchObject({ kind: 'message', chatId: 'chat-c', messageId: 'message-c-1' });
     expect(request?.locator).toMatchObject({ kind: 'message', chatId: 'chat-c', threadId: 'thread-c' });
-    expect(request?.returnState).toEqual({
+    expect(request?.returnState).toMatchObject({
       projectId: KNOWLEDGE_NOTES_FIXTURE_PROJECT_ID,
       scope: cardScope,
       sectionId: 'sec-performance-context',
@@ -123,10 +159,10 @@ describe('KnowledgeNotes reader', () => {
     renderCardNotes({ resolveSource, onOpenSource });
     const link = screen
       .getByTestId('knowledge-notes-section-sec-performance-detail')
-      .querySelector('a[href="#knowledge-source-correction"]');
+      .querySelector('.knowledge-notes-citation-mark');
     expect(link).toBeTruthy();
     if (link) await user.click(link);
-    expect(resolveSource).toHaveBeenCalledTimes(1);
+    expect(resolveSource).toHaveBeenCalledWith(expect.objectContaining({ kind: 'message' }));
     expect(onOpenSource).not.toHaveBeenCalled();
   });
 
@@ -144,7 +180,7 @@ describe('KnowledgeNotes reader', () => {
       ],
     };
     renderCardNotes({ note, onOpenSource });
-    const link = screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('a[href="#knowledge-source-missing"]');
+    const link = screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('.knowledge-notes-citation-mark');
     expect(link).toBeTruthy();
     if (link) await user.click(link);
     expect(onOpenSource).not.toHaveBeenCalled();
@@ -206,12 +242,12 @@ describe('KnowledgeNotes reader', () => {
     screen.getByTestId('knowledge-notes-reading').scrollTop = 42;
     const link = screen
       .getByTestId('knowledge-notes-section-sec-performance-detail')
-      .querySelector('a[href="#knowledge-source-correction"]');
+      .querySelector('.knowledge-notes-citation-mark');
     expect(link).toBeTruthy();
     if (link) await user.click(link);
     first.unmount();
     render(element);
-    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-detail').getAttribute('aria-current')).toBe('true');
+    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-detail').getAttribute('aria-current')).toBe('location');
     expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-notes-section-sec-performance-detail');
     expect(screen.getByTestId('knowledge-notes-reading').scrollTop).toBe(42);
   });
@@ -226,7 +262,7 @@ describe('KnowledgeNotesFixturePage', () => {
     await waitFor(() => expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('Up to date'));
     expect(screen.getByTestId('knowledge-notes').textContent).toContain('Weekly check-ins were agreed');
     await user.selectOptions(screen.getByTestId('knowledge-notes-fixture-scope'), `card:${KNOWLEDGE_NOTES_FIXTURE_CARD_ID}`);
-    expect(screen.getByRole('heading', { name: 'Notes: Performance review' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Performance review' })).toBeTruthy();
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail')).toBeTruthy();
   });
 

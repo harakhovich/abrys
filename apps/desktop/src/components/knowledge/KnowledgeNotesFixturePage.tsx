@@ -12,6 +12,7 @@ import {
   KNOWLEDGE_NOTES_FIXTURE_PROJECT_ID,
   type KnowledgeNotesFixtureScope,
 } from './knowledgeNotesFixture';
+import { notesReadingExample, type NotesReadingExample } from './knowledgeNotesReadingFixture';
 import { knowledgeNotesScopeKey } from './knowledgeNotesView';
 
 type FixtureRefreshOutcome = 'success' | 'failure';
@@ -59,7 +60,8 @@ function initialFixtureStates(): Readonly<Record<string, FixtureNoteState>> {
  */
 export function KnowledgeNotesFixturePage() {
   const { t } = useSession();
-  const [scope, setScope] = useState<KnowledgeNotesFixtureScope>({ kind: 'project' });
+  const [scope, setScope] = useState<KnowledgeNotesFixtureScope>(() => new URLSearchParams(location.search).get('scope') === 'card'
+    ? { kind: 'card', cardId: KNOWLEDGE_NOTES_FIXTURE_CARD_ID } : { kind: 'project' });
   const [states, setStates] = useState<Readonly<Record<string, FixtureNoteState>>>(initialFixtureStates);
   const [refreshOutcome, setRefreshOutcome] = useState<FixtureRefreshOutcome>('success');
   const [refreshing, setRefreshing] = useState(false);
@@ -73,7 +75,16 @@ export function KnowledgeNotesFixturePage() {
     };
   }, []);
 
+  const query = new URLSearchParams(location.search);
+  const variant = query.get('document');
+  const example: NotesReadingExample | null = variant === 'interview' || variant === 'technical' ? variant : null;
   const current = states[knowledgeNotesScopeKey(scope)] ?? initialFixtureNoteState(scope);
+  const displayed = example ? notesReadingExample(example, scope, current.refreshed) : current.note;
+  const currentFreshness = example && query.get('state') !== 'stale' ? 'fresh' : current.freshness;
+  const staleIds = example && currentFreshness === 'stale' ? displayed.sections.slice(1, 3).map(({ id }) => id) : current.staleSectionIds;
+  const demoTitle = example === 'interview' ? scope.kind === 'card' ? 'Managing Underperformance' : 'Engineering Manager Interview Preparation'
+    : example === 'technical' ? 'KV-cache memory planning' : null;
+
 
   function changeScope(nextScope: KnowledgeNotesFixtureScope) {
     setScope(nextScope);
@@ -110,8 +121,14 @@ export function KnowledgeNotesFixturePage() {
     }, 25);
   }
 
+  function resolveDemoSource(ref: KnowledgeNotesSourceOpenRequest['ref']) {
+    const source = resolveFixtureKnowledgeSource(ref);
+    if (!example || source.status !== 'available') return source;
+    return { ...source, title: ref.kind === 'message' ? 'Interview rehearsal discussion' : 'Release planning checklist' };
+  }
+
   if (openedSource) {
-    const resolution = resolveFixtureKnowledgeSource(openedSource.ref);
+    const resolution = resolveDemoSource(openedSource.ref);
     const location = knowledgeSourceLocation(openedSource.projectId, openedSource.locator);
     const locationText =
       location.kind === 'message'
@@ -148,53 +165,56 @@ export function KnowledgeNotesFixturePage() {
   }
 
   return (
-    <main className="knowledge-notes" data-testid="knowledge-notes-fixture-page">
-      <h1>{t('knowledgeNotes.fixture.title')}</h1>
-      <p className="knowledge-notes-empty">{t('knowledgeNotes.fixture.note')}</p>
-      <div className="knowledge-notes-header">
-        <label>
-          {t('knowledgeNotes.fixture.scope')}
-          <select
-            data-testid="knowledge-notes-fixture-scope"
-            value={scope.kind === 'project' ? 'project' : `card:${scope.cardId}`}
-            onChange={(event) => {
-              changeScope(
-                event.target.value === 'project'
-                  ? { kind: 'project' }
-                  : { kind: 'card', cardId: KNOWLEDGE_NOTES_FIXTURE_CARD_ID },
-              );
-            }}
-          >
-            <option value="project">{t('knowledgeNotes.fixture.project')}</option>
-            <option value={`card:${KNOWLEDGE_NOTES_FIXTURE_CARD_ID}`}>{t('knowledgeNotes.fixture.card')}</option>
-          </select>
-        </label>
-        <label>
-          {t('knowledgeNotes.fixture.refreshOutcome')}
-          <select
-            data-testid="knowledge-notes-fixture-refresh-outcome"
-            value={refreshOutcome}
-            onChange={(event) => {
-              setRefreshOutcome(event.target.value === 'failure' ? 'failure' : 'success');
-            }}
-          >
-            <option value="success">{t('knowledgeNotes.fixture.refreshSuccess')}</option>
-            <option value="failure">{t('knowledgeNotes.fixture.refreshFailure')}</option>
-          </select>
-        </label>
-      </div>
+    <main className="project-knowledge-board knowledge-notes-demo" data-testid="knowledge-notes-fixture-page">
+      {query.get('clean') !== '1' && <>
+        <h1>{t('knowledgeNotes.fixture.title')}</h1>
+        <p className="knowledge-notes-empty">{t('knowledgeNotes.fixture.note')}</p>
+        <div className="knowledge-notes-header">
+          <label>
+            {t('knowledgeNotes.fixture.scope')}
+            <select
+              data-testid="knowledge-notes-fixture-scope"
+              value={scope.kind === 'project' ? 'project' : `card:${scope.cardId}`}
+              onChange={(event) => {
+                changeScope(
+                  event.target.value === 'project'
+                    ? { kind: 'project' }
+                    : { kind: 'card', cardId: KNOWLEDGE_NOTES_FIXTURE_CARD_ID },
+                );
+              }}
+            >
+              <option value="project">{t('knowledgeNotes.fixture.project')}</option>
+              <option value={`card:${KNOWLEDGE_NOTES_FIXTURE_CARD_ID}`}>{t('knowledgeNotes.fixture.card')}</option>
+            </select>
+          </label>
+          <label>
+            {t('knowledgeNotes.fixture.refreshOutcome')}
+            <select
+              data-testid="knowledge-notes-fixture-refresh-outcome"
+              value={refreshOutcome}
+              onChange={(event) => {
+                setRefreshOutcome(event.target.value === 'failure' ? 'failure' : 'success');
+              }}
+            >
+              <option value="success">{t('knowledgeNotes.fixture.refreshSuccess')}</option>
+              <option value="failure">{t('knowledgeNotes.fixture.refreshFailure')}</option>
+            </select>
+          </label>
+        </div>
+      </>}
       <KnowledgeNotes
         key={`${KNOWLEDGE_NOTES_FIXTURE_PROJECT_ID}:${knowledgeNotesScopeKey(scope)}`}
         projectId={KNOWLEDGE_NOTES_FIXTURE_PROJECT_ID}
         scope={scope satisfies KnowledgeScope}
-        note={current.note}
-        freshness={current.freshness}
-        staleSectionIds={current.staleSectionIds}
-        scopeTitle={fixtureKnowledgeNoteScopeTitle(scope)}
+        note={displayed}
+        freshness={currentFreshness}
+        staleSectionIds={staleIds}
+        scopeTitle={demoTitle ?? fixtureKnowledgeNoteScopeTitle(scope) ?? t('knowledgeNotes.fixture.title')}
+        showCurrentRefresh={!example}
         refreshing={refreshing}
         refreshErrorCode={refreshErrorCode}
         onRefresh={refreshCurrentNote}
-        resolveSource={resolveFixtureKnowledgeSource}
+        resolveSource={resolveDemoSource}
         onOpenSource={setOpenedSource}
       />
     </main>
