@@ -6,12 +6,22 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-#[cfg(not(feature = "memory-keychain"))]
 const SERVICE: &str = "abrys";
+const DEV_SERVICE: &str = "abrys-dev";
 
 /// Secrets saved before the rename stay readable until they are overwritten or deleted.
 #[cfg(not(feature = "memory-keychain"))]
 const LEGACY_SERVICE: &str = "marginalia";
+
+/// Dev builds must not read or overwrite the credentials of the installed app.
+/// The bundle identifier alone decides which keychain service this build uses.
+fn profile_service(identifier: &str) -> &'static str {
+    if identifier.ends_with(".dev") {
+        DEV_SERVICE
+    } else {
+        SERVICE
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
@@ -98,29 +108,38 @@ mod store {
         }
     }
 
-    pub fn set(account: &str, secret: &str) -> Result<(), SecretError> {
-        entry(SERVICE, account)?
+    pub fn set(service: &str, account: &str, secret: &str) -> Result<(), SecretError> {
+        entry(service, account)?
             .set_password(secret)
             .map_err(|e| SecretError::Keyring(e.to_string()))
     }
 
-    pub fn get(account: &str) -> Result<Option<String>, SecretError> {
-        if let Some(value) = read(SERVICE, account)? {
+    pub fn get(service: &str, account: &str) -> Result<Option<String>, SecretError> {
+        if let Some(value) = read(service, account)? {
             return Ok(Some(value));
+        }
+        // The pre-rename entry belongs to the release service only. Dev builds
+        // stay isolated and start with an empty keychain.
+        if service != SERVICE {
+            return Ok(None);
         }
         let Some(value) = read(LEGACY_SERVICE, account)? else {
             return Ok(None);
         };
         // Best effort: the legacy entry is removed when the secret is deleted.
-        if let Ok(entry) = entry(SERVICE, account) {
+        if let Ok(entry) = entry(service, account) {
             let _ = entry.set_password(&value);
         }
         Ok(Some(value))
     }
 
-    pub fn delete(account: &str) -> Result<(), SecretError> {
-        for service in [SERVICE, LEGACY_SERVICE] {
-            match entry(service, account)?.delete_credential() {
+    pub fn delete(service: &str, account: &str) -> Result<(), SecretError> {
+        let mut names = vec![service];
+        if service == SERVICE {
+            names.push(LEGACY_SERVICE);
+        }
+        for name in names {
+            match entry(name, account)?.delete_credential() {
                 Ok(()) | Err(Error::NoEntry) => {}
                 Err(e) => return Err(SecretError::Keyring(e.to_string())),
             }
@@ -142,7 +161,7 @@ mod store {
         MEMORY.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
-    pub fn set(account: &str, secret: &str) -> Result<(), SecretError> {
+    pub fn set(_service: &str, account: &str, secret: &str) -> Result<(), SecretError> {
         map()
             .lock()
             .expect("keychain mutex")
@@ -150,49 +169,65 @@ mod store {
         Ok(())
     }
 
-    pub fn get(account: &str) -> Result<Option<String>, SecretError> {
+    pub fn get(_service: &str, account: &str) -> Result<Option<String>, SecretError> {
         Ok(map().lock().expect("keychain mutex").get(account).cloned())
     }
 
-    pub fn delete(account: &str) -> Result<(), SecretError> {
+    pub fn delete(_service: &str, account: &str) -> Result<(), SecretError> {
         map().lock().expect("keychain mutex").remove(account);
         Ok(())
     }
 }
 
 #[tauri::command]
-pub fn secret_set(account: String, secret: String) -> Result<(), SecretError> {
+pub fn secret_set(
+    app: tauri::AppHandle,
+    account: String,
+    secret: String,
+) -> Result<(), SecretError> {
     validate(&account)?;
-    cache().update(&account, Some(&secret), || store::set(&account, &secret))
+    let service = profile_service(&app.config().identifier);
+    cache().update(&account, Some(&secret), || {
+        store::set(service, &account, &secret)
+    })
 }
 
 #[tauri::command]
-pub fn secret_get(account: String) -> Result<Option<String>, SecretError> {
+pub fn secret_get(app: tauri::AppHandle, account: String) -> Result<Option<String>, SecretError> {
     validate(&account)?;
-    cache().get(&account, || store::get(&account))
+    let service = profile_service(&app.config().identifier);
+    cache().get(&account, || store::get(service, &account))
 }
 
 #[tauri::command]
-pub fn secret_delete(account: String) -> Result<(), SecretError> {
+pub fn secret_delete(app: tauri::AppHandle, account: String) -> Result<(), SecretError> {
     validate(&account)?;
-    cache().update(&account, None, || store::delete(&account))
+    let service = profile_service(&app.config().identifier);
+    cache().update(&account, None, || store::delete(service, &account))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn dev_builds_use_a_separate_keychain_service() {
+        assert_eq!(profile_service("app.abrys.desktop"), "abrys");
+        assert_eq!(profile_service("app.abrys.desktop.dev"), "abrys-dev");
+    }
+
     #[cfg(feature = "memory-keychain")]
     #[test]
     fn roundtrip() {
-        secret_set("provider:azure-1".into(), "k".into()).unwrap();
+        let service = profile_service("app.abrys.desktop");
+        store::set(service, "provider:azure-1", "k").unwrap();
         assert_eq!(
-            secret_get("provider:azure-1".into()).unwrap().as_deref(),
+            store::get(service, "provider:azure-1").unwrap().as_deref(),
             Some("k")
         );
-        secret_delete("provider:azure-1".into()).unwrap();
-        assert_eq!(secret_get("provider:azure-1".into()).unwrap(), None);
-        assert!(secret_get("../etc".into()).is_err());
+        store::delete(service, "provider:azure-1").unwrap();
+        assert_eq!(store::get(service, "provider:azure-1").unwrap(), None);
+        assert!(validate("../etc").is_err());
     }
 
     #[test]
