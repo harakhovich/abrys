@@ -198,12 +198,13 @@ export function projectKnowledgeVisibility(
   cards: readonly KnowledgeCard[],
   connections: readonly KnowledgeConnection[],
   statusByKey: ReadonlyMap<string, KnowledgeSourceStateStatus>,
+  withheldEvidence: ReadonlySet<string> = new Set(),
 ): KnowledgeVisibleGraph {
   const cardById = new Map<string, KnowledgeCard>();
   for (const card of cards) cardById.set(card.id, card);
   const hiddenCardIds = new Set<string>();
   for (const card of cards) {
-    if (cardIsHidden(card, statusByKey)) hiddenCardIds.add(card.id);
+    if (withheldEvidence.has(`card/${card.id}`) || cardIsHidden(card, statusByKey)) hiddenCardIds.add(card.id);
   }
   const visibleIds = new Set<string>();
   for (const card of cards) {
@@ -224,6 +225,7 @@ export function projectKnowledgeVisibility(
   const projectedConnectionById = new Map<string, KnowledgeConnection>();
   for (const connection of connections) {
     if (!visibleIds.has(connection.fromId) || !visibleIds.has(connection.toId)) continue;
+    if (withheldEvidence.has(`connection/${connection.id}`)) continue;
     if (!allSourcesAccessible(connection.fromSources, statusByKey)) continue;
     if (!allSourcesAccessible(connection.toSources, statusByKey)) continue;
     projectedConnections.push(connection);

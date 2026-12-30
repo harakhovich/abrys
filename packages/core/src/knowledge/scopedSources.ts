@@ -1,3 +1,4 @@
+import { listKnowledgeGraphEvidence } from './storage';
 import type { SqlDriver } from '../db/sqlDriver';
 import {
   buildKnowledgeMaterialReadPolicy,
@@ -239,4 +240,13 @@ export async function checkKnowledgeScopedSourcesCurrent(
     if (!(await resolveKnowledgePassage(db, projectId, ref, current.policy, { signal }))) return false;
   }
   return true;
+}
+
+export async function getKnowledgeGraphEvidenceVisibility(db: SqlDriver, projectId: string, signal?: AbortSignal) {
+  const evidence = await listKnowledgeGraphEvidence(db, projectId);
+  const passageRefs = [...evidence.values()].flatMap((entry) => entry.refs)
+    .filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage');
+  const classified = await classifyKnowledgePassageRefs(db, projectId, passageRefs, { signal });
+  const withheld = new Set(classified.filter((entry) => entry.status !== 'current').map((entry) => knowledgeSourceRefKey(entry.ref)));
+  return new Set([...evidence].filter(([, entry]) => entry.refs.some((ref) => withheld.has(knowledgeSourceRefKey(ref)))).map(([key]) => key));
 }

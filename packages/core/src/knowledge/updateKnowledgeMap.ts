@@ -1,3 +1,4 @@
+import { knowledgeSourceRefKey } from './sourceState';
 import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
 import { getProjectContext } from '../db/repos/projectsRepo';
@@ -24,6 +25,7 @@ import {
   listKnowledgeCards,
   listKnowledgeConnections,
   listKnowledgeConnectionFeedback,
+  listKnowledgeGraphEvidence,
   knowledgeConnectionFeedbackKey,
 } from './storage';
 import type {
@@ -352,6 +354,21 @@ async function attemptOnce(
   }
   throwIfAborted(signal);
 
+  const storedEvidence = await listKnowledgeGraphEvidence(db, projectId);
+  const evidenceRefs = new Map(
+    [...run.usedRefs].filter(([, ref]) => ref.kind === 'passage'),
+  );
+  for (const id of run.presentedGraphIds) {
+    for (const kind of ['card', 'connection']) {
+      const entry = storedEvidence.get(`${kind}/${id}`);
+      for (const ref of entry?.refs ?? []) evidenceRefs.set(knowledgeSourceRefKey(ref), ref);
+    }
+  }
+  for (const card of applied.changedCards) {
+    for (const ref of storedEvidence.get(`card/${card.id}`)?.refs ?? []) {
+      evidenceRefs.set(knowledgeSourceRefKey(ref), ref);
+    }
+  }
   const streamKey = snapshot.batch.streamKey;
   const commit = await commitKnowledgeBatch(
     db,
@@ -361,6 +378,7 @@ async function attemptOnce(
       expectedGraphRevision: snapshot.graphRevision,
       expectedStreamRevision: snapshot.streamRevisions.get(streamKey) ?? 0,
       nextSourceVersions: snapshot.batch.nextSourceVersions,
+      evidence: { refs: [...evidenceRefs.values()], policyRevisions: {} },
       changedCards: applied.changedCards,
       changedConnections: applied.changedConnections.filter(
         (connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection)),
@@ -369,7 +387,7 @@ async function attemptOnce(
     async (tx) => {
       throwIfAborted(signal);
       const current = await checkKnowledgeScopedSourcesCurrent(
-        tx, projectId, run.usedRefs.values(), snapshot.materialPolicies, { signal },
+        tx, projectId, [...run.usedRefs.values(), ...evidenceRefs.values()], snapshot.materialPolicies, { signal },
       );
       return current ? { status: 'current' as const } : { status: 'changed' as const };
     },

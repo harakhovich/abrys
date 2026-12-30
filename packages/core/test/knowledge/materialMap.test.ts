@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createProject } from '../../src';
+import { createProject, loadVisibleGraph, reconcileKnowledgeProject } from '../../src';
 import { insertBlob, insertMaterial } from '../../src/db/repos/materialsRepo';
 import type { SqlDriver, SqlValue } from '../../src/db/sqlDriver';
 import type {
@@ -219,4 +219,27 @@ test('A11 late response after narrowing is rejected and rebuilt from the narrowe
   expect(cards[0]!.discussions[0]!.sources).toHaveLength(1);
   expect(Object.keys((await getKnowledgeStreamCheckpoint(db, project.id, 'mat-1')).sourceVersions))
     .toEqual(['mat-1:1:22:43']);
+});
+
+test('A11 Map hides and purges material-derived text when the model omits its citation', async () => {
+  const db = await testDb();
+  const project = await createProject(testCtx(db), { title: 'Uncited material evidence' });
+  await authorizeTwoPages(db, project.id);
+  const fake = trackedFake((_ctx, input) => {
+    const patch = allNewPatch(input, 'Late intervention');
+    const card = patch.createCards[0];
+    const first = card?.discussion.sources[0];
+    if (!card || !first) throw new Error('Missing fixture evidence.');
+    return { ...patch, createCards: [{ ...card, discussion: { ...card.discussion, sources: [first] } }] };
+  });
+  const result = await updateKnowledgeMap({
+    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
+  });
+  expect(result.status).toBe('committed');
+  expect((await loadVisibleGraph(db, project.id, undefined)).cards).toHaveLength(1);
+  await setKnowledgeMaterialPageLimit(db, project.id, 'mat-1', 1);
+  expect((await loadVisibleGraph(db, project.id, undefined)).cards).toHaveLength(0);
+  await reconcileKnowledgeProject({ db, projectId: project.id });
+  expect(await listKnowledgeCards(db, project.id)).toHaveLength(0);
+  expect((await getKnowledgeStreamCheckpoint(db, project.id, 'mat-1')).sourceVersions).toEqual({});
 });

@@ -1,3 +1,5 @@
+import { getKnowledgeSummary } from './cardSummary';
+import { getKnowledgeGraphEvidenceVisibility } from './scopedSources';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { MessageRole } from '../domain/types';
 import { classifyKnowledgeMessageRef, classifyKnowledgeMessageRefs } from './sourceState';
@@ -295,7 +297,16 @@ export async function loadVisibleGraph(
     ),
   ];
   throwIfAborted(signal);
-  return projectKnowledgeVisibility(cards, connections, knowledgeVisibilityStatusByKey(classified));
+  const withheld = await getKnowledgeGraphEvidenceVisibility(db, projectId, signal);
+  const projected = projectKnowledgeVisibility(cards, connections, knowledgeVisibilityStatusByKey(classified), withheld);
+  const visibleCards = await Promise.all(projected.cards.map(async (card) => {
+    if (!card.summary) return card;
+    const summary = await getKnowledgeSummary(db, projectId, card.id, signal ? { signal } : undefined);
+    if ('summary' in summary && summary.summary) return { ...card, summary: summary.summary };
+    const { summary: _summary, ...withoutSummary } = card;
+    return withoutSummary;
+  }));
+  return { ...projected, cards: visibleCards, cardById: new Map(visibleCards.map((card) => [card.id, card])) };
 }
 
 function toNavigationCard(

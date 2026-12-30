@@ -916,6 +916,43 @@ export async function deleteKnowledgeNoteEvidence(
   );
 }
 
+const GRAPH_EVIDENCE_PREFIX = 'graph-evidence/';
+
+function graphEvidenceKey(kind: 'card' | 'connection', id: string): string {
+  return `${GRAPH_EVIDENCE_PREFIX}${kind}/${id}`;
+}
+
+export async function listKnowledgeGraphEvidence(db: SqlDriver, projectId: string): Promise<ReadonlyMap<string, KnowledgeEvidenceEntry>> {
+  const rows = await db.select<StateRow & { state_key: string }>(
+    'SELECT revision, state_key, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key LIKE $2',
+    [projectId, GRAPH_EVIDENCE_PREFIX + '%'],
+  );
+  return new Map(rows.map((row) => {
+    const { schemaVersion: _schemaVersion, ...entry } = parsePayload(row.payload_json, summaryEvidencePayloadSchema);
+    return [row.state_key.slice(GRAPH_EVIDENCE_PREFIX.length), entry];
+  }));
+}
+
+export async function deleteKnowledgeGraphEvidence(
+  tx: SqlDriver,
+  projectId: string,
+  kind: 'card' | 'connection',
+  id: string,
+): Promise<void> {
+  await tx.execute('DELETE FROM knowledge_state WHERE project_id = $1 AND state_key = $2', [projectId, graphEvidenceKey(kind, id)]);
+}
+
+async function writeKnowledgeGraphEvidence(
+  tx: SqlDriver,
+  projectId: string,
+  kind: 'card' | 'connection',
+  id: string,
+  evidence: KnowledgeEvidenceEntry,
+): Promise<void> {
+  const parsed = parseInput(evidenceEntrySchema, evidence, 'Invalid Knowledge graph evidence.');
+  await upsertEvidenceState(tx, projectId, graphEvidenceKey(kind, id), JSON.stringify({ schemaVersion: 1, ...parsed }));
+}
+
 /**
  * Input for one atomic knowledge batch commit.
  *
@@ -933,6 +970,7 @@ export type KnowledgeBatchCommitInput = Readonly<{
   nextSourceVersions: Readonly<Record<string, string>>;
   changedCards: readonly KnowledgeCard[];
   changedConnections: readonly KnowledgeConnection[];
+  evidence?: KnowledgeEvidenceEntry;
 }>;
 
 /** Result of a source recheck. Use only local SQLite scope and versions. */
@@ -1069,6 +1107,15 @@ export async function commitKnowledgeBatch(
     }
     for (const changedConnection of input.changedConnections) {
       await writeKnowledgeConnection(tx, input.projectId, changedConnection);
+    }
+
+    if (input.evidence && input.evidence.refs.length > 0) {
+      for (const card of input.changedCards) {
+        await writeKnowledgeGraphEvidence(tx, input.projectId, 'card', card.id, input.evidence);
+      }
+      for (const connection of input.changedConnections) {
+        await writeKnowledgeGraphEvidence(tx, input.projectId, 'connection', connection.id, input.evidence);
+      }
     }
 
     const hasChanges = input.changedCards.length > 0 || input.changedConnections.length > 0;

@@ -1,3 +1,4 @@
+import { getKnowledgeGraphEvidenceVisibility } from './scopedSources';
 import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
 import { classifyKnowledgePassageRefs, resolveKnowledgeScopedSource } from './scopedSources';
@@ -279,6 +280,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
           snapshot.cards,
           snapshot.connections,
           knowledgeVisibilityStatusByKey(classified),
+          await getKnowledgeGraphEvidenceVisibility(db, projectId, signal),
         );
       })();
     }

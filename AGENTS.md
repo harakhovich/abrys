@@ -64,7 +64,10 @@ bunx playwright install --with-deps chromium  # for e2e
 - Small PRs: one coherent change or part of one; branch `m<NN>-<slug>` or `fix/<slug>`; describe the behavior change.
 - Tests do not hit the network and do not require keys (`MockProvider`, `HashEmbedding`, fake Azure server on `Bun.serve`, `bun:sqlite`).
 - No secrets in code, tests, logs, fixtures, `.env.example`. Keys only in the OS keychain (via Rust `secret_*` commands).
-- TypeScript `strict`, no `any` without a justification comment; ESM; file names camelCase, components PascalCase.
+- Use TypeScript `strict` and ESM. Use camelCase file names and PascalCase component names.
+- Use specific types in new or changed code and tests. Do not declare `any` or `unknown`.
+- Validate external data before use. Do not use assertions or suppressions to bypass type checking.
+- Use pure functions for domain rules. Keep inputs immutable and put effects at the application boundary.
 - UI strings only via i18n (ru/en/cs). Do not copy ChatGPT copy.
 - DB schema changes only via a new migration in `packages/core/migrations/`.
 - If a library API differs from the design, follow the real API and record it in `docs/DEVIATIONS.md`.

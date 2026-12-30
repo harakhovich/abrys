@@ -10,6 +10,7 @@ import {
   checkKnowledgeScopedSourcesCurrent,
   classifyKnowledgePassageRefs,
   dedupeKnowledgeSourceRefs,
+  getKnowledgeGraphEvidenceVisibility,
   knowledgePolicyRevisions,
   loadKnowledgeMaterialPolicies,
 } from './scopedSources';
@@ -17,6 +18,7 @@ import { classifyKnowledgeMessageRefs, knowledgeSourceRefKey } from './sourceSta
 import {
   getKnowledgeCard,
   getKnowledgeSummaryEvidence,
+  listKnowledgeGraphEvidence,
   writeKnowledgeCard,
   writeKnowledgeSummaryEvidence,
 } from './storage';
@@ -170,7 +172,7 @@ export async function getKnowledgeSummary(
   throwIfAborted(signal);
   const card = await getKnowledgeCard(db, projectId, cardId);
   throwIfAborted(signal);
-  if (!card) return { status: 'missing', cardId };
+  if (!card || (await getKnowledgeGraphEvidenceVisibility(db, projectId, signal)).has(`card/${cardId}`)) return { status: 'missing', cardId };
   if (!card.summary) return { status: 'missing', cardId, cardRevision: card.revision };
   const summary = card.summary;
   if (summary.sources.length === 0) {
@@ -357,6 +359,10 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
       return errorResult('source-unavailable', 'Knowledge card is unavailable.', false);
     }
     const initialCard = snapshot;
+    const graphRefs = (await listKnowledgeGraphEvidence(db, projectId)).get(`card/${cardId}`)?.refs ?? [];
+    if ((await getKnowledgeGraphEvidenceVisibility(db, projectId, signal)).has(`card/${cardId}`)) {
+      return errorResult('source-unavailable', 'Knowledge card is unavailable.', false);
+    }
     const materialPolicies = await loadKnowledgeMaterialPolicies(db, projectId, { signal });
     throwIfAborted(signal);
 
@@ -441,6 +447,7 @@ export async function refreshKnowledgeSummary(input: KnowledgeSummaryRefreshInpu
       }
       const finalRefs = dedupeKnowledgeSourceRefs([
         ...resolvedRefs,
+        ...graphRefs,
         ...verified.sources,
         ...run.usedRefs.values(),
       ]);

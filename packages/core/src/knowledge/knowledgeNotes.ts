@@ -12,6 +12,7 @@ import {
   checkKnowledgeScopedSourcesCurrent,
   classifyKnowledgePassageRefs,
   dedupeKnowledgeSourceRefs,
+  getKnowledgeGraphEvidenceVisibility,
   knowledgePolicyRevisions,
   loadKnowledgeMaterialPolicies,
 } from './scopedSources';
@@ -25,6 +26,7 @@ import {
   getKnowledgeNote,
   getKnowledgeNoteEvidence,
   listKnowledgeCards,
+  listKnowledgeGraphEvidence,
   listActiveKnowledgeConnections,
   writeKnowledgeNote,
   writeKnowledgeNoteEvidence,
@@ -415,6 +417,16 @@ async function invokeTrackedGenerateNotes(
   return { outcome, openedRefs };
 }
 
+async function graphWithCurrentEvidence(db: SqlDriver, projectId: string, signal?: AbortSignal) {
+  const withheld = await getKnowledgeGraphEvidenceVisibility(db, projectId, signal);
+  const cards = (await listKnowledgeCards(db, projectId)).filter((card) => !withheld.has(`card/${card.id}`));
+  const connections = (await listActiveKnowledgeConnections(db, projectId)).filter(
+    (connection) => !withheld.has(`connection/${connection.id}`)
+      && !withheld.has(`card/${connection.fromId}`) && !withheld.has(`card/${connection.toId}`),
+  );
+  return { cards, connections };
+}
+
 export async function getKnowledgeNotes(
   db: SqlDriver,
   projectId: string,
@@ -430,8 +442,7 @@ export async function getKnowledgeNotes(
   throwIfAborted(signal);
   const snapshot = await db.transaction(async (tx) => {
     throwIfAborted(signal);
-    const cards = await listKnowledgeCards(tx, projectId);
-    const connections = await listActiveKnowledgeConnections(tx, projectId);
+    const { cards, connections } = await graphWithCurrentEvidence(tx, projectId, signal);
     const note = await getKnowledgeNote(tx, projectId, scope);
     throwIfAborted(signal);
     if (!note) {
@@ -537,7 +548,7 @@ export async function getKnowledgeNotes(
     }
     for (const cardId of Object.keys(section.cards)) {
       const card = dependencyCardById.get(cardId);
-      if (!card) continue;
+      if (!card) { dependencyLostAccess = true; continue; }
       for (const discussion of card.discussions) {
         for (const ref of discussion.sources) inspectDependencyRef(ref);
       }
@@ -583,8 +594,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
     const snapshot: Snapshot = await db.transaction(async (tx) => {
       throwIfAborted(signal);
       const graph = await getKnowledgeGraphState(tx, projectId);
-      const cards = await listKnowledgeCards(tx, projectId);
-      const connections = await listActiveKnowledgeConnections(tx, projectId);
+      const { cards, connections } = await graphWithCurrentEvidence(tx, projectId, signal);
       const note = await getKnowledgeNote(tx, projectId, scope);
       throwIfAborted(signal);
       return { graphRevision: graph.revision, cards, connections, note };
@@ -728,6 +738,11 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
       }
       return refs;
     };
+    const graphEvidence = await listKnowledgeGraphEvidence(db, projectId);
+    const graphEvidenceRefs = (section: KnowledgeSection) => [
+      ...Object.keys(section.cards).flatMap((id) => graphEvidence.get(`card/${id}`)?.refs ?? []),
+      ...Object.keys(section.connections).flatMap((id) => graphEvidence.get(`connection/${id}`)?.refs ?? []),
+    ];
     const snapshotRevisions = knowledgePolicyRevisions(materialPolicies);
     const keyBySectionId = new Map(published.entries.map((entry) => [entry.sectionId, entry.key]));
     const sectionsEvidence: Record<string, { refs: KnowledgeSourceRef[]; policyRevisions: Record<string, number> }> = {};
@@ -743,6 +758,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
           ...(key ? (openedRefsByKey.get(key) ?? []) : []),
           ...Object.values(section.citations),
           ...dependencyRefsOf(section),
+          ...graphEvidenceRefs(section),
         ]),
         policyRevisions: { ...snapshotRevisions },
       };
@@ -754,8 +770,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
       if (!(await getProject(tx, projectId))) return { status: 'conflict' as const };
       const graph = await getKnowledgeGraphState(tx, projectId);
       if (graph.revision !== snapshot.graphRevision) return { status: 'conflict' as const };
-      const currentCards = await listKnowledgeCards(tx, projectId);
-      const currentConnections = await listActiveKnowledgeConnections(tx, projectId);
+      const { cards: currentCards, connections: currentConnections } = await graphWithCurrentEvidence(tx, projectId, signal);
       const currentNote = await getKnowledgeNote(tx, projectId, scope);
       if ((currentNote?.revision ?? null) !== (previous?.revision ?? null)) return { status: 'conflict' as const };
       const currentScoped = scopedGraph(currentCards, currentConnections, scope);

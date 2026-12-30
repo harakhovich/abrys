@@ -1,6 +1,6 @@
 import type { SqlDriver } from '../db/sqlDriver';
 import { buildKnowledgeReconcilePlan, type KnowledgeReconcilePlan } from './reconcile';
-import { resolveKnowledgeScopedSource } from './scopedSources';
+import { getKnowledgeGraphEvidenceVisibility, resolveKnowledgeScopedSource } from './scopedSources';
 import {
   classifyKnowledgeMessageRefs,
   knowledgeSourceRefKey,
@@ -10,6 +10,7 @@ import {
 import { listChatKnowledgeSources, type KnowledgeSource } from './sources';
 import {
   deleteKnowledgeCard,
+  deleteKnowledgeGraphEvidence,
   deleteKnowledgeConnection,
   deleteKnowledgeNote,
   deleteKnowledgeNoteEvidence,
@@ -385,8 +386,10 @@ export async function reconcileKnowledgeProject(
     // superseded discussion cannot prove those fields are safe.
     // Superseded-only cards stay. A summary-only loss does not
     // remove a card whose discussions stay current or superseded.
+    const withheldEvidence = await getKnowledgeGraphEvidenceVisibility(tx, projectId, signal);
     const deletedCardIds = new Set<string>();
     for (const card of cards) {
+      if (withheldEvidence.has(`card/${card.id}`)) deletedCardIds.add(card.id);
       for (const discussion of card.discussions) {
         if (discussion.sources.some((ref) => statusOf(ref, byKey) === 'unavailable')) {
           deletedCardIds.add(card.id);
@@ -421,7 +424,8 @@ export async function reconcileKnowledgeProject(
     const invalidatedConnectionIds = new Set(plan.invalidatedConnections.map((entry) => entry.connectionId));
     const connectionDeleteIds = new Set<string>();
     for (const connection of connections) {
-      if (invalidatedConnectionIds.has(connection.id)
+      if (withheldEvidence.has(`connection/${connection.id}`)
+        || invalidatedConnectionIds.has(connection.id)
         || deletedCardIds.has(connection.fromId)
         || deletedCardIds.has(connection.toId)) {
         connectionDeleteIds.add(connection.id);
@@ -473,8 +477,13 @@ export async function reconcileKnowledgeProject(
     // that shared a discussion with a lost reference. A later
     // build can then rebuild the card from current evidence.
     const requeue = new Map<string, Set<string>>();
+    const materialRequeue = new Set<string>();
     const addRequeue = (ref: KnowledgeSourceRef): void => {
-      if (statusOf(ref, byKey) !== 'current' || !isMessageRef(ref)) return;
+      if (statusOf(ref, byKey) !== 'current') return;
+      if (isPassageRef(ref)) {
+        materialRequeue.add(ref.materialId);
+        return;
+      }
       let sourceKeys = requeue.get(ref.threadId);
       if (!sourceKeys) {
         sourceKeys = new Set<string>();
@@ -511,7 +520,12 @@ export async function reconcileKnowledgeProject(
     type CheckpointWrite = Readonly<{ streamKey: string; revision: number; sourceVersions: Record<string, string> }>;
     const checkpointWrites: CheckpointWrite[] = [];
     for (const stored of storedCheckpoints) {
-      if (materialStreamKeys.has(stored.streamKey)) continue;
+      if (materialStreamKeys.has(stored.streamKey)) {
+        if (materialRequeue.has(stored.streamKey) && Object.keys(stored.sourceVersions).length > 0) {
+          checkpointWrites.push({ streamKey: stored.streamKey, revision: stored.revision + 1, sourceVersions: {} });
+        }
+        continue;
+      }
       const currentBySourceKey = currentByStream.get(stored.streamKey) ?? new Map<string, KnowledgeSource>();
       const requeued = requeue.get(stored.streamKey);
       const nextSourceVersions: Record<string, string> = {};
@@ -545,12 +559,14 @@ export async function reconcileKnowledgeProject(
     }
     for (const id of connectionDeleteIds) {
       await deleteKnowledgeConnection(tx, projectId, id);
+      await deleteKnowledgeGraphEvidence(tx, projectId, 'connection', id);
     }
     const deletedCards = cards
       .filter((card) => deletedCardIds.has(card.id))
       .sort((left, right) => cardDepth(right, cardById) - cardDepth(left, cardById));
     for (const card of deletedCards) {
       await deleteKnowledgeCard(tx, projectId, card.id);
+      await deleteKnowledgeGraphEvidence(tx, projectId, 'card', card.id);
     }
     for (const scope of noteDeletes) {
       await deleteKnowledgeNote(tx, projectId, scope);
