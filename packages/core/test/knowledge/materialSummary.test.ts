@@ -10,6 +10,7 @@ import {
   type KnowledgeGenerateSummaryFunction,
 } from '../../src/knowledge/cardSummary';
 import {
+  replaceKnowledgeMaterialSelections,
   saveKnowledgeMaterialSelections,
   setKnowledgeMaterialPageLimit,
   type KnowledgeMaterialSelectionInput,
@@ -127,6 +128,18 @@ test('A11 narrowing withholds summary text from uncited passage evidence and pre
     status: 'stale', cardId: 'mixed-card', cardRevision: 1, generatedFromRevision: 1,
   });
   expect((await getKnowledgeSummary(s.db, s.projectId, 'chat-card')).status).toBe('fresh');
+});
+
+test('A11 replacing selections removes uncited passage evidence from the summary', async () => {
+  const s = await setup();
+  expect((await refresh(s, chatOnlyDraft(), 'mixed-card')).status).toBe('refreshed');
+  expect((await getKnowledgeSummary(s.db, s.projectId, 'mixed-card')).status).toBe('fresh');
+  // Replace the selection set so the page-2 passage is no longer authorized.
+  expect((await replaceKnowledgeMaterialSelections(s.db, s.projectId, 'mat-1', {
+    kind: 'explicit',
+    selections: [selectionFor('feature flag incident', 1, PAGE1)],
+  })).status).toBe('saved');
+  expect((await getKnowledgeSummary(s.db, s.projectId, 'mixed-card')).status).toBe('stale');
 });
 
 test('A11 narrowing during summary generation rejects publication', async () => {
