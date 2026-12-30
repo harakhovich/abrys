@@ -64,10 +64,9 @@ bunx playwright install --with-deps chromium  # for e2e
 - Small PRs: one coherent change or part of one; branch `m<NN>-<slug>` or `fix/<slug>`; describe the behavior change.
 - Tests do not hit the network and do not require keys (`MockProvider`, `HashEmbedding`, fake Azure server on `Bun.serve`, `bun:sqlite`).
 - No secrets in code, tests, logs, fixtures, `.env.example`. Keys only in the OS keychain (via Rust `secret_*` commands).
-- Use TypeScript `strict` and ESM. Use camelCase file names and PascalCase component names.
-- Use specific types in new or changed code and tests. Do not declare `any` or `unknown`.
-- Validate external data before use. Do not use assertions or suppressions to bypass type checking.
-- Use pure functions for domain rules. Keep inputs immutable and put effects at the application boundary.
+- **TypeScript: no `any` or `unknown`.** Use TypeScript `strict`. Do not use explicit `any` or `unknown` in new or modified TypeScript code. This ban includes tests, generic arguments, and the `as unknown as T` double-cast pattern. Do not suppress type checking. Do not use `// @ts-ignore`, `// @ts-expect-error`, or `as any`. Give values and return types concrete types. Do not cast unvalidated external data into domain DTOs. Use ESM. Use camelCase file names and PascalCase component names.
+- **External data: validate at the boundary.** Use an existing parser or schema API. Return a concrete typed success or a concrete typed error. Do not pass unvalidated external data into domain code.
+- **Functional style.** Follow [ARCHITECTURE.md](ARCHITECTURE.md). Write reusable logic as named functions. Write domain rules as pure functions. Use the same inputs to produce the same outputs. Pass time and generated IDs as values. Pass dependencies as explicit arguments. Do not read hidden global state in pure rules. Use `readonly` for input collections and input fields. Do not mutate caller data. Return new values for changed data. Put file, HTTP, model, SQL, and system calls at the integration boundary. Do not add a class or engine factory when a named function with explicit dependencies is sufficient.
 - UI strings only via i18n (ru/en/cs). Do not copy ChatGPT copy.
 - DB schema changes only via a new migration in `packages/core/migrations/`.
 - If a library API differs from the design, follow the real API and record it in `docs/DEVIATIONS.md`.
