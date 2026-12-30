@@ -8,7 +8,7 @@ import { ChatExperience } from './chat/ChatExperience';
 import { StudyNotes } from './chat/StudyNotes';
 
 export function ChatPage({
-  chatId, isDraft = false, draftProjectId, sourceThreadId, sourceMessageId, visible = true,
+  chatId, isDraft = false, draftProjectId, sourceThreadId, sourceMessageId, knowledgeMessage, visible = true,
   createDraft, onDraftCreated, sourceMissing, onResponse,
 }: {
   chatId: string;
@@ -16,6 +16,7 @@ export function ChatPage({
   draftProjectId?: string;
   sourceThreadId?: string | undefined;
   sourceMessageId?: string | undefined;
+  knowledgeMessage?: string | undefined;
   visible?: boolean;
   createDraft?: (() => Promise<Chat>) | undefined;
   onDraftCreated?: ((id: string) => Promise<unknown>) | undefined;
@@ -33,7 +34,7 @@ export function ChatPage({
   }
 
   return <ChatExperience chatId={chatId} isDraft={isDraft} draftProjectId={draftProjectId}
-    sourceThreadId={sourceThreadId} sourceMessageId={sourceMessageId} visible={visible}
+    sourceThreadId={sourceThreadId} sourceMessageId={sourceMessageId} knowledgeMessage={knowledgeMessage} visible={visible}
     createDraft={createDraft} onDraftCreated={finishDraft} sourceMissing={sourceMissing} onResponse={onResponse}
     header={({ title, busy, isEmpty, hasChat }) => (
       <header className="topbar">

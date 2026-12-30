@@ -144,7 +144,7 @@ The fixture sections above describe the original fixture changes. The project ro
 
 - Connection feedback uses a versioned `knowledge_state` record. Its key uses the same endpoints, direction, normalized label, and origin as graph patch validation. It preserves the stored connection and its evidence. A new label or origin identifies a different connection.
 - Core stores material evidence for graph records, summaries, and Notes separately from user-visible citations. It conservatively withholds an affected graph record when any of its stored material evidence loses access. Reconciliation requeues current evidence from a removed card.
-- Chat source navigation focuses the stored message in its branch. The inspector shows the verified excerpt. The chat message renderer does not highlight text offsets. Material source navigation verifies the source again and uses the reader's existing text highlight.
+- Chat source navigation focuses the stored message in its branch. The chat route shows the verified excerpt separately from the rendered message. Material source navigation verifies the source again and uses the reader's existing text highlight.
 - The mock browser uses a deterministic completion adapter for Knowledge. It exercises the real engine and publication operations. It cannot measure discovery quality or provider token usage.
 
 ## TeX fences

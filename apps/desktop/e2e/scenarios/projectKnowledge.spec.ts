@@ -22,9 +22,15 @@ test('build a project map and publish notes from a saved conversation', async ({
   await expect(source).toBeEnabled();
   await source.click();
   await expect(page.getByTestId('user-message').locator('.reading')).toHaveText('I asked a colleague to take over the release.');
+  await expect(page.getByTestId('knowledge-chat-source')).toHaveText('I asked a colleague to take over the release.');
   await page.goBack();
   await expect(source).toBeVisible();
   await page.getByRole('navigation', { name: 'Knowledge map' }).getByRole('link', { name: 'Knowledge notes' }).click();
   await page.getByRole('button', { name: 'Refresh notes' }).click();
-  await expect(page.getByText('I asked a colleague to take over the release.', { exact: false })).toBeVisible();
+  const note = page.getByRole('region', { name: 'Knowledge notes' });
+  await expect(note).toContainText('I asked a colleague to take over the release.');
+  await note.getByRole('link', { name: 'Source' }).click();
+  await expect(page.getByTestId('knowledge-chat-source')).toHaveText('I asked a colleague to take over the release.');
+  await page.goBack();
+  await expect(note.getByRole('link', { name: 'Source' })).toBeVisible();
 });

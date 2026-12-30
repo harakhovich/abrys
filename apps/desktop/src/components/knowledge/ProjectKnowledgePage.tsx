@@ -98,7 +98,10 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
     if (locator.kind === 'message') {
       await navigate({
         to: '/chats/$chatId', params: { chatId: locator.chatId },
-        search: { threadId: locator.threadId, messageId: locator.messageId },
+        search: {
+          threadId: locator.threadId, messageId: locator.messageId,
+          knowledgeMessage: locator.span ? [ref.version, locator.span.start, locator.span.end].join('/') : ref.version,
+        },
       });
     } else {
       await navigate({

@@ -45,9 +45,10 @@ const indexRoute = createRoute({
 const chatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/chats/$chatId',
-  validateSearch: (search: Record<string, unknown>): { threadId?: string; messageId?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { threadId?: string; messageId?: string; knowledgeMessage?: string } => ({
     ...(typeof search.threadId === 'string' ? { threadId: search.threadId } : {}),
     ...(typeof search.messageId === 'string' ? { messageId: search.messageId } : {}),
+    ...(typeof search.knowledgeMessage === 'string' ? { knowledgeMessage: search.knowledgeMessage } : {}),
   }),
   component: function ChatRoute() {
     const { chatId } = useParams({ from: '/chats/$chatId' });
@@ -63,7 +64,7 @@ const chatRoute = createRoute({
       }
     }, [projectId, materialId, chatId, source, navigate]);
     if (book.isPending || (projectId && materialId)) return <p role="status">{t('project.loading')}</p>;
-    return <ChatPage key={chatId} chatId={chatId} sourceThreadId={source.threadId} sourceMessageId={source.messageId} sourceMissing={!!materialId} />;
+    return <ChatPage key={chatId} chatId={chatId} sourceThreadId={source.threadId} sourceMessageId={source.messageId} knowledgeMessage={source.knowledgeMessage} sourceMissing={!!materialId} />;
   },
 });
 
@@ -171,6 +172,7 @@ const readerRoute = createRoute({
     ...(typeof q.chatId === 'string' ? { chatId: q.chatId } : {}),
     ...(typeof q.threadId === 'string' ? { threadId: q.threadId } : {}),
     ...(typeof q.messageId === 'string' ? { messageId: q.messageId } : {}),
+    ...(typeof q.knowledgeMessage === 'string' ? { knowledgeMessage: q.knowledgeMessage } : {}),
     ...(typeof q.discussion === 'string' ? {discussion:q.discussion} : {}),
     ...(typeof q.source === 'string' && typeof q.marker === 'number' ? {source:q.source,marker:q.marker} : {}),
   }),

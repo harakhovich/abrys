@@ -7,6 +7,7 @@ export interface DocumentSearch {
   chatId?: string;
   threadId?: string;
   messageId?: string;
+  knowledgeMessage?: string;
   discussion?: string;
   source?: string;
   marker?: number;

@@ -20,7 +20,7 @@ Paths below are relative to the repository root. Several rows combine focused te
 | --- | --- | --- |
 | A1 | Core `updateKnowledgeMap.test.ts` and browser `projectKnowledge.spec.ts` | Empty map. Core records zero completions. |
 | A2 | Learning `headlessUpdate.test.ts` | The incremental A-to-C test links two chats. An unchanged reopen sends zero requests. The browser test opens a project with an existing chat. |
-| A3 | Core `navigation.test.ts` and browser `projectKnowledge.spec.ts` | Core verifies exact, versioned spans in the project. The browser opens the stored message. Inline chat span highlighting is pending. |
+| A3 | Core `navigation.test.ts` and browser `projectKnowledge.spec.ts` | Core verifies exact, versioned spans in the project. The browser opens the stored message and shows its verified excerpt. |
 | A4 | Learning `headlessUpdate.test.ts` and browser `knowledgeMapFixture.spec.ts` | The real engine stores both verified sides and the inference origin. The inspector fixture opens both sides. |
 | A5 | Learning `headlessUpdate.test.ts`, `generateSummary.test.ts`, and `generateNotes.test.ts` | Scripted responses preserve the correction. Live model behavior is unverified. |
 | A6 | Learning `generateNotes.test.ts` | Tests preserve the exact quote, leave the outcome open, and assign one primary section. |

@@ -18,6 +18,7 @@ import { useSendMessage } from '../../hooks/useSendMessage';
 import { useSession } from '../../session';
 import { ThreadPanel, type ThreadTarget } from '../ThreadPanel';
 import { Button } from '../ui/button';
+import { KnowledgeMessageExcerpt } from '../knowledge/KnowledgeMessageExcerpt';
 import { ChatConversation } from './ChatConversation';
 
 export type ChatChromeState = {
@@ -28,7 +29,7 @@ export type ChatChromeState = {
 };
 
 export function ChatExperience({
-  chatId, isDraft = false, draftProjectId, sourceThreadId, sourceMessageId, visible = true,
+  chatId, isDraft = false, draftProjectId, sourceThreadId, sourceMessageId, knowledgeMessage, visible = true,
   createDraft, onDraftCreated, onResponse, sourceMissing, header,
 }: {
   chatId: string;
@@ -36,6 +37,7 @@ export function ChatExperience({
   draftProjectId?: string;
   sourceThreadId?: string | undefined;
   sourceMessageId?: string | undefined;
+  knowledgeMessage?: string | undefined;
   visible?: boolean;
   createDraft?: (() => Promise<Chat>) | undefined;
   onDraftCreated?: ((id: string) => Promise<unknown>) | undefined;
@@ -163,6 +165,10 @@ export function ChatExperience({
     <div className="workspace">
       <section ref={mainChat} className={`chat${isEmpty ? ' is-empty' : ''}`} data-testid="chat-surface">
         {header({ title: chat.data?.title || t('nav.newChat'), busy, isEmpty, hasChat: Boolean(chat.data) })}
+        {knowledgeMessage && chat.data?.projectId && sourceThreadId && sourceMessageId && (
+          <KnowledgeMessageExcerpt projectId={chat.data.projectId} chatId={chatId} threadId={sourceThreadId}
+            messageId={sourceMessageId} locator={knowledgeMessage} />
+        )}
         {sourceMissing && <p className="banner" role="status">{t('reader.missing')}</p>}
         {isMockMode ? (
           <div className="banner" data-testid="banner" style={{ margin: '0 16px' }}>
