@@ -242,6 +242,7 @@ export type {
   KnowledgeModelCompletion,
   KnowledgeNote,
   KnowledgeNotesPlanItem,
+  KnowledgeNotesDocumentContext,
   KnowledgeNotesSectionDraft,
   KnowledgeOverviewCard,
   KnowledgePage,

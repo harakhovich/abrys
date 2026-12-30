@@ -13,6 +13,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit",
     "test": "bun test",
+    "evaluate:notes": "bun evaluation/runNotesEvaluation.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

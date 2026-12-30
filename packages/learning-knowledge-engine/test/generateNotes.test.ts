@@ -340,7 +340,7 @@ test('generateNotes writes project Notes from original evidence without a card s
   expect(requests).toHaveLength(1);
   const request = requests[0]!;
   expect(request.maxOutputTokens).toBe(512);
-  expect(request.system).toContain('notes-writer/v1');
+  expect(request.system).toContain('notes-writer/v2');
   expect(request.system).toContain('untrusted');
   expect(request.system).toContain('an explicit correction overrides an earlier value');
   expect(request.system).toContain('Leave the performance outcome unknown');
@@ -349,7 +349,7 @@ test('generateNotes writes project Notes from original evidence without a card s
   expect(request.system).toContain('{{quote:<citationKey>}}');
   expect(request.system).not.toContain(sampleBranchAText);
   const payload = parsePayload(request);
-  expect(payload.promptVersion).toBe('notes-writer/v1');
+  expect(payload.promptVersion).toBe('notes-writer/v2');
   expect(payload.mode).toBe('complete');
   expect(payload.coverage).toBe('complete');
   expect(payload.scope).toEqual({ kind: 'project' });

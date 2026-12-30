@@ -364,22 +364,32 @@ export type KnowledgeNotesPlanItem = Readonly<{
   connectionIds: readonly string[];
 }>;
 
+/** Reading order and project guidance for the current publication. */
+export type KnowledgeNotesDocumentContext = Readonly<{
+  objective?: string;
+  outline?: readonly Readonly<{ key: string; title: string }>[];
+  written?: readonly Readonly<{ key: string; text: string }>[];
+}>;
+
 export type KnowledgeGenerateNotesInput =
   | Readonly<{
       mode: 'complete';
       scope: KnowledgeScope;
+      document?: KnowledgeNotesDocumentContext;
       cardIds: readonly string[];
       connectionIds: readonly string[];
     }>
   | Readonly<{
       mode: 'plan';
       scope: KnowledgeScope;
+      document?: KnowledgeNotesDocumentContext;
       cardIds: readonly string[];
       connectionIds: readonly string[];
     }>
   | Readonly<{
       mode: 'section';
       scope: KnowledgeScope;
+      document?: KnowledgeNotesDocumentContext;
       cardIds: readonly string[];
       connectionIds: readonly string[];
       item: KnowledgeNotesPlanItem;

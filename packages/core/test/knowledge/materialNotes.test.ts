@@ -24,7 +24,6 @@ import type {
   KnowledgeCard,
   KnowledgeEngineBudgets,
   KnowledgeEngineContext,
-  KnowledgeGenerateNotesResult,
   KnowledgeSourceHandle,
   KnowledgeSourceRef,
 } from '../../src/knowledge/types';
@@ -105,23 +104,19 @@ function refresh(s: Setup, generateNotes: KnowledgeGenerateNotesFunction) {
 
 // Open the passage handle but cite only the chat handle.
 const citeChatOnly: KnowledgeGenerateNotesFunction = async (ctx, input) => {
-  if (input.mode !== 'complete') throw new Error(`Expected complete mode, got ${input.mode}.`);
-  const chatHandle = await discussionHandle(ctx, 'mixed-card', 0);
-  await ctx.reads.source(await discussionHandle(ctx, 'mixed-card', 1));
-  const chatOnlyHandle = await discussionHandle(ctx, 'chat-card', 0);
-  return {
-    mode: 'complete',
-    sections: [
-      {
-        key: 'mixed', title: 'Mixed', markdown: 'Mixed note. [Source](#knowledge-source-c1)',
-        cardIds: ['mixed-card'], connectionIds: [], citations: { c1: { handle: chatHandle } },
-      },
-      {
-        key: 'chat', title: 'Chat', markdown: 'Chat note. [Source](#knowledge-source-c1)',
-        cardIds: ['chat-card'], connectionIds: [], citations: { c1: { handle: chatOnlyHandle } },
-      },
-    ],
-  };
+  if (input.mode === 'plan') {
+    return { mode: 'plan', items: [
+      { key: 'mixed', title: 'Mixed', cardIds: ['mixed-card'], connectionIds: [] },
+      { key: 'chat', title: 'Chat', cardIds: ['chat-card'], connectionIds: [] },
+    ] };
+  }
+  if (input.mode !== 'section') throw new Error('Expected a separate section call.');
+  const mixed = input.item.key === 'mixed';
+  const chatHandle = await discussionHandle(ctx, mixed ? 'mixed-card' : 'chat-card');
+  if (mixed) await ctx.reads.source(await discussionHandle(ctx, 'mixed-card', 1));
+  return { mode: 'section', section: {
+    ...input.item, markdown: 'Note. [Source](#knowledge-source-c1)', citations: { c1: { handle: chatHandle } },
+  } };
 };
 
 test('A11 notes record uncited opened passage evidence and read fresh before narrowing', async () => {
@@ -157,23 +152,12 @@ test('A11 narrowing hides the passage-backed note section and preserves the chat
 
 test('A11 narrowing during notes generation rejects publication', async () => {
   const s = await setup();
-  const narrowing: KnowledgeGenerateNotesFunction = async (ctx, _input): Promise<KnowledgeGenerateNotesResult> => {
-    const chatHandle = await discussionHandle(ctx, 'mixed-card', 0);
-    const chatOnlyHandle = await discussionHandle(ctx, 'chat-card', 0);
-    await setKnowledgeMaterialPageLimit(s.db, s.projectId, 'mat-1', 1);
-    return {
-      mode: 'complete',
-      sections: [
-        {
-          key: 'mixed', title: 'Mixed', markdown: 'Mixed note. [Source](#knowledge-source-c1)',
-          cardIds: ['mixed-card'], connectionIds: [], citations: { c1: { handle: chatHandle } },
-        },
-        {
-          key: 'chat', title: 'Chat', markdown: 'Chat note. [Source](#knowledge-source-c1)',
-          cardIds: ['chat-card'], connectionIds: [], citations: { c1: { handle: chatOnlyHandle } },
-        },
-      ],
-    };
+  const narrowing: KnowledgeGenerateNotesFunction = async (ctx, input) => {
+    const result = await citeChatOnly(ctx, input);
+    if (input.mode === 'section' && input.item.key === 'mixed') {
+      await setKnowledgeMaterialPageLimit(s.db, s.projectId, 'mat-1', 1);
+    }
+    return result;
   };
   const result = await refresh(s, narrowing);
   expect(result.status).toBe('error');

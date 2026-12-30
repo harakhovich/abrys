@@ -1,6 +1,6 @@
 import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
-import { getProject } from '../db/repos/projectsRepo';
+import { getProject, getProjectContext } from '../db/repos/projectsRepo';
 import {
   buildKnowledgeModelReads,
   createKnowledgeModelRun,
@@ -339,13 +339,13 @@ function candidateInputDecision(
   return { status: 'ok', currentRefs };
 }
 
-async function checkCandidateInputs(
+async function classifyNoteInputs(
   db: SqlDriver,
   projectId: string,
   refs: readonly KnowledgeSourceRef[],
   signal: AbortSignal | undefined,
-): Promise<CandidateInputCheck> {
-  const classified = [
+): Promise<readonly KnowledgeClassifiedSourceRef[]> {
+  return [
     ...await classifyKnowledgeMessageRefs(
       db, projectId,
       refs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
@@ -357,7 +357,15 @@ async function checkCandidateInputs(
       { signal },
     ),
   ];
-  return candidateInputDecision(refs, classified);
+}
+
+async function checkCandidateInputs(
+  db: SqlDriver,
+  projectId: string,
+  refs: readonly KnowledgeSourceRef[],
+  signal: AbortSignal | undefined,
+): Promise<CandidateInputCheck> {
+  return candidateInputDecision(refs, await classifyNoteInputs(db, projectId, refs, signal));
 }
 
 async function invokeGenerateNotes(
@@ -382,6 +390,12 @@ async function invokeGenerateNotes(
       return {
         status: 'error',
         error: { code: 'invalid-output', message: 'Invalid knowledge notes.', retryable: true },
+      };
+    }
+    if (error instanceof Error && error.message === 'Knowledge notes input exceeds token budget.') {
+      return {
+        status: 'error',
+        error: { code: 'unavailable', message: 'Knowledge notes exceed the configured model input budget.', retryable: false },
       };
     }
     if (error instanceof Error && error.message === 'Knowledge notes source is unavailable.') {
@@ -409,12 +423,47 @@ async function invokeTrackedGenerateNotes(
   run: KnowledgeModelRun,
   signal: AbortSignal | undefined,
 ): Promise<TrackedModelCall> {
-  const before = new Set(run.usedRefs.keys());
-  const outcome = await invokeGenerateNotes(generateNotes, ctx, input, signal);
-  const openedRefs = outcome.status === 'ok'
-    ? [...run.usedRefs.values()].filter((ref) => !before.has(knowledgeSourceRefKey(ref)))
-    : [];
-  return { outcome, openedRefs };
+  run.calls = 0;
+  run.textChars = 0;
+  const opened = new Map<string, KnowledgeSourceRef>();
+  const outcome = await invokeGenerateNotes(generateNotes, {
+    ...ctx,
+    reads: {
+      ...ctx.reads,
+      source: async (handle) => {
+        const excerpt = await ctx.reads.source(handle);
+        const ref = run.handleRef.get(handle);
+        if (excerpt && ref) opened.set(knowledgeSourceRefKey(ref), ref);
+        return excerpt;
+      },
+    },
+  }, input, signal);
+  return { outcome, openedRefs: [...opened.values()] };
+}
+
+function notesPlanBatches(
+  cardIds: readonly string[],
+  connections: readonly KnowledgeConnection[],
+  callBudget: number,
+): readonly Readonly<{ cardIds: readonly string[]; connectionIds: readonly string[] }>[] {
+  const size = Math.max(1, Math.min(8, Math.floor(callBudget / 2)));
+  if (cardIds.length + connections.length <= size) return [{ cardIds, connectionIds: connections.map(({ id }) => id) }];
+  const assigned = new Set<string>();
+  const batches: { cardIds: readonly string[]; connectionIds: readonly string[] }[] = [];
+  for (let index = 0; index < cardIds.length; index += size) {
+    const cards = cardIds.slice(index, index + size);
+    const remaining = size - cards.length;
+    const ids = new Set(cards);
+    const related = connections.filter((connection) => ids.has(connection.fromId) && !assigned.has(connection.id));
+    const connectionIds = related.slice(0, remaining).map(({ id }) => id);
+    for (const id of connectionIds) assigned.add(id);
+    batches.push({ cardIds: cards, connectionIds });
+  }
+  const remaining = connections.filter(({ id }) => !assigned.has(id)).map(({ id }) => id);
+  for (let index = 0; index < remaining.length; index += size) {
+    batches.push({ cardIds: [], connectionIds: remaining.slice(index, index + size) });
+  }
+  return batches;
 }
 
 async function graphWithCurrentEvidence(db: SqlDriver, projectId: string, signal?: AbortSignal) {
@@ -644,19 +693,36 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
     };
     const newSectionIds = allocateSectionIds(new Set(previous?.sections.map((section) => section.id) ?? []));
     const generatedAt = input.now ?? new Date().toISOString();
-    const useComplete = previous === null
+    const partitionMaterial = materialPolicies.length > 0 && scoped.cards.length + scoped.connections.length > 1;
+    const useComplete = previous === null && !partitionMaterial
       && scoped.cards.length + scoped.connections.length <= COMPLETE_MAX_CANDIDATES;
 
+    const previousInputs = (previous?.sections ?? []).map((section) => ({
+      id: section.id,
+      refs: [...Object.values(section.citations), ...previousEvidence?.sections[section.id]?.refs ?? []],
+    }));
+    const previousClassifications = await classifyNoteInputs(
+      db, projectId, dedupeKnowledgeSourceRefs(previousInputs.flatMap(({ refs }) => refs)), signal,
+    );
+    const currentPreviousRefs = new Set(previousClassifications.filter(({ status }) => status === 'current')
+      .map(({ ref }) => knowledgeSourceRefKey(ref)));
+    const refreshSectionIds = previousInputs
+      .filter(({ refs }) => refs.some((ref) => !currentPreviousRefs.has(knowledgeSourceRefKey(ref))))
+      .map(({ id }) => id);
+    const projectContext = await getProjectContext(db, projectId);
+    const objective = projectContext?.contextEnabled ? projectContext.instructions.trim().slice(0, 1000) : '';
+    const document = objective ? { objective } : {};
     const openedRefsByKey = new Map<string, readonly KnowledgeSourceRef[]>();
     let items: readonly KnowledgeNotesPlanItem[];
     let drafts: readonly KnowledgeNotesSectionDraft[];
     if (useComplete) {
-      const outcome = await invokeGenerateNotes(generateNotes, ctx, {
+      const { outcome, openedRefs } = await invokeTrackedGenerateNotes(generateNotes, ctx, {
         mode: 'complete',
         scope: copyScope(scope),
         cardIds,
         connectionIds,
-      }, signal);
+        document,
+      }, run, signal);
       if (outcome.status === 'error') return outcome;
       if (outcome.result.mode !== 'complete') {
         return errorResult('invalid-output', 'Knowledge notes mode does not match the request.', true);
@@ -668,30 +734,46 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
         cardIds: [...draft.cardIds],
         connectionIds: [...draft.connectionIds],
       }));
+      for (const draft of drafts) openedRefsByKey.set(draft.key, openedRefs);
     } else {
-      const planOutcome = await invokeGenerateNotes(generateNotes, ctx, {
-        mode: 'plan',
-        scope: copyScope(scope),
-        cardIds,
-        connectionIds,
-      }, signal);
-      if (planOutcome.status === 'error') return planOutcome;
-      if (planOutcome.result.mode !== 'plan') {
-        return errorResult('invalid-output', 'Knowledge notes mode does not match the request.', true);
+      const batches = notesPlanBatches(cardIds, scoped.connections, budgets.maxReadCalls);
+      if (batches.length > SECTION_ID_POOL_SIZE) {
+        return errorResult('invalid-output', 'Knowledge notes require more planning batches than the publication can hold.', false);
       }
-      items = planOutcome.result.items;
+      const gathered: KnowledgeNotesPlanItem[] = [];
+      for (const [index, batch] of batches.entries()) {
+        const { outcome } = await invokeTrackedGenerateNotes(generateNotes, ctx, {
+          mode: 'plan',
+          scope: copyScope(scope),
+          ...batch,
+          document: { ...document, outline: gathered.map(({ key, title }) => ({ key, title: partitionMaterial ? '' : title })) },
+        }, run, signal);
+        if (outcome.status === 'error') return outcome;
+        if (outcome.result.mode !== 'plan') {
+          return errorResult('invalid-output', 'Knowledge notes mode does not match the request.', true);
+        }
+        for (const [itemIndex, item] of outcome.result.items.entries()) {
+          gathered.push(batches.length === 1 ? item : { ...item, key: `part-${index + 1}-${itemIndex + 1}-${item.key.slice(0, 44)}` });
+        }
+      }
+      items = gathered;
       const plan = planKnowledgeNotePublication({
         scope,
         cards: cardRevisions,
         connections: connectionRevisions,
         previous,
+        refreshSectionIds,
         items,
         newSectionIds,
       });
       if (plan.status !== 'ok') return { status: 'error', error: plan.error };
       const collectedDrafts: KnowledgeNotesSectionDraft[] = [];
+      const written: { key: string; text: string }[] = [];
       for (const entry of plan.entries) {
-        if (entry.disposition === 'retained') continue;
+        if (entry.disposition === 'retained') {
+          if (!partitionMaterial && entry.section) written.push({ key: entry.key, text: entry.section.markdown.slice(0, 320) });
+          continue;
+        }
         const item = items.find((candidate) => candidate.key === entry.key);
         if (!item) return errorResult('invalid-output', 'Invalid knowledge note plan.', true);
         const tracked = await invokeTrackedGenerateNotes(generateNotes, ctx, {
@@ -700,6 +782,11 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
           cardIds: item.cardIds,
           connectionIds: item.connectionIds,
           item,
+          document: {
+            ...document,
+            outline: items.map(({ key, title }) => ({ key, title: partitionMaterial && key !== item.key ? '' : title })),
+            written: written.slice(-2),
+          },
         }, run, signal);
         if (tracked.outcome.status === 'error') return tracked.outcome;
         if (tracked.outcome.result.mode !== 'section') {
@@ -707,6 +794,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
         }
         openedRefsByKey.set(entry.key, tracked.openedRefs);
         collectedDrafts.push(tracked.outcome.result.section);
+        if (!partitionMaterial) written.push({ key: entry.key, text: tracked.outcome.result.section.markdown.slice(0, 320) });
       }
       drafts = collectedDrafts;
     }
@@ -716,6 +804,7 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
       cards: cardRevisions,
       connections: connectionRevisions,
       previous,
+      refreshSectionIds,
       items,
       drafts,
       newSectionIds,
@@ -745,10 +834,11 @@ export async function refreshKnowledgeNotes(input: KnowledgeNotesRefreshInput): 
     ];
     const snapshotRevisions = knowledgePolicyRevisions(materialPolicies);
     const keyBySectionId = new Map(published.entries.map((entry) => [entry.sectionId, entry.key]));
+    const retainedIds = new Set(published.entries.filter((entry) => entry.disposition === 'retained').map((entry) => entry.sectionId));
     const sectionsEvidence: Record<string, { refs: KnowledgeSourceRef[]; policyRevisions: Record<string, number> }> = {};
     for (const section of publishedNote.sections) {
       const carried = previousEvidence?.sections[section.id];
-      if (carried) {
+      if (carried && retainedIds.has(section.id)) {
         sectionsEvidence[section.id] = { refs: [...carried.refs], policyRevisions: { ...carried.policyRevisions } };
         continue;
       }
