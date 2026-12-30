@@ -1,16 +1,47 @@
-import type { KnowledgeMapViewport } from './knowledgeMapLayout';
+import { APP_ID } from '../../brand';
+import type { KnowledgeMapPoint, KnowledgeMapViewport } from './knowledgeMapLayout';
 import type { KnowledgeMapReturnState } from './knowledgeMapSelection';
 
 /**
  * Client view state for the knowledge map.
  *
  * This is client state only. It lives in memory for the
- * session, is keyed by project, and is never written to
- * the database or to storage. A return state is taken
+ * session for the viewport and source return state. Card positions
+ * use local storage and are keyed by project. A return state is taken
  * once, when the map returns from a source.
  */
 const viewports = new Map<string, KnowledgeMapViewport>();
 const returnStates = new Map<string, KnowledgeMapReturnState>();
+
+function positionKey(projectId: string): string {
+  return `${APP_ID}.knowledge-board.${projectId}`;
+}
+
+export function readKnowledgeMapPositions(projectId: string): ReadonlyMap<string, KnowledgeMapPoint> {
+  const positions = new Map<string, KnowledgeMapPoint>();
+  try {
+    const entries = JSON.parse(localStorage.getItem(positionKey(projectId)) ?? '[]');
+    if (!Array.isArray(entries)) return positions;
+    for (const entry of entries) {
+      if (Array.isArray(entry) && typeof entry[0] === 'string' &&
+        typeof entry[1] === 'number' && Number.isFinite(entry[1]) &&
+        typeof entry[2] === 'number' && Number.isFinite(entry[2])) {
+        positions.set(entry[0], { x: entry[1], y: entry[2] });
+      }
+    }
+  } catch {
+    return positions;
+  }
+  return positions;
+}
+
+export function saveKnowledgeMapPositions(projectId: string, positions: ReadonlyMap<string, KnowledgeMapPoint>): void {
+  try {
+    localStorage.setItem(positionKey(projectId), JSON.stringify([...positions].map(([id, { x, y }]) => [id, x, y])));
+  } catch {
+    // The active board still keeps its positions in memory.
+  }
+}
 
 export function readKnowledgeMapViewport(projectId: string): KnowledgeMapViewport | null {
   const viewport = viewports.get(projectId);

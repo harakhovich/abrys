@@ -5,6 +5,7 @@ import {
   KNOWLEDGE_MAP_NODE_HEIGHT,
   KNOWLEDGE_MAP_NODE_WIDTH,
   layoutKnowledgeMap,
+  knowledgeMapSections,
   selectVisibleKnowledgeMap,
   type KnowledgeMapPoint,
 } from './knowledgeMapLayout';
@@ -62,6 +63,18 @@ describe('layoutKnowledgeMap', () => {
     expectNoOverlaps(first);
   });
 
+  it('packs root sections with room for their child cards', () => {
+    const positions = layoutKnowledgeMap(baseCards, new Map());
+    const sections = knowledgeMapSections(baseCards, baseCards, positions);
+    const [left, right] = sections;
+    expect(left?.rootId).toBe('people');
+    expect(right?.rootId).toBe('scheduling');
+    if (!left || !right) throw new Error('Expected two sections.');
+    expect(left.position.x + left.width).toBeLessThan(right.position.x);
+    expect(left.height).toBeGreaterThan(KNOWLEDGE_MAP_NODE_HEIGHT * 2);
+    expectNoOverlaps(positions);
+  });
+
   it('keeps saved positions and places a new child near its parent (A10)', () => {
     const before = layoutKnowledgeMap(baseCards, new Map());
     const added = card('follow-up', 'performance');
@@ -71,7 +84,7 @@ describe('layoutKnowledgeMap', () => {
     }
     const parent = before.get('performance')!;
     const placed = after.get('follow-up')!;
-    expect(placed.x).toBeGreaterThan(parent.x);
+    expect(Math.abs(placed.x - parent.x)).toBeLessThanOrEqual(KNOWLEDGE_MAP_NODE_WIDTH + 32);
     expect(Math.abs(placed.y - parent.y)).toBeLessThanOrEqual(3 * (KNOWLEDGE_MAP_NODE_HEIGHT + 40));
     expectNoOverlaps(after);
   });

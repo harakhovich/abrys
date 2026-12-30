@@ -1,16 +1,10 @@
 import type { KnowledgeCard, KnowledgeConnection } from '@abrys/core';
 
-/** Width of one map card in flow units. */
-export const KNOWLEDGE_MAP_NODE_WIDTH = 240;
-/** Height reserved for one map card in flow units. */
-export const KNOWLEDGE_MAP_NODE_HEIGHT = 96;
-/** Gap between depth columns in flow units. */
-export const KNOWLEDGE_MAP_HORIZONTAL_GAP = 72;
-/** Gap between rows in flow units. */
-export const KNOWLEDGE_MAP_VERTICAL_GAP = 40;
-
-const STEP_X = KNOWLEDGE_MAP_NODE_WIDTH + KNOWLEDGE_MAP_HORIZONTAL_GAP;
-const STEP_Y = KNOWLEDGE_MAP_NODE_HEIGHT + KNOWLEDGE_MAP_VERTICAL_GAP;
+export const KNOWLEDGE_MAP_NODE_WIDTH = 236;
+export const KNOWLEDGE_MAP_NODE_HEIGHT = 148;
+const GAP = 32;
+const SECTION_GAP = 144;
+const SECTION_WIDTH = KNOWLEDGE_MAP_NODE_WIDTH * 2 + GAP;
 
 export type KnowledgeMapPoint = Readonly<{ x: number; y: number }>;
 
@@ -60,78 +54,85 @@ function rectanglesOverlap(left: KnowledgeMapPoint, right: KnowledgeMapPoint): b
   );
 }
 
-function isFree(candidate: KnowledgeMapPoint, placed: readonly KnowledgeMapPoint[]): boolean {
-  return placed.every((point) => !rectanglesOverlap(candidate, point));
-}
-
-/** First free point in a fixed grid scan from the origin. */
-function firstFreeGridPoint(placed: readonly KnowledgeMapPoint[]): KnowledgeMapPoint {
-  for (let row = 0; row <= 32; row += 1) {
-    for (let column = 0; column <= 16; column += 1) {
-      const candidate: KnowledgeMapPoint = { x: column * STEP_X, y: row * STEP_Y };
-      if (isFree(candidate, placed)) return candidate;
-    }
+function groupRoot(card: KnowledgeCard, byId: ReadonlyMap<string, KnowledgeCard>): string {
+  const visited = new Set<string>();
+  let current = card;
+  while (current.parentId !== null && !visited.has(current.id)) {
+    visited.add(current.id);
+    const parent = byId.get(current.parentId);
+    if (!parent) return current.id;
+    current = parent;
   }
-  return { x: 0, y: (placed.length + 1) * STEP_Y };
+  return current.id;
 }
 
-/**
- * First free point near a parent. Candidates move right first, then
- * down and up beside the parent, then to wider columns. The scan is
- * fixed, so the same input always gives the same point.
- */
-function firstFreePointNearParent(parent: KnowledgeMapPoint, placed: readonly KnowledgeMapPoint[]): KnowledgeMapPoint {
-  for (let step = 0; step <= 24; step += 1) {
-    const offsets: readonly KnowledgeMapPoint[] = [
-      { x: STEP_X, y: step * STEP_Y },
-      { x: STEP_X, y: -step * STEP_Y },
-      { x: 2 * STEP_X, y: step * STEP_Y },
-      { x: 2 * STEP_X, y: -step * STEP_Y },
-      { x: 0, y: step * STEP_Y },
-      { x: 0, y: -step * STEP_Y },
-      { x: -STEP_X, y: step * STEP_Y },
-      { x: -STEP_X, y: -step * STEP_Y },
-    ];
-    for (const offset of offsets) {
-      const candidate: KnowledgeMapPoint = { x: parent.x + offset.x, y: parent.y + offset.y };
-      if (isFree(candidate, placed)) return candidate;
-    }
+function sectionGroups(cards: readonly KnowledgeCard[], byId: ReadonlyMap<string, KnowledgeCard>) {
+  const groups = new Map<string, KnowledgeCard[]>();
+  for (const card of cards) {
+    const rootId = groupRoot(card, byId);
+    const group = groups.get(rootId);
+    if (group) group.push(card);
+    else groups.set(rootId, [card]);
   }
-  return firstFreeGridPoint(placed);
+  return groups;
 }
 
-/**
- * Assign a position to every card. Saved positions are kept exactly.
- * Only cards without a saved position get a new point, placed near
- * their parent when the parent has a point. Inputs are not mutated.
- */
+/** Preserve existing points and place new cards in a two-column section. */
 export function layoutKnowledgeMap(
   cards: readonly KnowledgeCard[],
   savedPositions: ReadonlyMap<string, KnowledgeMapPoint>,
 ): ReadonlyMap<string, KnowledgeMapPoint> {
   const byId = cardById(cards);
-  const result = new Map<string, KnowledgeMapPoint>();
-  for (const card of cards) {
-    const saved = savedPositions.get(card.id);
-    if (saved) result.set(card.id, { x: saved.x, y: saved.y });
+  const groups = sectionGroups(cards, byId);
+  const result = new Map(cards.flatMap(({ id }) => {
+    const saved = savedPositions.get(id);
+    return saved ? [[id, saved] as const] : [];
+  }));
+  let nextSectionX = 0;
+  for (const rootId of groups.keys()) {
+    const root = result.get(rootId);
+    if (root) nextSectionX = Math.max(nextSectionX, root.x + SECTION_WIDTH + SECTION_GAP);
   }
-  const pending = cards
-    .map((card, index) => ({ card, index }))
-    .filter((entry) => !result.has(entry.card.id))
-    .sort((left, right) => {
-      const depthDifference = knowledgeCardDepth(left.card, byId) - knowledgeCardDepth(right.card, byId);
-      return depthDifference !== 0 ? depthDifference : left.index - right.index;
-    });
-  for (const { card } of pending) {
-    const parent = card.parentId !== null ? byId.get(card.parentId) : undefined;
-    const parentPoint = parent ? result.get(parent.id) : undefined;
-    const placed = [...result.values()];
-    const point = parentPoint
-      ? firstFreePointNearParent(parentPoint, placed)
-      : firstFreeGridPoint(placed);
-    result.set(card.id, point);
+  for (const [rootId, members] of groups) {
+    const ordered = [...members].sort((a, b) => knowledgeCardDepth(a, byId) - knowledgeCardDepth(b, byId));
+    const origin = result.get(rootId) ?? { x: nextSectionX, y: 0 };
+    if (!result.has(rootId)) nextSectionX += SECTION_WIDTH + SECTION_GAP;
+    let slot = 0;
+    for (const card of ordered) {
+      if (result.has(card.id)) continue;
+      let point: KnowledgeMapPoint;
+      do {
+        point = {
+          x: origin.x + (slot % 2) * (KNOWLEDGE_MAP_NODE_WIDTH + GAP),
+          y: origin.y + Math.floor(slot / 2) * (KNOWLEDGE_MAP_NODE_HEIGHT + GAP),
+        };
+        slot += 1;
+      } while ([...result.values()].some((position) => rectanglesOverlap(position, point)));
+      result.set(card.id, point);
+    }
   }
   return result;
+}
+
+export function knowledgeMapSections(
+  cards: readonly KnowledgeCard[],
+  visible: readonly KnowledgeCard[],
+  positions: ReadonlyMap<string, KnowledgeMapPoint>,
+) {
+  const byId = cardById(cards);
+  return [...sectionGroups(visible, byId)].flatMap(([rootId, members]) => {
+    const points = members.flatMap(({ id }) => {
+      const point = positions.get(id);
+      return point ? [point] : [];
+    });
+    const root = byId.get(rootId);
+    if (!root || points.length === 0) return [];
+    const x = Math.min(...points.map((point) => point.x)) - 24;
+    const y = Math.min(...points.map((point) => point.y)) - 52;
+    const width = Math.max(...points.map((point) => point.x)) + KNOWLEDGE_MAP_NODE_WIDTH + 24 - x;
+    const height = Math.max(...points.map((point) => point.y)) + KNOWLEDGE_MAP_NODE_HEIGHT + 24 - y;
+    return [{ rootId, title: root.title, position: { x, y }, width, height }];
+  });
 }
 
 /**

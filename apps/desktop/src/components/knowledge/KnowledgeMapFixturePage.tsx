@@ -66,7 +66,7 @@ export function KnowledgeMapFixturePage() {
         ? `${location.to} ${location.params.chatId} ${location.search.threadId} ${location.search.messageId}`
         : `${location.to} ${location.params.projectId} ${location.params.materialId}`;
     return (
-      <main className="knowledge-map" data-testid="knowledge-map-fixture-source-page">
+      <main className="project-page" data-testid="knowledge-map-fixture-source-page">
         <h1>{t('knowledgeMap.fixture.sourceTitle')}</h1>
         <p data-testid="knowledge-map-fixture-opened-source">
           {t('knowledgeMap.fixture.openedSource', { kind: openedSource.locator.kind })}
@@ -88,10 +88,10 @@ export function KnowledgeMapFixturePage() {
   }
 
   return (
-    <main className="knowledge-map" data-testid="knowledge-map-fixture-page">
+    <main className="project-knowledge-board" data-testid="knowledge-map-fixture-page">
       <h1>{t('knowledgeMap.fixture.title')}</h1>
       <p className="knowledge-map-empty">{t('knowledgeMap.fixture.note')}</p>
-      <div className="knowledge-map-toolbar">
+      <div className="knowledge-board-project-bar">
         <label>
           {t('knowledgeMap.fixture.project')}
           <select

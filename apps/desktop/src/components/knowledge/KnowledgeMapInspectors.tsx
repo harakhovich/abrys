@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { KnowledgeCard, KnowledgeConnection, KnowledgeConnectionOrigin, KnowledgeSourceRef } from '@abrys/core';
 import { useSession } from '../../session';
 import { MarkdownRenderer } from '../Markdown';
@@ -13,6 +14,7 @@ import {
 type ResolveSource = (ref: KnowledgeSourceRef) => KnowledgeSourceResolution;
 
 export type KnowledgeMapInspectorProps = Readonly<{
+  actions?: ReactNode;
   byId: ReadonlyMap<string, KnowledgeCard>;
   resolveSource?: ResolveSource;
   onOpenSource?: (request: KnowledgeSourceOpenRequest) => void;
@@ -102,6 +104,7 @@ export function CardInspector({
   onOpenSource,
   onSelectCard,
   onClose,
+  actions,
 }: KnowledgeMapInspectorProps & Readonly<{
   card: KnowledgeCard;
   onShowNeighborhood: () => void;
@@ -130,6 +133,7 @@ export function CardInspector({
         </Button>
       </div>
       <p>{card.description}</p>
+      {actions}
       <div>
         <Button variant="secondary" data-testid="knowledge-show-neighborhood" onClick={onShowNeighborhood}>
           {t('knowledgeMap.showNeighborhood')}
@@ -231,6 +235,7 @@ export function ConnectionInspector({
   onOpenSource,
   onSelectCard,
   onClose,
+  actions,
 }: KnowledgeMapInspectorProps & Readonly<{
   connection: KnowledgeConnection;
   projectId: string;
@@ -261,6 +266,7 @@ export function ConnectionInspector({
         {' · '}
         {t('knowledgeMap.origin')}: {knowledgeMapOriginLabel(t, connection.origin)}
       </p>
+      {actions}
       <section className="knowledge-map-inspector-block" aria-label={t('knowledgeMap.explanation')}>
         <h4>{t('knowledgeMap.explanation')}</h4>
         <p>{connection.explanation}</p>

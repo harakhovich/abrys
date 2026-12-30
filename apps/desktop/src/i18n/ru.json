@@ -429,6 +429,7 @@
   "knowledgeActions.hidden": "Скрытые связи",
   "knowledgeActions.restore": "Восстановить",
   "knowledgeMap.title": "Карта знаний",
+  "knowledgeMap.searchPlaceholder": "Поиск карточек…",
   "knowledgeMap.search": "Поиск карточек",
   "knowledgeMap.clearSearch": "Очистить поиск",
   "knowledgeMap.list": "Карточки",

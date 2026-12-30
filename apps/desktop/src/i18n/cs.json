@@ -429,6 +429,7 @@
   "knowledgeActions.hidden": "Skrytá spojení",
   "knowledgeActions.restore": "Obnovit",
   "knowledgeMap.title": "Mapa znalostí",
+  "knowledgeMap.searchPlaceholder": "Hledat karty…",
   "knowledgeMap.search": "Hledat karty",
   "knowledgeMap.clearSearch": "Vymazat hledání",
   "knowledgeMap.list": "Karty",

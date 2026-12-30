@@ -1,5 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { AbrysApp } from '../pages/abrys';
+
+async function openPalette(page: Page) {
+  const toggle = page.getByTestId('knowledge-palette-toggle');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+}
 
 test('fixture knowledge map shows overview, focus, search and add-node states', async ({ page }) => {
   const app = new AbrysApp(page);
@@ -12,10 +17,18 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   await expect(page.getByTestId('knowledge-node-tenure')).toHaveCount(0);
   await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 
+  const canvas = page.getByTestId('knowledge-map-canvas');
+  const bounds = await canvas.boundingBox();
+  const viewport = canvas.locator('.react-flow__viewport');
+  const before = await viewport.evaluate((element) => element.style.transform);
+
+  await openPalette(page);
   await page.getByTestId('knowledge-list-item-performance').click();
   await expect(page.getByTestId('knowledge-map-status')).toHaveText('Overview');
   const inspector = page.getByTestId('knowledge-selected');
   await expect(inspector).toBeInViewport();
+  expect(await canvas.boundingBox()).toEqual(bounds);
+  await expect.poll(() => viewport.evaluate((element) => element.style.transform)).not.toBe(before);
   await expect(inspector).toContainText('Connections: 3');
   await expect(page.getByTestId('knowledge-node-scheduling')).toBeVisible();
   await page.getByTestId('knowledge-show-neighborhood').click();
@@ -34,9 +47,12 @@ test('fixture knowledge map shows overview, focus, search and add-node states', 
   await expect(page.getByTestId('knowledge-list-item-scheduling')).toBeVisible();
   await expect(page.getByTestId('knowledge-list-item-performance')).toHaveCount(0);
   await page.getByTestId('knowledge-search-clear').click();
+  await page.getByTestId('knowledge-search').press('Escape');
 
   await page.getByTestId('knowledge-map-fixture-add-node').click();
+  await openPalette(page);
   await expect(page.getByTestId('knowledge-list-item-fixture-added-1')).toBeVisible();
+  await openPalette(page);
   await page.getByTestId('knowledge-list-item-fixture-added-1').click();
   await expect(inspector).toBeInViewport();
   await page.getByTestId('knowledge-show-neighborhood').click();
@@ -53,6 +69,7 @@ test('fixture inspectors open both connection sources and return to selection an
   await page.goto('/knowledge-map-fixture');
   await expect(page.getByTestId('knowledge-map-fixture-page')).toBeVisible();
 
+  await openPalette(page);
   await page.getByTestId('knowledge-connection-item-connection-incident').click();
   const inspector = page.getByTestId('knowledge-connection-inspector');
   await expect(inspector).toContainText('Inferred by the model');
@@ -78,6 +95,7 @@ test('fixture inspectors open both connection sources and return to selection an
   await page.getByTestId('knowledge-map-fixture-return').click();
   await expect(page.getByTestId('knowledge-connection-item-connection-incident')).toBeFocused();
 
+  await openPalette(page);
   await page.getByTestId('knowledge-list-item-release').click();
   await expect(page.getByTestId('knowledge-selected')).toContainText('The release calendar moved after the feature flag incident.');
   await page.getByTestId('knowledge-source-open-discussion-0-0').click();

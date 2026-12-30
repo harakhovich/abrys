@@ -14,7 +14,7 @@ The static Learning engine is the default. The desktop and browser use the same 
 
 ## Card selection
 
-Selecting a card keeps the current map view. It opens the details panel and highlights related cards and connections. Show the details beside the canvas when space permits. On narrow screens, show them before the canvas. Use **Show neighborhood** to limit the canvas to the selected card and its surroundings.
+Selecting a card keeps the current map view. It opens the details panel and highlights related cards and connections. The details drawer floats over the canvas. It keeps the canvas size and viewport when it opens or closes. The board search and card browser open in a floating panel. Search results move the viewport to the selected card. Root sections group related cards. The browser stores dragged card positions for each project. Use **Show neighborhood** to limit the canvas to the selected card and its surroundings.
 
 ## Acceptance evidence
 
