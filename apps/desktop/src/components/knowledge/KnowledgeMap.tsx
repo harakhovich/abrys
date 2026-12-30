@@ -22,6 +22,7 @@ import {
   isRootKnowledgeCard,
   knowledgeChildCounts,
   knowledgeMapSections,
+  knowledgeMapRootId,
   KNOWLEDGE_MAP_NODE_WIDTH,
   KNOWLEDGE_MAP_NODE_HEIGHT,
   layoutKnowledgeMap,
@@ -327,15 +328,12 @@ export function KnowledgeMap({
             const found = connections.find((connection) => connection.id === selection.connectionId);
             return found ? [found.fromId, found.toId] : [];
           })();
-    for (const id of endpointIds) {
-      ids.add(id);
+    const sectionIds = new Set(endpointIds.flatMap((id) => {
       const card = byId.get(id);
-      if (card?.parentId !== null && card?.parentId !== undefined && byId.has(card.parentId)) {
-        ids.add(card.parentId);
-      }
-      for (const other of cards) {
-        if (other.parentId === id) ids.add(other.id);
-      }
+      return card ? [knowledgeMapRootId(card, byId)] : [];
+    }));
+    for (const card of cards) {
+      if (sectionIds.has(knowledgeMapRootId(card, byId))) ids.add(card.id);
     }
     for (const connection of connections) {
       if (endpointIds.includes(connection.fromId)) ids.add(connection.toId);

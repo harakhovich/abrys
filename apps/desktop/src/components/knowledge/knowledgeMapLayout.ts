@@ -54,7 +54,7 @@ function rectanglesOverlap(left: KnowledgeMapPoint, right: KnowledgeMapPoint): b
   );
 }
 
-function groupRoot(card: KnowledgeCard, byId: ReadonlyMap<string, KnowledgeCard>): string {
+export function knowledgeMapRootId(card: KnowledgeCard, byId: ReadonlyMap<string, KnowledgeCard>): string {
   const visited = new Set<string>();
   let current = card;
   while (current.parentId !== null && !visited.has(current.id)) {
@@ -69,7 +69,7 @@ function groupRoot(card: KnowledgeCard, byId: ReadonlyMap<string, KnowledgeCard>
 function sectionGroups(cards: readonly KnowledgeCard[], byId: ReadonlyMap<string, KnowledgeCard>) {
   const groups = new Map<string, KnowledgeCard[]>();
   for (const card of cards) {
-    const rootId = groupRoot(card, byId);
+    const rootId = knowledgeMapRootId(card, byId);
     const group = groups.get(rootId);
     if (group) group.push(card);
     else groups.set(rootId, [card]);

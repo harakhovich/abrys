@@ -72,6 +72,14 @@ describe('KnowledgeMap', () => {
     expect(screen.queryByTestId('knowledge-selected')).toBeNull();
   });
 
+  it('keeps the selected card’s section readable', () => {
+    render(<KnowledgeMap projectId="section-brightness" cards={cards} connections={[]} />);
+    fireEvent.click(screen.getByTestId('knowledge-node-intervention'));
+    expect(screen.getByTestId('knowledge-node-intervention').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('knowledge-node-performance').closest('.knowledge-map-node-dimmed')).toBeNull();
+    expect(screen.getByTestId('knowledge-node-scheduling').closest('.knowledge-map-node-dimmed')).not.toBeNull();
+  });
+
   it('filters the list with a native search input and clears it', async () => {
     const user = userEvent.setup();
     render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
