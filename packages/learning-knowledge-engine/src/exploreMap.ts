@@ -23,6 +23,8 @@ Other requests: {"op":"edge","id":"e1"}, {"op":"source","handle":"s1"}, {"op":"s
 Respect applyOnly. Use only presented IDs and cite only sources whose exact text is shown. Do not cite contextAnchor.
 Card creation uses tempId, parent, title, description, aliases, discussion. A discussion uses summary and sources. Each source uses handle and an optional exact quote.
 Use null or an endpoint for parent. An endpoint has kind existing or temporary and id. Updates use id and changed fields. Do not move cards.
+Expect multiple independent root topics. Create a root when no existing hierarchy fits. Do not invent a shared parent or an organizational placeholder.
+Update an existing concept instead of duplicating it. Semantic links may cross trees without changing their parents. Independent subjects can remain disconnected.
 Use a distinguishing first sentence for a card. Preserve user decisions and exact approved wording.
 ${correctionRules}
 A new or updated discussion needs at least one new source. Do not create a topic from your own knowledge.

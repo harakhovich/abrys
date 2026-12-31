@@ -979,3 +979,28 @@ test('applyKnowledgePatch does not merge discussions across versions or pages', 
   expect(otherPassageVersion.status).toBe('ok');
   if (otherPassageVersion.status === 'ok') expect(otherPassageVersion.changedCards[0]?.discussions).toHaveLength(2);
 });
+
+for (const origin of ['discussion', 'material', 'inference'] as const) {
+  test(`connection updates preserve required evidence for ${origin}`, () => {
+    const connection: KnowledgeConnection = {
+      id: 'link', fromId: 'performance', toId: 'people', directed: true,
+      label: 'Link', explanation: 'Link explanation.', origin,
+      fromSources: [refA], toSources: [refB], revision: 1,
+    };
+    const base = {
+      currentCards: [performanceCard(), peopleCard({ discussions: [{ summary: 'People account.', sources: [refB] }] })],
+      currentConnections: [connection],
+      presentedGraphIds: new Set(['performance', 'people', 'link']),
+    };
+    expectInvalid(apply({
+      ...base,
+      patch: { ...emptyPatch(), updateConnections: [{ id: 'link', fromSources: [], toSources: [] }] },
+    }));
+    const partial = apply({
+      ...base,
+      patch: { ...emptyPatch(), updateConnections: [{ id: 'link', fromSources: [] }] },
+    });
+    if (origin === 'inference') expectInvalid(partial);
+    else expect(partial.status).toBe('ok');
+  });
+}

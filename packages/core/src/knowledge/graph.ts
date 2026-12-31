@@ -599,15 +599,11 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
     }
   }
 
-  for (const connection of createdConnections) {
-    if (connection.origin === 'inference') {
-      if (!hasInferenceProof(finalCards, connection)) return invalid();
-    } else if (connection.fromSources.length === 0 && connection.toSources.length === 0) {
-      return invalid();
-    }
-  }
-  for (const connection of changedUpdatedConnections) {
-    if (connection.origin === 'inference' && !hasInferenceProof(finalCards, connection)) return invalid();
+  for (const connection of [...createdConnections, ...changedUpdatedConnections]) {
+    const hasEvidence = connection.origin === 'inference'
+      ? hasInferenceProof(finalCards, connection)
+      : connection.fromSources.length > 0 || connection.toSources.length > 0;
+    if (!hasEvidence) return invalid();
   }
 
   return {
