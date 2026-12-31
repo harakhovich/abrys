@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   OpenAICompatibleProvider, complete, estimateTokens, getKnowledgeSourcePreview, migrate, refreshKnowledgeNotes, ulid,
-  type KnowledgeCard, type KnowledgeEngineBudgets, type KnowledgeModelCompletion, type KnowledgeNote, type KnowledgeScope,
+  type KnowledgeCard, type KnowledgeEngineBudgets, type KnowledgeModelCompletion, type KnowledgeNote, type KnowledgeScope, type SqlDriver,
 } from '@abrys/core';
 import { bunSqliteDriver } from '@abrys/core/bun-sqlite';
 import { createChat } from '../../core/src/db/repos/chatsRepo';
@@ -12,20 +12,15 @@ import { insertThread } from '../../core/src/db/repos/threadsRepo';
 import { listChatKnowledgeSources } from '../../core/src/knowledge/sources';
 import { writeKnowledgeCard } from '../../core/src/knowledge/storage';
 import { generateNotes } from '../src/generateNotes';
-import { notesEvaluationDatasets, type NotesEvaluationDataset } from './notesDatasets';
+import { notesEvaluationDatasets, type NotesEvaluationDataset, type NotesEvaluationTopic } from './notesDatasets';
 
-export async function seedNotesEvaluation(dataset: NotesEvaluationDataset) {
-  const db = bunSqliteDriver(':memory:');
-  const dir = join(import.meta.dir, '../../core/migrations');
-  const files = (await readdir(dir)).filter((name) => name.endsWith('.sql')).sort();
-  await migrate(db, await Promise.all(files.map(async (name) => ({
-    version: Number(name.slice(0, 4)), sql: await readFile(join(dir, name), 'utf8'),
-  }))));
-  const now = '2026-01-02T00:00:00.000Z';
-  const project = await createProject(db, { title: dataset.title, now });
+export async function appendEvaluationTopics(
+  db: SqlDriver, projectId: string, topics: readonly NotesEvaluationTopic[], startAt: string,
+) {
   const idsByTopic = new Map<string, string[]>();
-  for (const topic of dataset.topics) {
-    const chat = await createChat(db, { projectId: project.id, title: topic.title, now });
+  for (const [index, topic] of topics.entries()) {
+    const now = new Date(Date.parse(startAt) + index * 60_000).toISOString();
+    const chat = await createChat(db, { projectId, title: topic.title, now });
     const mainThreadId = chat.mainThreadId;
     if (!mainThreadId) throw new Error('Missing evaluation thread.');
     let parentId: string | null = null;
@@ -53,6 +48,19 @@ export async function seedNotesEvaluation(dataset: NotesEvaluationDataset) {
     }
     idsByTopic.set(topic.id, ids);
   }
+  return idsByTopic;
+}
+
+export async function seedNotesEvaluation(dataset: NotesEvaluationDataset) {
+  const db = bunSqliteDriver(':memory:');
+  const dir = join(import.meta.dir, '../../core/migrations');
+  const files = (await readdir(dir)).filter((name) => name.endsWith('.sql')).sort();
+  await migrate(db, await Promise.all(files.map(async (name) => ({
+    version: Number(name.slice(0, 4)), sql: await readFile(join(dir, name), 'utf8'),
+  }))));
+  const now = '2026-01-02T00:00:00.000Z';
+  const project = await createProject(db, { title: dataset.title, now });
+  const idsByTopic = await appendEvaluationTopics(db, project.id, dataset.topics, now);
   const sources = await listChatKnowledgeSources(db, project.id);
   const cards: KnowledgeCard[] = dataset.topics.filter((topic) => !topic.excludedFromMap).map((topic) => {
     const ids = new Set(idsByTopic.get(topic.id));

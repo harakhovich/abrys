@@ -4,6 +4,8 @@ Technical decision record and implementation brief for Codex · 28 December 2026
 
 Product baseline [Abrys-Knowledge-Map-and-Notes.md, revision 0.1](https://chatgpt.com/library?file_id=libfile_fdd8e1abd3d08191b9db716cd7fa5769&account_id=personal). Repository [harakhovich/abrys](https://github.com/harakhovich/abrys). The design discussion used [main at a9b638a](https://github.com/harakhovich/abrys/tree/a9b638a). Verify the target checkout before editing. This document describes proposed work. It does not report completed changes.
 
+The [PR #62 execution record](Knowledge%20V1%20PR62%20Execution.md) supersedes this plan where the generation, scheduling, compatibility, and publication agreements differ.
+
 ## 1. Start here
 
 The first demonstration should answer one question. Can a user return to a project, discover a connection across chats, check both passages and use the result immediately?
@@ -301,7 +303,7 @@ Support project and individual card scopes. A project note must work before any 
 
 1. For a small scope, generate one structured document. For longer input, use plan and section modes of the same writer. Plan by subject and reading order. Place definitions before proofs. Group interview material by question.
 2. Assign one primary section to a repeated case. Other sections explain their angle and link to it. Keep stable section IDs where possible. Include new topics when refreshing coverage.
-3. Write each section from relevant original passages. Use reference handles in text. Resolve them into a local citation map. Insert exact approved wording, formulas or code from verified source spans when verbatim fidelity matters.
+3. Write each section from relevant original passages. Do not send graph cards or edges to the project writer. Use reference handles in text. Resolve them into a local citation map. Insert exact approved wording, formulas or code from verified source spans when verbatim fidelity matters.
 4. Check every citation and section target. Keep sections in memory or temporary private staging until complete. Recheck access and input versions. Atomically replace the publication. Preserve unchanged section text and IDs. A failure on the final section must leave the previous version readable.
 
 ### Chat context
@@ -339,9 +341,9 @@ These choices apply to the first desktop renderer. The domain contract must rema
 
 ### Notes reader
 
-- Open project Notes from the Notes tab. Open Card Notes from Read notes in the map inspector. Keep both routes available by direct link.
+- Open the project document from the Notes tab. Previously saved Card Notes are available from their existing direct links.
 - Use the document title or “Notes” as the main heading. Do not repeat the project title from the header.
-- Show the parent project below the Card Notes title. Back to map restores the selected card, viewport, zoom, and inspector tab.
+- Saved Card Notes show the parent project. Back to map restores the card and the available saved map state.
 - When no map view is saved, Back to map opens the corresponding card. Keep project reading sections free of Card Notes controls.
 - Show contents when the document has two or more headings. Keep the text column centered at the same position with or without contents.
 - At 1200 px and above, show a sticky right rail labeled “On this page”. Align it with the document title.
