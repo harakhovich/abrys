@@ -5,10 +5,9 @@ import type {
   KnowledgeEngine,
   KnowledgeEngineContext,
   KnowledgeGenerateNotesInput,
+  KnowledgeNotesEngineContext,
   KnowledgeGenerateNotesResult,
-  KnowledgeGenerateSummaryInput,
   KnowledgeGraphPatch,
-  KnowledgeSummaryDraft,
 } from '../../src/index';
 import { sampleGraphPatch } from './sampleData';
 
@@ -21,38 +20,13 @@ export const fakeKnowledgeEngine = {
     return sampleGraphPatch;
   },
 
-  async generateSummary(
-    _ctx: KnowledgeEngineContext,
-    input: KnowledgeGenerateSummaryInput,
-  ): Promise<KnowledgeSummaryDraft> {
-    return {
-      markdown: `# ${input.title}`,
-      openQuestions: [],
-      sources: input.discussions.flatMap((discussion) => discussion.sources),
-    };
-  },
-
   async generateNotes(
-    _ctx: KnowledgeEngineContext,
+    _ctx: KnowledgeNotesEngineContext,
     input: KnowledgeGenerateNotesInput,
   ): Promise<KnowledgeGenerateNotesResult> {
-    if (input.mode === 'plan') {
-      return { mode: 'plan', items: [] };
-    }
-    if (input.mode === 'section') {
-      return {
-        mode: 'section',
-        section: {
-          key: input.item.key,
-          title: input.item.title,
-          markdown: '',
-          cardIds: input.item.cardIds,
-          connectionIds: input.item.connectionIds,
-          citations: {},
-        },
-      };
-    }
-    return { mode: 'complete', sections: [] };
+    return input.mode === 'plan' ? { mode: 'plan', items: [] } : {
+      mode: 'section', section: { ...input.item, markdown: '', citations: {} },
+    };
   },
 
   async buildChatContext(

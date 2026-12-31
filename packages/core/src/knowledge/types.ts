@@ -54,13 +54,6 @@ export type KnowledgeDiscussion = Readonly<{
  * generatedFromRevision names the card revision. Saving a summary does
  * not change the card revision. Card sources are the only sources.
  */
-export type KnowledgeSummary = Readonly<{
-  markdown: string;
-  openQuestions: readonly string[];
-  generatedFromRevision: number;
-  sources: readonly KnowledgeSourceRef[];
-}>;
-
 export type KnowledgeCard = Readonly<{
   id: string;
   parentId: string | null;
@@ -69,7 +62,6 @@ export type KnowledgeCard = Readonly<{
   aliases: readonly string[];
   discussions: readonly KnowledgeDiscussion[];
   revision: number;
-  summary?: KnowledgeSummary;
 }>;
 
 export type KnowledgeConnectionOrigin = 'discussion' | 'material' | 'inference';
@@ -351,80 +343,47 @@ export type KnowledgeBuildMapInput = Readonly<{
   overview: readonly KnowledgeOverviewCard[];
 }>;
 
-export type KnowledgeGenerateSummaryInput = Readonly<{
-  cardId: string;
-  title: string;
-  discussions: readonly KnowledgeDiscussionDraft[];
-}>;
-
-/** A summary draft. Core stamps the revision after validation. */
-export type KnowledgeSummaryDraft = Readonly<{
-  markdown: string;
-  openQuestions: readonly string[];
-  sources: readonly KnowledgeSourceSelection[];
-}>;
-
-/** One plan item. The key is temporary. Core owns section IDs. */
+/** One temporary outline entry with its original source handles. */
 export type KnowledgeNotesPlanItem = Readonly<{
   key: string;
   title: string;
-  cardIds: readonly string[];
-  connectionIds: readonly string[];
-  sourceHandles?: readonly KnowledgeSourceHandle[];
-}>;
-
-/** Reading order and project guidance for the current publication. */
-export type KnowledgeNotesDocumentContext = Readonly<{
   objective?: string;
-  outline?: readonly Readonly<{ key: string; title: string }>[];
-  written?: readonly Readonly<{ key: string; text: string }>[];
+  focus?: string;
+  afterKey?: string | null;
+  sourceHandles: readonly KnowledgeSourceHandle[];
 }>;
 
-export type KnowledgeGenerateNotesInput =
-  | Readonly<{
-      mode: 'complete';
-      scope: KnowledgeScope;
-      document?: KnowledgeNotesDocumentContext;
-      sources?: readonly KnowledgeBatchSource[];
-      cardIds: readonly string[];
-      connectionIds: readonly string[];
-    }>
-  | Readonly<{
-      mode: 'plan';
-      scope: KnowledgeScope;
-      document?: KnowledgeNotesDocumentContext;
-      sources?: readonly KnowledgeBatchSource[];
-      cardIds: readonly string[];
-      connectionIds: readonly string[];
-    }>
-  | Readonly<{
-      mode: 'section';
-      scope: KnowledgeScope;
-      document?: KnowledgeNotesDocumentContext;
-      sources?: readonly KnowledgeBatchSource[];
-      cardIds: readonly string[];
-      connectionIds: readonly string[];
-      item: KnowledgeNotesPlanItem;
-    }>;
+export type KnowledgeNotesSectionInput = Readonly<Omit<KnowledgeNotesPlanItem, 'sourceHandles' | 'afterKey'>>;
 
-/**
- * One note section draft. Core owns the section ID, the dependency
- * revisions, and the publication date.
- */
+/** Project guidance and the working or final reading order. */
+export type KnowledgeNotesDocumentContext = Readonly<{
+  objective: string;
+  outline: readonly Readonly<Pick<KnowledgeNotesPlanItem, 'key' | 'title' | 'objective'>>[];
+}>;
+
+type KnowledgeNotesCommonInput = Readonly<{
+  document: KnowledgeNotesDocumentContext;
+  sources: readonly KnowledgeBatchSource[];
+}>;
+
+export type KnowledgeGenerateNotesInput = KnowledgeNotesCommonInput & (
+  | Readonly<{ mode: 'plan' }>
+  | Readonly<{ mode: 'section'; item: KnowledgeNotesSectionInput }>
+);
+
+/** A section draft. Core owns the published section ID and revision. */
 export type KnowledgeNotesSectionDraft = Readonly<{
   key: string;
   title: string;
   markdown: string;
-  cardIds: readonly string[];
-  connectionIds: readonly string[];
   citations: Readonly<Record<string, KnowledgeSourceSelection>>;
 }>;
 
-/** A notes result. Core checks the mode against the request. */
 export type KnowledgeGenerateNotesResult =
-  | Readonly<{ mode: 'complete'; sections: readonly KnowledgeNotesSectionDraft[] }>
   | Readonly<{ mode: 'plan'; items: readonly KnowledgeNotesPlanItem[] }>
   | Readonly<{ mode: 'section'; section: KnowledgeNotesSectionDraft }>;
+
+export type KnowledgeNotesEngineContext = Pick<KnowledgeEngineContext, 'complete' | 'budgets' | 'signal'>;
 
 export type KnowledgeChatContextOrigin =
   | Readonly<{ kind: 'card'; cardId: string }>
@@ -458,14 +417,6 @@ export type KnowledgeChatOriginReadResult =
 export type KnowledgeBuildChatContextInput = Readonly<{
   origin: KnowledgeChatContextOrigin;
   question: string;
-  /**
-   * Fresh summaries supplied by the caller. Core omits stale or
-   * filtered summaries before it uses a summary.
-   */
-  freshSummaries?: readonly Readonly<{
-    cardId: string;
-    markdown: string;
-  }>[];
 }>;
 
 /**
@@ -520,7 +471,6 @@ export type KnowledgeMaterialScopeState = Readonly<{
 /** The engine contract. It has exactly four named function properties. */
 export type KnowledgeEngine = Readonly<{
   buildMap: (ctx: KnowledgeEngineContext, input: KnowledgeBuildMapInput) => Promise<KnowledgeGraphPatch>;
-  generateSummary: (ctx: KnowledgeEngineContext, input: KnowledgeGenerateSummaryInput) => Promise<KnowledgeSummaryDraft>;
-  generateNotes: (ctx: KnowledgeEngineContext, input: KnowledgeGenerateNotesInput) => Promise<KnowledgeGenerateNotesResult>;
+  generateNotes: (ctx: KnowledgeNotesEngineContext, input: KnowledgeGenerateNotesInput) => Promise<KnowledgeGenerateNotesResult>;
   buildChatContext: (ctx: KnowledgeEngineContext, input: KnowledgeBuildChatContextInput) => Promise<KnowledgeChatContextResult>;
 }>;

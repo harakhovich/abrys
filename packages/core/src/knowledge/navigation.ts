@@ -1,4 +1,3 @@
-import { getKnowledgeSummary } from './cardSummary';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { MessageRole } from '../domain/types';
 import { classifyKnowledgeMessageRef } from './sourceState';
@@ -20,7 +19,6 @@ import type {
   KnowledgePage,
   KnowledgePageRequest,
   KnowledgeSourceRef,
-  KnowledgeSummary,
 } from './types';
 
 /**
@@ -72,7 +70,6 @@ export type KnowledgeNavigationCard = Readonly<{
   aliases: readonly string[];
   revision: number;
   discussions: readonly KnowledgeDiscussion[];
-  summary?: KnowledgeSummary;
   freshness: KnowledgeNavigationCardFreshness;
 }>;
 
@@ -260,21 +257,11 @@ function copyDiscussion(discussion: KnowledgeDiscussion): KnowledgeDiscussion {
   return { summary: discussion.summary, sources: discussion.sources.map(copySourceRef) };
 }
 
-function copySummary(summary: KnowledgeSummary): KnowledgeSummary {
-  return {
-    markdown: summary.markdown,
-    openQuestions: [...summary.openQuestions],
-    generatedFromRevision: summary.generatedFromRevision,
-    sources: summary.sources.map(copySourceRef),
-  };
-}
-
 export async function loadVisibleGraph(
   db: SqlDriver,
   projectId: string,
   signal: AbortSignal | undefined,
   connectionFilter: 'active' | 'suppressed' = 'active',
-  includeSummaries = true,
 ): Promise<KnowledgeVisibleGraph> {
   throwIfAborted(signal);
   const cards = await listKnowledgeCards(db, projectId);
@@ -300,17 +287,8 @@ export async function loadVisibleGraph(
   ];
   throwIfAborted(signal);
   const withheld = await getKnowledgeGraphEvidenceVisibility(db, projectId, signal);
-  const projected = projectKnowledgeVisibility(cards, connections, knowledgeVisibilityStatusByKey(classified), withheld);
-  const visibleCards = await Promise.all(projected.cards.map(async (card) => {
-    if (!card.summary) return card;
-    if (includeSummaries) {
-      const summary = await getKnowledgeSummary(db, projectId, card.id, signal ? { signal } : undefined);
-      if ('summary' in summary && summary.summary) return { ...card, summary: summary.summary };
-    }
-    const { summary: _summary, ...withoutSummary } = card;
-    return withoutSummary;
-  }));
-  return { ...projected, cards: visibleCards, cardById: new Map(visibleCards.map((card) => [card.id, card])) };
+  return projectKnowledgeVisibility(cards, connections, knowledgeVisibilityStatusByKey(classified), withheld);
+
 }
 
 function toNavigationCard(
@@ -325,7 +303,6 @@ function toNavigationCard(
     aliases: [...card.aliases],
     revision: card.revision,
     discussions: card.discussions.map(copyDiscussion),
-    ...(card.summary ? { summary: copySummary(card.summary) } : {}),
     freshness,
   };
 }

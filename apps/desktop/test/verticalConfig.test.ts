@@ -79,7 +79,7 @@ describe('vertical selection', () => {
     const code = renderVerticalModule(selected);
     expect(code).toBe(
       `export const CHAT_SYSTEM_PROMPT = ${JSON.stringify(prompt)};\n` +
-        `export { buildMap, generateSummary, generateNotes, buildChatContext } from ${JSON.stringify('@abrys/learning-knowledge-engine')};\n`,
+        `export { buildMap, generateNotes, buildChatContext } from ${JSON.stringify('@abrys/learning-knowledge-engine')};\n`,
     );
     const match = /^export const CHAT_SYSTEM_PROMPT = (.*);\n/m.exec(code);
     expect(JSON.parse(match?.[1] ?? 'null')).toBe(selected.prompt);

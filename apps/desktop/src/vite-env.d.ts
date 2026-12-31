@@ -14,7 +14,6 @@ declare module 'virtual:abrys/vertical' {
   export const CHAT_SYSTEM_PROMPT: string;
   /** Knowledge engine functions re-exported from the selected package. */
   export const buildMap: KnowledgeEngine['buildMap'];
-  export const generateSummary: KnowledgeEngine['generateSummary'];
   export const generateNotes: KnowledgeEngine['generateNotes'];
   export const buildChatContext: KnowledgeEngine['buildChatContext'];
 }

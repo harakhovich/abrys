@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import type { KnowledgeErrorCode, KnowledgeScope, KnowledgeSourceRef } from '@abrys/core';
+import type { KnowledgeErrorCode, KnowledgeSourceRef } from '@abrys/core';
 import { knowledgeFor } from '../../app';
 import { useSession } from '../../session';
 import { ProjectSearch } from '../projects/ProjectSearch';
@@ -14,7 +14,7 @@ import { searchKnowledgeMap, searchKnowledgeNotes, type NotesSearchMatch, type N
 import type { KnowledgeMapSelection } from './knowledgeMapSelection';
 import type { KnowledgeSourceOpenRequest, KnowledgeSourceResolution } from './knowledgeMapSources';
 
-type Props = Readonly<{ projectId: string; scope?: KnowledgeScope; focusCardId?: string | undefined }>;
+type Props = Readonly<{ projectId: string; scope?: Readonly<{ kind: 'project' }>; focusCardId?: string | undefined }>;
 
 export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const api = knowledgeFor(projectId);
@@ -45,10 +45,9 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
     },
   });
   const bookCoverage = useQuery({ queryKey: [...key, 'book-coverage'], queryFn: api.incompleteBookCoverage });
-  const notesScope = scope ?? { kind: 'project' };
   const notes = useQuery({
-    queryKey: [...key, 'notes', notesScope],
-    queryFn: ({ signal }) => api.notes(notesScope, signal),
+    queryKey: [...key, 'notes'],
+    queryFn: ({ signal }) => api.notes(signal),
     enabled: !!scope,
   });
   const note = notes.data && 'note' in notes.data ? notes.data.note ?? null : null;
@@ -196,7 +195,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const current = project.data;
   if (rechecking || (needsGraph && (graph.isPending || !graph.data)) || (scope && (notes.isPending || notes.isError))) {
     return (
-      <ProjectShell current={current} active={active} {...(scope?.kind !== 'card' ? { update: { ...update, disabled: needsGraph || !notes.isError } } : {})}>
+      <ProjectShell current={current} active={active} update={{ ...update, disabled: needsGraph || !notes.isError }}>
         {(needsGraph && graph.isError) || (scope && notes.isError)
           ? <p className="project-view-status" role="alert">{t('error.generic')}</p>
           : <p className="project-view-status" role="status">{t('project.loading')}</p>}
@@ -214,7 +213,6 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
     <ProjectSearch query={searchQuery} onQuery={setSearchQuery} results={searchKnowledgeNotes(note ? notesSearchIndex : [], searchQuery)} onPick={setNotesSearchMatch}
       placeholder={t('knowledgeNotes.searchPlaceholder')} emptyMessage={t('knowledgeNotes.noSearchResults', { query: searchQuery.trim() })} />
   );
-  const title = scope?.kind === 'card' ? graphData?.cardById.get(scope.cardId)?.title : undefined;
   const mapControls = !scope && graphData && (bookCoverage.data || background.data || generation.isPending || graphData.suppressed.length > 0) && <div className="knowledge-map-maintenance">
     {graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
       <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
@@ -233,7 +231,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
       onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>}
   </div>;
   return (
-    <ProjectShell current={current} active={active} {...(scope?.kind !== 'card' ? { update } : {})} search={search}>
+    <ProjectShell current={current} active={active} update={update} search={search}>
       <div className="knowledge-project-panel" role="tabpanel"
         id={scope ? 'project-panel-notes' : 'project-panel-map'}
         aria-labelledby={scope ? 'project-tab-notes' : 'project-tab-map'}>
@@ -254,17 +252,15 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
         {scope ? (
           <div className="knowledge-project-notes-content">
             <KnowledgeNotes
-              key={scope.kind === 'card' ? scope.cardId : projectId}
+              key={projectId}
               projectId={projectId} scope={scope} note={note} searchMatch={notesSearchMatch} onSearchIndex={setNotesSearchIndex}
               incompleteBookCoverage={Boolean(bookCoverage.data)}
               freshness={notes.data?.status ?? 'missing'}
               freshnessReason={notes.data?.status === 'stale' ? notes.data.reason : undefined}
-              scopeTitle={title} projectTitle={current.title}
+              projectTitle={current.title}
               refreshing={generation.isPending} refreshErrorCode={error}
-              {...(scope.kind === 'project' ? { onRefresh: () => generation.mutate() } : {})}
+              onRefresh={() => generation.mutate()}
               onCancel={() => controller.current?.abort()}
-              returnLink={scope.kind === 'card' ? <Link to="/projects/$projectId/map" params={{ projectId }}
-                search={{ card: scope.cardId }}><span aria-hidden="true">←</span> {t('knowledgeNotes.backToMap')}</Link> : undefined}
               loadSource={(ref) => client.fetchQuery({
                 queryKey: [...key, 'note-citation', ref],
                 queryFn: async ({ signal }) => {

@@ -29,7 +29,6 @@ export const DEFAULT_KNOWLEDGE_ENGINE: KnowledgeEnginePackage = KNOWLEDGE_ENGINE
 
 export const KNOWLEDGE_ENGINE_EXPORTS = [
   'buildMap',
-  'generateSummary',
   'generateNotes',
   'buildChatContext',
 ] as const;

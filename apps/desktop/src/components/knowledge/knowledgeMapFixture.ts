@@ -98,12 +98,6 @@ const interviewCards: readonly KnowledgeCard[] = [
         sources: [messageB1],
       },
     ],
-    summary: {
-      markdown: 'Tenure was corrected from twelve months to about nine months. The outcome remains unknown.',
-      openQuestions: ['What was the eventual outcome?'],
-      generatedFromRevision: 2,
-      sources: [messageB1],
-    },
     revision: 2,
   },
   {

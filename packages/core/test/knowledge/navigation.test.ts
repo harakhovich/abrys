@@ -216,12 +216,6 @@ async function setup(): Promise<Setup> {
       { summary: 'Good discussion.', sources: [seedRef] },
       { summary: 'Lost discussion text that must hide.', sources: [lostRef] },
     ],
-    summary: {
-      markdown: 'Lost summary text that must hide.',
-      openQuestions: [],
-      generatedFromRevision: 1,
-      sources: [lostRef],
-    },
     revision: 1,
   };
   await writeCards(db, project.id, [...roots, ...children, lostCard]);
@@ -330,7 +324,6 @@ test('card read is scoped and returns freshness for current sources', async () =
   expect(card?.id).toBe('card-00');
   expect(card?.freshness).toBe('fresh');
   expect(card?.discussions).toHaveLength(3);
-  expect(card?.summary).toBeUndefined();
   expect(await getKnowledgeCard(s.db, s.foreignProjectId, 'card-00')).toBeNull();
   expect(await getKnowledgeCard(s.db, s.projectId, 'foreign-only')).toBeNull();
   expect(await getKnowledgeCard(s.db, s.projectId, 'missing')).toBeNull();
@@ -514,7 +507,6 @@ test('lost sources hide the whole card and affected connections before any refre
 
   const stored = await storageGetKnowledgeCard(s.db, s.projectId, 'lost-card');
   expect(stored?.discussions).toHaveLength(2);
-  expect(stored?.summary?.markdown).toBe('Lost summary text that must hide.');
 });
 
 type HiddenVisibilitySetup = {
@@ -572,12 +564,6 @@ async function setupHiddenVisibility(): Promise<HiddenVisibilitySetup> {
       description: 'Hidden description secret-hidden-marker.',
       aliases: ['secret-hidden-alias'],
       discussions: [{ summary: 'Hidden discussion.', sources: [lostRef] }],
-      summary: {
-        markdown: 'Hidden summary secret-hidden-marker.',
-        openQuestions: [],
-        generatedFromRevision: 1,
-        sources: [lostRef],
-      },
       revision: 1,
     },
     {
@@ -605,12 +591,6 @@ async function setupHiddenVisibility(): Promise<HiddenVisibilitySetup> {
       description: 'Summary only description.',
       aliases: [],
       discussions: [{ summary: 'Summary only discussion.', sources: [goodRef] }],
-      summary: {
-        markdown: 'Summary only text that must hide.',
-        openQuestions: [],
-        generatedFromRevision: 1,
-        sources: [lostRef],
-      },
       revision: 1,
     },
     {
@@ -696,8 +676,7 @@ test('hidden parent is reparented away and no read exposes its marker', async ()
   );
 
   const summaryOnly = await getKnowledgeCard(s.db, s.projectId, 'summary-only');
-  expect(summaryOnly?.freshness).toBe('stale');
-  expect(summaryOnly?.summary).toBeUndefined();
+  expect(summaryOnly?.freshness).toBe('fresh');
   expect(summaryOnly?.discussions.map((discussion) => discussion.summary)).toEqual([
     'Summary only discussion.',
   ]);

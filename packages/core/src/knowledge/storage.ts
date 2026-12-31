@@ -30,14 +30,6 @@ export class KnowledgeCorruptDataError extends Error {
   }
 }
 
-export class KnowledgeScopeError extends Error {
-  readonly code = 'invalid-scope' as const;
-  constructor() {
-    super('Knowledge note scope card does not exist in the project.');
-    this.name = 'KnowledgeScopeError';
-  }
-}
-
 export type KnowledgeGraphState = Readonly<{ revision: number }>;
 
 export type KnowledgeStreamCheckpoint = Readonly<{
@@ -48,7 +40,6 @@ export type KnowledgeStreamCheckpoint = Readonly<{
 const GRAPH_STATE_KEY = 'graph';
 const STREAM_STATE_PREFIX = 'stream/';
 const MATERIAL_SCOPE_STATE_PREFIX = 'material-scope/';
-const SUMMARY_EVIDENCE_STATE_PREFIX = 'evidence/summary/';
 const NOTE_EVIDENCE_STATE_PREFIX = 'evidence/note/';
 
 const nonEmpty = z.string().min(1);
@@ -88,15 +79,6 @@ const discussionSchema = z
   .object({ summary: text, sources: z.array(sourceRefSchema) })
   .strict();
 
-const summarySchema = z
-  .object({
-    markdown: text,
-    openQuestions: z.array(text),
-    generatedFromRevision: revision,
-    sources: z.array(sourceRefSchema),
-  })
-  .strict();
-
 const DANGEROUS_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 // Zod record parsing drops a __proto__ key. Reject dangerous keys
@@ -132,10 +114,7 @@ const generatedAtSchema = z
   .min(1)
   .refine((value) => !Number.isNaN(Date.parse(value)));
 
-const scopeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('project') }).strict(),
-  z.object({ kind: z.literal('card'), cardId: nonEmpty }).strict(),
-]);
+const scopeSchema = z.object({ kind: z.literal('project') }).strict();
 
 const cardContentSchema = z
   .object({
@@ -143,7 +122,6 @@ const cardContentSchema = z
     description: text,
     aliases: z.array(text),
     discussions: z.array(discussionSchema),
-    summary: summarySchema.optional(),
   })
   .strict();
 
@@ -252,7 +230,7 @@ const evidenceEntrySchema = z
   })
   .strict();
 
-const summaryEvidencePayloadSchema = evidenceEntrySchema
+const graphEvidencePayloadSchema = evidenceEntrySchema
   .extend({ schemaVersion: z.literal(1) })
   .strict();
 
@@ -434,13 +412,7 @@ export async function getKnowledgeNote(
   projectId: string,
   scope: KnowledgeScope,
 ): Promise<KnowledgeNote | null> {
-  if (scope.kind === 'card') {
-    const owners = await db.select<{ id: string }>(
-      'SELECT id FROM knowledge_cards WHERE project_id = $1 AND id = $2',
-      [projectId, scope.cardId],
-    );
-    if (!owners[0]) return null;
-  }
+  if (scope.kind !== 'project') return null;
   const rows = await db.select<NoteRow>(
     'SELECT scope_key, publication_revision, payload_json FROM knowledge_notes WHERE project_id = $1 AND scope_key = $2',
     [projectId, scopeKey(scope)],
@@ -542,20 +514,12 @@ export async function setKnowledgeConnectionSuppressed(
   });
 }
 
-function parseScopeKey(scopeKey: unknown): KnowledgeScope {
-  if (scopeKey === 'project') return { kind: 'project' };
-  if (typeof scopeKey === 'string' && scopeKey.startsWith('card/') && scopeKey.length > 5) {
-    return { kind: 'card', cardId: scopeKey.slice(5) };
-  }
-  corrupt();
-}
-
 export async function listKnowledgeNotes(db: SqlDriver, projectId: string): Promise<readonly KnowledgeNote[]> {
   const rows = await db.select<NoteRow>(
-    'SELECT scope_key, publication_revision, payload_json FROM knowledge_notes WHERE project_id = $1 ORDER BY scope_key ASC',
-    [projectId],
+    'SELECT scope_key, publication_revision, payload_json FROM knowledge_notes WHERE project_id = $1 AND scope_key = $2',
+    [projectId, 'project'],
   );
-  return rows.map((row) => decodeNoteRow(row, parseScopeKey(row.scope_key)));
+  return rows.map((row) => decodeNoteRow(row, { kind: 'project' }));
 }
 
 export type KnowledgeStoredStreamCheckpoint = Readonly<{
@@ -728,13 +692,6 @@ export async function writeKnowledgeConnection(
 
 export async function writeKnowledgeNote(tx: SqlDriver, projectId: string, note: KnowledgeNote): Promise<void> {
   const parsed = parseInput(noteInputSchema, note, 'Invalid knowledge note.');
-  if (parsed.scope.kind === 'card') {
-    const owners = await tx.select<{ id: string }>(
-      'SELECT id FROM knowledge_cards WHERE project_id = $1 AND id = $2',
-      [projectId, parsed.scope.cardId],
-    );
-    if (!owners[0]) throw new KnowledgeScopeError();
-  }
   const { scope, revision, ...content } = parsed;
   const payload = JSON.stringify({ schemaVersion: 1, ...content });
   const key = scopeKey(scope);
@@ -838,17 +795,11 @@ export type KnowledgeEvidenceEntry = Readonly<{
   policyRevisions: Readonly<Record<string, number>>;
 }>;
 
-export type KnowledgeSummaryEvidence = KnowledgeEvidenceEntry & Readonly<{ revision: number }>;
 
 export type KnowledgeNoteEvidence = Readonly<{
   revision: number;
   sections: Readonly<Record<string, KnowledgeEvidenceEntry>>;
 }>;
-
-function summaryEvidenceStateKey(cardId: string): string {
-  if (cardId.length === 0) throw new Error('Card ID must not be empty.');
-  return `${SUMMARY_EVIDENCE_STATE_PREFIX}${cardId}`;
-}
 
 function noteEvidenceStateKey(scope: KnowledgeScope): string {
   return `${NOTE_EVIDENCE_STATE_PREFIX}${scopeKey(scope)}`;
@@ -887,43 +838,6 @@ async function upsertEvidenceState(
        payload_json = excluded.payload_json
      WHERE project_id = $5 AND state_key = $6`,
     [projectId, key, nextRevision, payload, projectId, key],
-  );
-}
-
-export async function getKnowledgeSummaryEvidence(
-  db: SqlDriver,
-  projectId: string,
-  cardId: string,
-): Promise<KnowledgeSummaryEvidence | null> {
-  const rows = await db.select<StateRow>(
-    'SELECT revision, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
-    [projectId, summaryEvidenceStateKey(cardId)],
-  );
-  const row = rows[0];
-  if (!row) return null;
-  const { schemaVersion: _schemaVersion, ...content } = parsePayload(row.payload_json, summaryEvidencePayloadSchema);
-  return { revision: requireColumnRevision(row.revision, 1), ...content };
-}
-
-export async function writeKnowledgeSummaryEvidence(
-  tx: SqlDriver,
-  projectId: string,
-  cardId: string,
-  evidence: KnowledgeEvidenceEntry,
-): Promise<void> {
-  const parsed = parseInput(evidenceEntrySchema, evidence, 'Invalid knowledge summary evidence.');
-  assertEvidenceRefsUnique(parsed, 'Knowledge summary evidence has a duplicate ref.');
-  await upsertEvidenceState(tx, projectId, summaryEvidenceStateKey(cardId), JSON.stringify({ schemaVersion: 1, ...parsed }));
-}
-
-export async function deleteKnowledgeSummaryEvidence(
-  tx: SqlDriver,
-  projectId: string,
-  cardId: string,
-): Promise<void> {
-  await tx.execute(
-    'DELETE FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
-    [projectId, summaryEvidenceStateKey(cardId)],
   );
 }
 
@@ -978,7 +892,7 @@ export async function listKnowledgeGraphEvidence(db: SqlDriver, projectId: strin
     [projectId, GRAPH_EVIDENCE_PREFIX + '%'],
   );
   return new Map(rows.map((row) => {
-    const { schemaVersion: _schemaVersion, ...entry } = parsePayload(row.payload_json, summaryEvidencePayloadSchema);
+    const { schemaVersion: _schemaVersion, ...entry } = parsePayload(row.payload_json, graphEvidencePayloadSchema);
     return [row.state_key.slice(GRAPH_EVIDENCE_PREFIX.length), entry];
   }));
 }
@@ -1077,21 +991,13 @@ function validateBatchOrder(input: KnowledgeBatchCommitInput): void {
   }
 }
 
-function withoutSummary(changedCard: KnowledgeCard): Omit<KnowledgeCard, 'summary'> {
-  const { summary: _summary, ...rest } = changedCard;
-  return rest;
-}
-
 /**
  * Compare one validated batch with stored revisions and save it
  * in one transaction. The transaction covers the project and
  * revision checks, the source recheck, all writes, and the
  * stream checkpoint. A write failure throws and rolls back.
  *
- * Cards are written before connections. For each changed card
- * the stored summary is re-read in the transaction and carried
- * forward. A summary supplied by the batch is not written. The
- * graph revision advances only when a card or connection
+ * Cards are written before connections. The graph revision advances only when a card or connection
  * changes. The stream revision always advances on success.
  */
 export async function commitKnowledgeBatch(
@@ -1153,12 +1059,7 @@ export async function commitKnowledgeBatch(
     }
 
     for (const changedCard of input.changedCards) {
-      const stored = await getKnowledgeCard(tx, input.projectId, changedCard.id);
-      if (stored?.summary) {
-        await writeKnowledgeCard(tx, input.projectId, { ...withoutSummary(changedCard), summary: stored.summary });
-      } else {
-        await writeKnowledgeCard(tx, input.projectId, withoutSummary(changedCard));
-      }
+      await writeKnowledgeCard(tx, input.projectId, changedCard);
     }
     for (const id of input.retiredConnectionIds ?? []) {
       await deleteKnowledgeConnection(tx, input.projectId, id);
@@ -1169,11 +1070,19 @@ export async function commitKnowledgeBatch(
     }
 
     if (input.evidence && input.evidence.refs.length > 0) {
-      for (const card of input.changedCards) {
-        await writeKnowledgeGraphEvidence(tx, input.projectId, 'card', card.id, input.evidence);
-      }
-      for (const connection of input.changedConnections) {
-        await writeKnowledgeGraphEvidence(tx, input.projectId, 'connection', connection.id, input.evidence);
+      const currentEvidence = await listKnowledgeGraphEvidence(tx, input.projectId);
+      const changed = [
+        ...input.changedCards.map(({ id }) => ({ kind: 'card' as const, id })),
+        ...input.changedConnections.map(({ id }) => ({ kind: 'connection' as const, id })),
+      ];
+      for (const { kind, id } of changed) {
+        const previous = currentEvidence.get(`${kind}/${id}`);
+        const refs = new Map([...(previous?.refs ?? []), ...input.evidence.refs]
+          .map((ref) => [knowledgeSourceRefKey(ref), ref]));
+        await writeKnowledgeGraphEvidence(tx, input.projectId, kind, id, {
+          refs: [...refs.values()],
+          policyRevisions: { ...previous?.policyRevisions, ...input.evidence.policyRevisions },
+        });
       }
     }
 

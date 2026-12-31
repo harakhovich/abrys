@@ -8,7 +8,6 @@ import type {
   KnowledgeConnection,
   KnowledgeDiscussion,
   KnowledgeSourceRef,
-  KnowledgeSummary,
 } from './types';
 
 /**
@@ -88,15 +87,6 @@ function copyDiscussion(discussion: KnowledgeDiscussion): KnowledgeDiscussion {
   return { summary: discussion.summary, sources: [...discussion.sources] };
 }
 
-function copySummary(summary: KnowledgeSummary): KnowledgeSummary {
-  return {
-    markdown: summary.markdown,
-    openQuestions: [...summary.openQuestions],
-    generatedFromRevision: summary.generatedFromRevision,
-    sources: [...summary.sources],
-  };
-}
-
 function nearestVisibleParentId(
   card: KnowledgeCard,
   cardById: ReadonlyMap<string, KnowledgeCard>,
@@ -116,8 +106,7 @@ function cardFreshness(
   statusByKey: ReadonlyMap<string, KnowledgeSourceStateStatus>,
 ): KnowledgeVisibilityFreshness {
   const discussionRefs = card.discussions.flatMap((discussion) => discussion.sources);
-  const summaryRefs = card.summary ? card.summary.sources : [];
-  const stale = [...discussionRefs, ...summaryRefs].some(
+  const stale = discussionRefs.some(
     (ref) => sourceIsWithheld(ref, statusByKey) || sourceIsSuperseded(ref, statusByKey),
   );
   return stale ? 'stale' : 'fresh';
@@ -134,10 +123,6 @@ function projectCard(
         discussion.sources.length > 0 && allSourcesAccessible(discussion.sources, statusByKey),
     )
     .map(copyDiscussion);
-  const includeSummary =
-    card.summary !== undefined &&
-    card.summary.sources.length > 0 &&
-    allSourcesAccessible(card.summary.sources, statusByKey);
   return {
     id: card.id,
     parentId,
@@ -146,7 +131,6 @@ function projectCard(
     aliases: [...card.aliases],
     discussions: visibleDiscussions,
     revision: card.revision,
-    ...(includeSummary && card.summary ? { summary: copySummary(card.summary) } : {}),
   };
 }
 
@@ -171,9 +155,6 @@ export function collectKnowledgeVisibilityRefs(
   for (const card of cards) {
     for (const discussion of card.discussions) {
       for (const ref of discussion.sources) add(ref);
-    }
-    if (card.summary) {
-      for (const ref of card.summary.sources) add(ref);
     }
   }
   for (const connection of connections) {

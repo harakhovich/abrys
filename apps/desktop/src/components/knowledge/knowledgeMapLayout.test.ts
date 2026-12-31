@@ -111,6 +111,16 @@ describe('layoutKnowledgeMap', () => {
     expectNoOverlaps(after);
   });
 
+  it('keeps three independent subjects discoverable when one has no children', () => {
+    const forest = [...baseCards, card('hardware', null)];
+    const positions = layoutKnowledgeMap(forest, new Map());
+    expect(positions.has('hardware')).toBe(true);
+    expect(knowledgeMapSections(forest, forest, positions).map(({ rootId }) => rootId)).toEqual([
+      'people', 'scheduling',
+    ]);
+    expectNoOverlaps(positions);
+  });
+
   it('does not mutate the saved positions', () => {
     const saved = new Map<string, KnowledgeMapPoint>([['people', { x: 10, y: 20 }]]);
     const result = layoutKnowledgeMap(baseCards, saved);

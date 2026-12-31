@@ -29,30 +29,23 @@ export function mockKnowledgeCompletion({ input }: KnowledgeCompletionRequest): 
       : { ...patch, createCards: [{ tempId: 'topic', parent: null, title, description: title, aliases: [], discussion }] });
   }
 
-  const passages = records(value.sources ?? value.evidence);
+  const passages = records(value.sources);
   const evidence = passages.find((item) => item.role === 'user' && typeof item.handle === 'string' && typeof item.text === 'string')
     ?? passages.find((item) => typeof item.handle === 'string' && typeof item.text === 'string');
-  if (value.mode === 'plan') {
-    const cardIds = records(value.cards).map((card) => card.id).filter((id) => typeof id === 'string');
-    const connectionIds = records(value.connections).map((connection) => connection.id).filter((id) => typeof id === 'string');
-    return JSON.stringify({ items: [{ key: 'discussion', title: 'Discussion', cardIds, connectionIds,
-      ...(value.sources && evidence && typeof evidence.handle === 'string' ? { sourceHandles: [evidence.handle] } : {}),
-    }] });
-  }
   if (!evidence || typeof evidence.handle !== 'string' || typeof evidence.text !== 'string') {
     throw new Error('Mock request has no evidence.');
   }
-  const excerpt = evidence.text.slice(0, 250);
-  if (value.mode === undefined) {
-    return JSON.stringify({ markdown: excerpt, openQuestions: [], sources: [{ handle: evidence.handle }] });
+  if (value.mode === 'plan') {
+    return JSON.stringify({ items: [{
+      key: 'discussion', title: 'Discussion', objective: 'Review the discussion.', focus: 'Source evidence',
+      sourceHandles: [evidence.handle],
+    }] });
   }
+  const excerpt = evidence.text.slice(0, 250);
   const item = records([value.item ?? null])[0];
-  const cardIds = item?.cardIds ?? records(value.cards).map((card) => card.id);
-  const connectionIds = item?.connectionIds ?? records(value.connections).map((connection) => connection.id);
-  const section = {
-    key: item?.key ?? 'discussion', title: item?.title ?? 'Discussion', cardIds, connectionIds,
+  return JSON.stringify({ section: {
+    key: item?.key, title: item?.title,
     markdown: '{{quote:source}} [Source](#knowledge-source-source)',
     citations: { source: { handle: evidence.handle, quote: excerpt } },
-  };
-  return JSON.stringify(value.mode === 'section' ? { section } : { sections: [section] });
+  } });
 }

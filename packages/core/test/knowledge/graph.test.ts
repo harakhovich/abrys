@@ -160,12 +160,6 @@ function performanceCard(overrides: Partial<KnowledgeCard> = {}): KnowledgeCard 
     aliases: ['performance issues'],
     discussions: [{ summary: 'The junior engineer missed the feature flag.', sources: [refA] }],
     revision: 2,
-    summary: {
-      markdown: '# Performance',
-      openQuestions: [],
-      generatedFromRevision: 2,
-      sources: [refA],
-    },
     ...overrides,
   };
 }
@@ -299,10 +293,8 @@ test('applyKnowledgePatch applies the A/C worked patch with fixed IDs', () => {
     revision: 1,
     discussions: [{ summary: expect.any(String), sources: [refB] }],
   });
-  expect(created.summary).toBeUndefined();
   const updated = result.changedCards.find((card) => card.id === 'performance')!;
   expect(updated.revision).toBe(3);
-  expect(updated.summary).toEqual(performanceCard().summary);
   expect(updated.discussions).toEqual([
     { summary: 'The junior engineer missed the feature flag.', sources: [refA] },
     {
@@ -729,12 +721,6 @@ test('applyKnowledgePatch returns no change for SQL-style DTO key order', () => 
     description: 'Performance topics.',
     aliases: ['performance issues'],
     discussions: [{ summary: 'The junior engineer missed the feature flag.', sources: [refA] }],
-    summary: {
-      markdown: '# Performance',
-      openQuestions: [],
-      generatedFromRevision: 2,
-      sources: [refA],
-    },
     revision: 2,
   };
   const cardResult = apply({

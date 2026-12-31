@@ -6,7 +6,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./buildMap": "./src/buildMap.ts",
-    "./generateSummary": "./src/generateSummary.ts",
     "./generateNotes": "./src/generateNotes.ts",
     "./buildChatContext": "./src/buildChatContext.ts"
   },

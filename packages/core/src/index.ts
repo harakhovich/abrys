@@ -235,7 +235,6 @@ export type {
   KnowledgeErrorCode,
   KnowledgeGenerateNotesInput,
   KnowledgeGenerateNotesResult,
-  KnowledgeGenerateSummaryInput,
   KnowledgeGraphPatch,
   KnowledgeMaterialSavedSelection,
   KnowledgeMaterialScopeState,
@@ -245,6 +244,8 @@ export type {
   KnowledgeNotesPlanItem,
   KnowledgeNotesDocumentContext,
   KnowledgeNotesSectionDraft,
+  KnowledgeNotesSectionInput,
+  KnowledgeNotesEngineContext,
   KnowledgeOverviewCard,
   KnowledgePage,
   KnowledgePageRequest,
@@ -256,8 +257,6 @@ export type {
   KnowledgeSourceRef,
   KnowledgeSourceSelection,
   KnowledgeSpan,
-  KnowledgeSummary,
-  KnowledgeSummaryDraft,
   KnowledgeUpdateCard,
   KnowledgeUpdateConnection,
 } from './knowledge/types';
@@ -300,29 +299,19 @@ export {
   type KnowledgeReconcileProjectResult,
 } from './knowledge/reconcileProject';
 export {
-  getKnowledgeSummary,
-  refreshKnowledgeSummary,
-  type KnowledgeGenerateSummaryFunction,
-  type KnowledgeSummaryReadResult,
-  type KnowledgeSummaryRefreshInput,
-  type KnowledgeSummaryRefreshResult,
-  type KnowledgeSummaryStatus,
-} from './knowledge/cardSummary';
-export {
-  getKnowledgeNotes,
-  refreshKnowledgeNotes,
+  readSourceBasedProjectNotes,
+  refreshSourceBasedProjectNotes,
   type KnowledgeGenerateNotesFunction,
   type KnowledgeNotesReadResult,
   type KnowledgeNotesRefreshInput,
   type KnowledgeNotesRefreshResult,
   type KnowledgeNoteStatus,
-} from './knowledge/knowledgeNotes';
+} from './knowledge/projectNotes';
 export {
   activateKnowledgeMap, getKnowledgeMapBackgroundConsent, getKnowledgeMapProviderBinding, listActivatedKnowledgeMaps,
   ownsKnowledgeMap, releaseKnowledgeMap, reserveKnowledgeMap, setKnowledgeMapBackgroundConsent,
 } from './knowledge/mapActivation';
 export { hasBookConversations } from './knowledge/documentSources';
-export { readSourceBasedProjectNotes, refreshSourceBasedProjectNotes } from './knowledge/projectNotes';
 export { getKnowledgeChatOrigin, startKnowledgeDiscussion } from './knowledge/chatOrigin';
 export {
   loadKnowledgeChatContext,
@@ -343,16 +332,6 @@ export {
   type KnowledgeNavigationOptions,
   type KnowledgeSourcePreview,
 } from './knowledge/navigation';
-export {
-  planKnowledgeNotePublication,
-  publishKnowledgeNote,
-  type KnowledgeNotePlanDisposition,
-  type KnowledgeNotePlanEntry,
-  type KnowledgeNotePlanInput,
-  type KnowledgeNotePlanResult,
-  type KnowledgeNotePublicationInput,
-  type KnowledgeNotePublicationResult,
-} from './knowledge/notePlan';
 
 export { setKnowledgeConnectionSuppressed } from './knowledge/storage';
 export { loadVisibleGraph } from './knowledge/navigation';

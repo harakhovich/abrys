@@ -9,7 +9,6 @@ import {
   getKnowledgeNote,
   getKnowledgeStreamCheckpoint,
   KnowledgeCorruptDataError,
-  KnowledgeScopeError,
   listKnowledgeCards,
   listKnowledgeConnections,
   writeKnowledgeCard,
@@ -110,12 +109,6 @@ test('card round trip stores only non-column fields in the payload', async () =>
     id: 'finite-group',
     parentId: 'group',
     title: 'Finite group',
-    summary: {
-      markdown: 'Finite groups have finitely many elements.',
-      openQuestions: ['Is every finite group abelian?'],
-      generatedFromRevision: 1,
-      sources: [passageRef],
-    },
     revision: 2,
   });
   await inTx(db, async (tx) => {
@@ -131,7 +124,7 @@ test('card round trip stores only non-column fields in the payload', async () =>
     ['p1', 'finite-group'],
   );
   const payload = JSON.parse(row!.payload_json) as Record<string, unknown>;
-  expect(Object.keys(payload).sort()).toEqual(['aliases', 'description', 'discussions', 'schemaVersion', 'summary', 'title']);
+  expect(Object.keys(payload).sort()).toEqual(['aliases', 'description', 'discussions', 'schemaVersion', 'title']);
   expect(payload).not.toHaveProperty('id');
   expect(payload).not.toHaveProperty('parentId');
   expect(payload).not.toHaveProperty('revision');
@@ -158,23 +151,19 @@ test('connection round trip uses SQL columns for endpoints and revision', async 
   expect(payload).not.toHaveProperty('revision');
 });
 
-test('note round trips for project and card scopes', async () => {
+test('project note round trip', async () => {
   const db = await setup();
   await inTx(db, async (tx) => {
     await writeKnowledgeCard(tx, 'p1', card());
-    await writeKnowledgeNote(tx, 'p1', note());
-    await writeKnowledgeNote(tx, 'p1', note({ scope: { kind: 'card', cardId: 'group' }, revision: 2 }));
+    await writeKnowledgeNote(tx, 'p1', note({ revision: 2 }));
   });
 
-  expect(await getKnowledgeNote(db, 'p1', { kind: 'project' })).toEqual(note());
-  expect(await getKnowledgeNote(db, 'p1', { kind: 'card', cardId: 'group' })).toEqual(
-    note({ scope: { kind: 'card', cardId: 'group' }, revision: 2 }),
-  );
+  expect(await getKnowledgeNote(db, 'p1', { kind: 'project' })).toEqual(note({ revision: 2 }));
   const [row] = await db.select<{ scope_key: string; publication_revision: number; payload_json: string }>(
     'SELECT scope_key, publication_revision, payload_json FROM knowledge_notes WHERE project_id = $1 AND scope_key = $2',
-    ['p1', 'card/group'],
+    ['p1', 'project'],
   );
-  expect(row?.scope_key).toBe('card/group');
+  expect(row?.scope_key).toBe('project');
   expect(row?.publication_revision).toBe(2);
   const payload = JSON.parse(row!.payload_json) as Record<string, unknown>;
   expect(Object.keys(payload).sort()).toEqual(['generatedAt', 'schemaVersion', 'sections']);
@@ -189,7 +178,6 @@ test('missing and foreign project reads return null', async () => {
     await writeKnowledgeCard(tx, 'p1', card({ id: 'ring', title: 'Ring' }));
     await writeKnowledgeConnection(tx, 'p1', connection());
     await writeKnowledgeNote(tx, 'p1', note());
-    await writeKnowledgeNote(tx, 'p1', note({ scope: { kind: 'card', cardId: 'group' } }));
   });
 
   expect(await getKnowledgeCard(db, 'p1', 'missing')).toBeNull();
@@ -205,24 +193,7 @@ test('missing and foreign project reads return null', async () => {
   expect((await listKnowledgeConnections(db, 'p1')).map((item) => item.id)).toEqual(['link']);
 });
 
-test('a stored note for a missing or foreign card scope reads as null', async () => {
-  const db = await setup();
-  await db.execute(
-    'INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)',
-    ['p1', 'card/missing', JSON.stringify({ schemaVersion: 1, sections: [], generatedAt: NOW })],
-  );
-  await db.execute(
-    'INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)',
-    ['p2', 'card/only-in-p1', JSON.stringify({ schemaVersion: 1, sections: [], generatedAt: NOW })],
-  );
-  await inTx(db, async (tx) => {
-    await writeKnowledgeCard(tx, 'p1', card({ id: 'only-in-p1' }));
-  });
-  expect(await getKnowledgeNote(db, 'p1', { kind: 'card', cardId: 'missing' })).toBeNull();
-  expect(await getKnowledgeNote(db, 'p2', { kind: 'card', cardId: 'only-in-p1' })).toBeNull();
-});
-
-test('writes enforce parent, endpoint, and note card ownership', async () => {
+test('writes enforce parent and endpoint ownership', async () => {
   const db = await setup();
   await inTx(db, async (tx) => {
     await writeKnowledgeCard(tx, 'p1', card());
@@ -241,22 +212,7 @@ test('writes enforce parent, endpoint, and note card ownership', async () => {
   await expect(
     db.transaction(async (tx) => writeKnowledgeConnection(tx, 'p2', connection({ fromId: 'group' }))),
   ).rejects.toThrow();
-  await expect(
-    db.transaction(async (tx) => writeKnowledgeNote(tx, 'p1', note({ scope: { kind: 'card', cardId: 'missing' } }))),
-  ).rejects.toThrow(KnowledgeScopeError);
-  await expect(
-    db.transaction(async (tx) => writeKnowledgeNote(tx, 'p2', note({ scope: { kind: 'card', cardId: 'group' } }))),
-  ).rejects.toThrow(KnowledgeScopeError);
 
-  // A card written in the same transaction satisfies a later note write.
-  await inTx(db, async (tx) => {
-    await writeKnowledgeCard(tx, 'p1', card({ id: 'fresh' }));
-    await writeKnowledgeNote(tx, 'p1', note({ scope: { kind: 'card', cardId: 'fresh' } }));
-  });
-  expect((await getKnowledgeNote(db, 'p1', { kind: 'card', cardId: 'fresh' }))?.scope).toEqual({
-    kind: 'card',
-    cardId: 'fresh',
-  });
 });
 
 test('write primitives upsert without crossing projects', async () => {
@@ -396,10 +352,10 @@ test('corrupt state and note payloads throw corrupt-data', async () => {
   );
   await expectCorrupt(getKnowledgeNote(db, 'p1', { kind: 'project' }), 'generatedAt');
   await db.execute(
-    'INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)',
+    'UPDATE knowledge_notes SET payload_json = $3 WHERE project_id = $1 AND scope_key = $2',
     [
       'p1',
-      'card/dangerous',
+      'project',
       '{"schemaVersion":1,"sections":[{"id":"s","title":"T","markdown":"","cards":{"__proto__":1},"connections":{},"citations":{}}],"generatedAt":"2026-01-01T00:00:00.000Z"}',
     ],
   );
@@ -408,7 +364,7 @@ test('corrupt state and note payloads throw corrupt-data', async () => {
     'dangerous',
     JSON.stringify({ schemaVersion: 1, title: 'T', description: '', aliases: [], discussions: [] }),
   ]);
-  await expectCorrupt(getKnowledgeNote(db, 'p1', { kind: 'card', cardId: 'dangerous' }), '__proto__');
+  await expectCorrupt(getKnowledgeNote(db, 'p1', { kind: 'project' }), '__proto__');
 });
 
 function batchInput(overrides: Partial<KnowledgeBatchCommitInput> = {}): KnowledgeBatchCommitInput {
@@ -502,37 +458,6 @@ test('commitKnowledgeBatch returns a conflict when the source recheck changes', 
   expect(result).toEqual({ status: 'conflict', reason: 'sources-changed', graphRevision: 0, streamRevision: 0 });
   expect(await getKnowledgeCard(db, 'p1', 'group')).toBeNull();
   expect(await getKnowledgeStreamCheckpoint(db, 'p1', 'chat-1')).toEqual({ revision: 0, sourceVersions: {} });
-});
-
-test('commitKnowledgeBatch preserves a stored summary when map fields change', async () => {
-  const db = await setup();
-  const summary = {
-    markdown: 'Groups have an identity element.',
-    openQuestions: ['What is the identity?'],
-    generatedFromRevision: 1,
-    sources: [messageRef],
-  };
-  await inTx(db, async (tx) => {
-    await writeKnowledgeCard(tx, 'p1', card({ summary }));
-  });
-  const result = await commitKnowledgeBatch(
-    db,
-    batchInput({
-      changedCards: [
-        card({
-          title: 'Group updated',
-          revision: 2,
-          summary: { ...summary, markdown: 'Stale batch summary.' },
-        }),
-      ],
-    }),
-    currentSources,
-  );
-  expect(result).toEqual({ status: 'committed', graphRevision: 1, streamRevision: 1 });
-  const read = await getKnowledgeCard(db, 'p1', 'group');
-  expect(read?.title).toBe('Group updated');
-  expect(read?.revision).toBe(2);
-  expect(read?.summary).toEqual(summary);
 });
 
 test('commitKnowledgeBatch returns source-unavailable for a missing project', async () => {

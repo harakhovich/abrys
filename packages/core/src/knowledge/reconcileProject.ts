@@ -15,10 +15,8 @@ import {
   deleteKnowledgeConnection,
   deleteKnowledgeNote,
   deleteKnowledgeNoteEvidence,
-  deleteKnowledgeSummaryEvidence,
   getKnowledgeGraphState,
   getKnowledgeNoteEvidence,
-  getKnowledgeSummaryEvidence,
   listKnowledgeCards,
   listKnowledgeConnections,
   listKnowledgeMaterialScopeStates,
@@ -124,7 +122,6 @@ function collectMessageRefs(
   };
   for (const card of cards) {
     for (const discussion of card.discussions) for (const ref of discussion.sources) add(ref);
-    if (card.summary) for (const ref of card.summary.sources) add(ref);
   }
   for (const connection of connections) {
     for (const ref of connection.fromSources) add(ref);
@@ -162,7 +159,6 @@ function collectPassageRefs(
   };
   for (const card of cards) {
     for (const discussion of card.discussions) for (const ref of discussion.sources) add(ref);
-    if (card.summary) for (const ref of card.summary.sources) add(ref);
   }
   for (const connection of connections) {
     for (const ref of connection.fromSources) add(ref);
@@ -300,7 +296,6 @@ export async function reconcileKnowledgeProject(
     // Evidence lineage may name sources no citation
     // names. Classify those refs too, then purge any
     // summary or section whose lineage lost access.
-    const summaryEvidence = new Map<string, KnowledgeEvidenceEntry>();
     const noteEvidence = new Map<string, Readonly<Record<string, KnowledgeEvidenceEntry>>>();
     const lineageRefs: KnowledgeSourceRef[] = [];
     const lineageSeen = new Set<string>();
@@ -310,14 +305,6 @@ export async function reconcileKnowledgeProject(
       lineageSeen.add(key);
       lineageRefs.push(ref);
     };
-    for (const card of cards) {
-      if (!card.summary) continue;
-      const evidence = await getKnowledgeSummaryEvidence(tx, projectId, card.id);
-      throwIfAborted(signal);
-      if (!evidence) continue;
-      summaryEvidence.set(card.id, { refs: evidence.refs, policyRevisions: evidence.policyRevisions });
-      for (const ref of evidence.refs) addLineageRef(ref);
-    }
     for (const note of notes) {
       const evidence = await getKnowledgeNoteEvidence(tx, projectId, note.scope);
       throwIfAborted(signal);
@@ -342,11 +329,6 @@ export async function reconcileKnowledgeProject(
       for (const entry of lineageClassified) byKey.set(knowledgeSourceRefKey(entry.ref), entry);
       for (const [key, classification] of Object.entries(lineagePassages)) byKey.set(key, classification);
     }
-    const lineagePurgedSummaryIds = new Set(
-      [...summaryEvidence.entries()]
-        .filter(([_cardId, entry]) => entry.refs.some((ref) => statusOf(ref, byKey) === 'unavailable'))
-        .map(([cardId]) => cardId),
-    );
     const lineagePurgedSections = new Map<string, Set<string>>();
     for (const [scopeKey, sections] of noteEvidence) {
       for (const [sectionId, entry] of Object.entries(sections)) {
@@ -379,17 +361,11 @@ export async function reconcileKnowledgeProject(
       }
       indexes.add(entry.discussionIndex);
     }
-    const purgedSummaryIds = new Set([
-      ...plan.purgedSummaries.map((entry) => entry.cardId),
-      ...lineagePurgedSummaryIds,
-    ]);
-
     // Remove a card as a whole when any discussion reference
     // lost access or has no classification. Title, description,
     // and aliases have no field-level provenance. A current or
     // superseded discussion cannot prove those fields are safe.
-    // Superseded-only cards stay. A summary-only loss does not
-    // remove a card whose discussions stay current or superseded.
+    // Keep cards with only superseded discussions.
     const withheldEvidence = await getKnowledgeGraphEvidenceVisibility(tx, projectId, signal);
     const deletedCardIds = new Set<string>();
     for (const card of cards) {
@@ -408,7 +384,7 @@ export async function reconcileKnowledgeProject(
       const invalidated = invalidatedIndexes.get(card.id);
       const parentChanged = card.parentId !== null && deletedCardIds.has(card.parentId);
       const parentId = parentChanged ? nearestSurvivingAncestor(card, cardById, deletedCardIds) : card.parentId;
-      if ((!invalidated || invalidated.size === 0) && !purgedSummaryIds.has(card.id) && !parentChanged) continue;
+      if ((!invalidated || invalidated.size === 0) && !parentChanged) continue;
       const discussions = invalidated
         ? card.discussions.filter((_discussion, index) => !invalidated.has(index))
         : card.discussions;
@@ -420,7 +396,6 @@ export async function reconcileKnowledgeProject(
         aliases: [...card.aliases],
         discussions,
         revision: card.revision + 1,
-        ...(purgedSummaryIds.has(card.id) ? {} : card.summary ? { summary: card.summary } : {}),
       };
       cardWrites.set(card.id, next);
     }
@@ -506,9 +481,6 @@ export async function reconcileKnowledgeProject(
       for (const discussion of card.discussions) {
         for (const ref of discussion.sources) addRequeue(ref);
       }
-      if (card.summary) {
-        for (const ref of card.summary.sources) addRequeue(ref);
-      }
     }
 
     const currentByStream = new Map<string, Map<string, KnowledgeSource>>();
@@ -583,14 +555,6 @@ export async function reconcileKnowledgeProject(
     // purged summaries. Rewrite lineage for notes with
     // remaining sections, or delete it with the note.
     let evidenceChanged = false;
-    const summaryEvidenceDeletes = new Set<string>([
-      ...deletedCardIds,
-      ...[...purgedSummaryIds].filter((cardId) => summaryEvidence.has(cardId)),
-    ]);
-    for (const cardId of summaryEvidenceDeletes) {
-      await deleteKnowledgeSummaryEvidence(tx, projectId, cardId);
-      evidenceChanged = true;
-    }
     const deletedScopes = new Set(noteDeletes.map((scope) => scopeKeyOf(scope)));
     for (const note of notes) {
       const scopeKey = scopeKeyOf(note.scope);

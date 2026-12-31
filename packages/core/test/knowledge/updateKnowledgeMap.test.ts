@@ -16,6 +16,7 @@ import {
   type KnowledgeBuildMapFunction,
   type KnowledgeMapUpdateProgress,
 } from '../../src/knowledge/updateKnowledgeMap';
+import { getKnowledgeMapBackgroundConsent, ownsKnowledgeMap, reserveKnowledgeMap, setKnowledgeMapBackgroundConsent } from '../../src/knowledge/mapActivation';
 import { listChatKnowledgeSources } from '../../src/knowledge/sources';
 import { reconcileKnowledgeProject } from '../../src/knowledge/reconcileProject';
 import {
@@ -475,7 +476,6 @@ test('a whole KnowledgeEngine object is accepted', async () => {
   });
   const engine: KnowledgeEngine = {
     buildMap: async (_ctx, input) => cardPatch(input, 'Object topic'),
-    generateSummary: async () => { throw new Error('unused'); },
     generateNotes: async () => { throw new Error('unused'); },
     buildChatContext: async () => { throw new Error('unused'); },
   };
@@ -803,4 +803,76 @@ test('a late completion cannot commit after reconcile advances the graph revisio
     .toMatchObject({ messageId: 'q' });
   expect(Object.keys((await getKnowledgeStreamCheckpoint(db, project.id, threadId)).sourceVersions).sort())
     .toEqual(['q', 'r']);
+});
+
+test('a map execution budget preserves committed batches and resumes the remaining streams', async () => {
+  const db = await testDb();
+  const project = await createProject(testCtx(db), { title: 'Several subjects' });
+  for (const [index, title] of ['GPU bandwidth', 'Management', 'Pricing'].entries()) {
+    const { threadId } = await setupChat(db, project.id);
+    await addMessage(db, { id: `topic-${index}`, threadId, role: 'user', content: title });
+  }
+  const engine: KnowledgeBuildMapFunction = async (ctx, input) => {
+    await ctx.complete({ system: '', input: '', maxOutputTokens: 1 });
+    const topic = input.batch.find(({ usage }) => usage === 'new')?.text;
+    if (!topic) throw new Error('Missing fixture topic.');
+    return cardPatch(input, topic);
+  };
+  const input = {
+    db, projectId: project.id, engine, budgets: BUDGETS, complete: unusedComplete,
+    execution: { maxCompletions: 1, maxElapsedMs: 60_000 },
+  };
+
+  expect(await updateKnowledgeMap(input)).toMatchObject({ status: 'partial', batches: 1 });
+  expect(await listKnowledgeCards(db, project.id)).toHaveLength(1);
+  expect(await updateKnowledgeMap(input)).toMatchObject({ status: 'partial', batches: 1 });
+  expect(await updateKnowledgeMap(input)).toMatchObject({ status: 'committed', batches: 1 });
+  expect((await listKnowledgeCards(db, project.id)).map(({ title }) => title).sort()).toEqual(['GPU bandwidth', 'Management', 'Pricing']);
+  expect(await updateKnowledgeMap(input)).toEqual({ status: 'up-to-date' });
+});
+
+test('exhausting a run before one complete batch does not report successful partial progress', async () => {
+  const db = await testDb();
+  const project = await createProject(testCtx(db), { title: 'No completed checkpoint' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'initial', threadId, role: 'user', content: 'One concept' });
+  const engine: KnowledgeBuildMapFunction = async (ctx, input) => {
+    const request = { system: '', input: '', maxOutputTokens: 1 };
+    await ctx.complete(request);
+    await ctx.complete(request);
+    return cardPatch(input);
+  };
+  expect(await updateKnowledgeMap({
+    db, projectId: project.id, engine, budgets: BUDGETS, complete: unusedComplete,
+    execution: { maxCompletions: 1, maxElapsedMs: 60_000 },
+  })).toMatchObject({ status: 'error', error: { code: 'unavailable', retryable: false } });
+  expect(await listKnowledgeCards(db, project.id)).toHaveLength(0);
+});
+
+
+test('a late completion cannot publish after permission is revoked or after the lease is lost', async () => {
+  for (const change of ['permission', 'lease']) {
+    const db = await testDb();
+    const project = await createProject(testCtx(db), { title: change });
+    const { threadId } = await setupChat(db, project.id);
+    await addMessage(db, { id: 'initial', threadId, role: 'user', content: 'One concept' });
+    await setKnowledgeMapBackgroundConsent(db, project.id, 'approved');
+    expect(await reserveKnowledgeMap(db, project.id, 'first-window', 0)).toBe(true);
+    let clock = 0;
+    const engine: KnowledgeBuildMapFunction = async (_ctx, input) => {
+      if (change === 'permission') await setKnowledgeMapBackgroundConsent(db, project.id, null);
+      else {
+        clock = 120_000;
+        expect(await reserveKnowledgeMap(db, project.id, 'second-window', clock)).toBe(true);
+      }
+      return cardPatch(input);
+    };
+    expect(await updateKnowledgeMap({
+      db, projectId: project.id, engine, budgets: BUDGETS, complete: unusedComplete,
+      ownsRun: async (tx) => await ownsKnowledgeMap(tx, project.id, 'first-window', clock) &&
+        await getKnowledgeMapBackgroundConsent(tx, project.id) === 'approved',
+    })).toMatchObject({ status: 'error', error: { code: 'conflict' } });
+    expect(await listKnowledgeCards(db, project.id)).toHaveLength(0);
+    expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
+  }
 });

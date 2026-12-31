@@ -8,11 +8,11 @@ export const buildMap = async (_ctx: KnowledgeEngineContext) => ({
   updateConnections: [],
 });
 
-/** Wrong return type. The shared contract requires a summary draft. */
-export const generateSummary = async (_ctx: KnowledgeEngineContext): Promise<string> =>
+/** Wrong return type. The shared contract requires a Notes result. */
+export const generateNotes = async (_ctx: KnowledgeEngineContext): Promise<string> =>
   'not a draft';
 
 export const incompatibleEngine = {
   buildMap,
-  generateSummary,
+  generateNotes,
 } satisfies KnowledgeEngine;

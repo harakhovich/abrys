@@ -22,8 +22,6 @@ test('headless client runs all four engine functions', async () => {
   const result = await runHeadlessKnowledgeClient(fakeKnowledgeEngine, fakeCtx);
   expect(result.patch.createConnections[0]?.fromSources).toEqual([{ handle: 'a1' }]);
   expect(result.patch.createConnections[0]?.toSources).toEqual([{ handle: 'c1' }]);
-  expect(result.summary.markdown).toBe('# Performance');
-  expect(result.summary.sources).toEqual([{ handle: 'b1' }]);
   expect(result.notes).toEqual({ mode: 'plan', items: [] });
   expect(result.chatContext).toEqual({ context: 'Was the tenure twelve months?', sources: [] });
 });

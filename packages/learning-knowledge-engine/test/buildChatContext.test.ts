@@ -17,7 +17,6 @@ import {
   buildChatContext as buildChatContextFromIndex,
   buildMap,
   generateNotes,
-  generateSummary,
 } from '../src/index';
 import {
   sampleApprovedSentence,
@@ -298,7 +297,6 @@ test('buildChatContext is exported from the package index with the other real fu
   expect(buildChatContextFromIndex).toBe(buildChatContext);
   const realEngine = {
     buildMap,
-    generateSummary,
     generateNotes,
     buildChatContext,
   } satisfies KnowledgeEngine;
@@ -328,7 +326,6 @@ test('buildChatContext uses original evidence without a summary', async () => {
   ]);
   expect(result.context).toContain('Knowledge context (synthetic; not a user message)');
   expect(result.context).toContain('Origin: card performance — Performance');
-  expect(result.context).toContain('No fresh summary was supplied.');
   expect(result.context).toContain(sampleBranchAText);
   expect(result.context).toContain(sampleBranchBText);
   expect(result.context).toContain(sampleBranchCText);
@@ -339,26 +336,6 @@ test('buildChatContext uses original evidence without a summary', async () => {
   expect(result.context).toContain('Feature flag');
   expect(result.context).toContain('Coverage: complete');
   expect(result.context).not.toContain('clarificationQuestion');
-});
-
-test('buildChatContext uses only fresh summaries supplied for the origin card', async () => {
-  const { ctx, requests } = makeCtx();
-  const result = await buildChatContext(ctx, {
-    origin: { kind: 'card', cardId: 'performance' },
-    question: 'Was the tenure twelve months?',
-    freshSummaries: [
-      { cardId: 'performance', markdown: 'Fresh performance summary.' },
-      { cardId: 'intervention', markdown: 'Neighbor summary must not appear.' },
-      { cardId: 'performance', markdown: 'Duplicate performance summary must not appear.' },
-    ],
-  });
-  expect(requests).toHaveLength(0);
-  expect(result.context).toContain('Fresh summary for card performance (Performance):');
-  expect(result.context).toContain('Fresh performance summary.');
-  expect(result.context).not.toContain('Neighbor summary must not appear.');
-  expect(result.context).not.toContain('Duplicate performance summary must not appear.');
-  expect(result.context).not.toContain('No fresh summary was supplied.');
-  expect(result.sources).toContainEqual({ handle: 'a1' });
 });
 
 test('buildChatContext carries an edge origin with both endpoint perspectives', async () => {

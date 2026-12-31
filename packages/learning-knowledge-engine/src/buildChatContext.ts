@@ -31,7 +31,6 @@ const CONNECTIONS_PAGE_LIMIT = 4;
 const CHILDREN_PAGE_LIMIT = 4;
 const SEARCH_TERMS_LIMIT = 3;
 const SEARCH_PAGE_LIMIT = 4;
-const MAX_FRESH_SUMMARY_CHARS = 4000;
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'there', 'their',
@@ -65,11 +64,6 @@ type NeighborhoodEntry = Readonly<{
   card: CollectedCard;
   via: 'connection' | 'child';
   connection: KnowledgeCompactConnection | null;
-}>;
-
-type FreshSummary = Readonly<{
-  cardId: string;
-  markdown: string;
 }>;
 
 type EvidenceAttribution =
@@ -595,19 +589,6 @@ export const buildChatContext: KnowledgeEngine['buildChatContext'] = async (
   const searchCandidates = await collectSearchCandidates(ctx, input.question, state);
   const clarification = detectClarification(input.question, searchCandidates);
 
-  const suppliedSummaries: readonly FreshSummary[] = input.freshSummaries ?? [];
-  const summaries: FreshSummary[] = [];
-  const seenSummaryCards = new Set<string>();
-  for (const summary of suppliedSummaries) {
-    if (!originIds.has(summary.cardId) || seenSummaryCards.has(summary.cardId)) continue;
-    if (summary.markdown.trim().length === 0 || summary.markdown.length > MAX_FRESH_SUMMARY_CHARS) {
-      state.incomplete = true;
-      continue;
-    }
-    seenSummaryCards.add(summary.cardId);
-    summaries.push({ cardId: summary.cardId, markdown: summary.markdown });
-  }
-
   const titleById = new Map<string, string>();
   for (const card of [...originCards, ...neighborhood.map((entry) => entry.card)]) {
     if (!titleById.has(card.id)) titleById.set(card.id, card.title);
@@ -674,16 +655,6 @@ export const buildChatContext: KnowledgeEngine['buildChatContext'] = async (
   acceptRequired(
     originSection(input, connection, originCards, titleById),
   );
-
-  if (summaries.length === 0) {
-    acceptOptional('No fresh summary was supplied. Use the original excerpts below.');
-  } else {
-    for (const summary of summaries) {
-      acceptOptional(
-        `Fresh summary for card ${summary.cardId} (${titleById.get(summary.cardId) ?? summary.cardId}):\n${summary.markdown}`,
-      );
-    }
-  }
 
   const presentedOriginDiscussions = originDiscussions.filter((discussion) =>
     isPresentedDiscussion(discussion, presentedByHandle),

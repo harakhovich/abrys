@@ -2,7 +2,6 @@ import {
   buildChatContext,
   buildMap,
   generateNotes,
-  generateSummary,
 } from '@abrys/learning-knowledge-engine';
 import { expect, test } from 'vitest';
 import {
@@ -10,7 +9,6 @@ import {
   buildMap as selectedBuildMap,
   CHAT_SYSTEM_PROMPT,
   generateNotes as selectedGenerateNotes,
-  generateSummary as selectedGenerateSummary,
 } from 'virtual:abrys/vertical';
 
 const learningPrompt = `Answer in the user's language. Ask a clarifying question only when you need the answer to proceed.
@@ -33,7 +31,6 @@ test('the default build selects the Learning vertical prompt', () => {
 
 test('the default virtual module re-exports the real Learning engine functions', () => {
   expect(selectedBuildMap).toBe(buildMap);
-  expect(selectedGenerateSummary).toBe(generateSummary);
   expect(selectedGenerateNotes).toBe(generateNotes);
   expect(selectedBuildChatContext).toBe(buildChatContext);
 });

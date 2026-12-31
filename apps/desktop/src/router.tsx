@@ -135,16 +135,6 @@ const notesRoute = createRoute({
   },
 });
 
-const cardNotesRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/projects/$projectId/notes/$cardId',
-  component: function CardNotesRoute() {
-    const { projectId, cardId } = cardNotesRoute.useParams();
-    const { t } = useSession();
-    return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId + ':' + cardId} projectId={projectId} scope={{ kind: 'card', cardId }} /></Suspense>;
-  },
-});
-
 function HomeRedirect() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -227,7 +217,6 @@ const routeTree = rootRoute.addChildren([
   projectRoute,
   mapRoute,
   notesRoute,
-  cardNotesRoute,
   artifactRoute,
   ...(knowledgeMapFixtureRoute ? [knowledgeMapFixtureRoute] : []),
   ...(knowledgeNotesFixtureRoute ? [knowledgeNotesFixtureRoute] : []),

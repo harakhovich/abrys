@@ -3,7 +3,6 @@ import type {
   KnowledgeBuildMapFunction,
   KnowledgeEngine,
   KnowledgeGenerateNotesFunction,
-  KnowledgeGenerateSummaryFunction,
 } from '@abrys/core';
 
 /** Test fixture only. It is not a production engine. */
@@ -16,16 +15,8 @@ export const buildMap: KnowledgeBuildMapFunction = async () => ({
   updateConnections: [],
 });
 
-export const generateSummary: KnowledgeGenerateSummaryFunction = async () => ({
-  markdown: FIXTURE_ENGINE_MARKER,
-  openQuestions: [],
-  sources: [],
-});
-
 export const generateNotes: KnowledgeGenerateNotesFunction = async (_ctx, input) => {
   switch (input.mode) {
-    case 'complete':
-      return { mode: 'complete', sections: [] };
     case 'plan':
       return { mode: 'plan', items: [] };
     case 'section':
@@ -35,8 +26,6 @@ export const generateNotes: KnowledgeGenerateNotesFunction = async (_ctx, input)
           key: 'fixture',
           title: FIXTURE_ENGINE_MARKER,
           markdown: FIXTURE_ENGINE_MARKER,
-          cardIds: [],
-          connectionIds: [],
           citations: {},
         },
       };
@@ -50,7 +39,6 @@ export const buildChatContext: KnowledgeBuildChatContextFunction = async () => (
 
 export const fixtureEngine = {
   buildMap,
-  generateSummary,
   generateNotes,
   buildChatContext,
 } satisfies KnowledgeEngine;

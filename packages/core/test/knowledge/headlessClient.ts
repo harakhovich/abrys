@@ -6,10 +6,8 @@ import type {
   KnowledgeEngineContext,
   KnowledgeGenerateNotesInput,
   KnowledgeGenerateNotesResult,
-  KnowledgeGenerateSummaryInput,
   KnowledgeGraphPatch,
   KnowledgeSourceRef,
-  KnowledgeSummaryDraft,
 } from '@abrys/core';
 import { sampleBatchSources } from './sampleData';
 
@@ -22,7 +20,6 @@ export async function runHeadlessKnowledgeClient(
   ctx: KnowledgeEngineContext,
 ): Promise<{
   patch: KnowledgeGraphPatch;
-  summary: KnowledgeSummaryDraft;
   notes: KnowledgeGenerateNotesResult;
   chatContext: KnowledgeChatContextResult;
 }> {
@@ -31,26 +28,19 @@ export async function runHeadlessKnowledgeClient(
     batch: sampleBatchSources,
     overview: [],
   };
-  const summaryInput: KnowledgeGenerateSummaryInput = {
-    cardId: 'performance',
-    title: 'Performance',
-    discussions: [{ summary: 'The tenure was corrected.', sources: [{ handle: 'b1' }] }],
-  };
   const notesInput: KnowledgeGenerateNotesInput = {
     mode: 'plan',
-    scope: { kind: 'project' },
-    cardIds: ['performance'],
-    connectionIds: [],
+    sources: sampleBatchSources,
+    document: { objective: '', outline: [] },
   };
   const chatInput: KnowledgeBuildChatContextInput = {
     origin: { kind: 'card', cardId: 'performance' },
     question: 'Was the tenure twelve months?',
   };
   const patch = await engine.buildMap(ctx, mapInput);
-  const summary = await engine.generateSummary(ctx, summaryInput);
   const notes = await engine.generateNotes(ctx, notesInput);
   const chatContext = await engine.buildChatContext(ctx, chatInput);
-  return { patch, summary, notes, chatContext };
+  return { patch, notes, chatContext };
 }
 
 const incompleteEngine = {
@@ -65,7 +55,7 @@ const incompleteEngine = {
   }),
 };
 
-// @ts-expect-error - The incomplete engine omits three functions.
+// @ts-expect-error - The incomplete engine omits two functions.
 export const incompleteAsEngine: KnowledgeEngine = incompleteEngine;
 
 // A span needs both start and end. A half specified span must not compile.

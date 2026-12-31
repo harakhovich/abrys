@@ -16,11 +16,9 @@ import {
   getKnowledgeCard,
   getKnowledgeNote,
   getKnowledgeNoteEvidence,
-  getKnowledgeSummaryEvidence,
   writeKnowledgeCard,
   writeKnowledgeNote,
   writeKnowledgeNoteEvidence,
-  writeKnowledgeSummaryEvidence,
 } from '../../src/knowledge/storage';
 import type { KnowledgeCard, KnowledgeNote, KnowledgeSourceRef } from '../../src/knowledge/types';
 import { testCtx, testDb } from '../helpers';
@@ -70,12 +68,10 @@ async function setup(): Promise<Setup> {
   const mixed: KnowledgeCard = {
     id: 'mixed-card', parentId: null, title: 'Mixed topic', description: 'Mixed.',
     aliases: [], discussions: [{ summary: 'Mixed discussion.', sources: [chatRef] }], revision: 1,
-    summary: { markdown: '# Mixed', openQuestions: [], generatedFromRevision: 1, sources: [chatRef] },
   };
   const chatOnly: KnowledgeCard = {
     id: 'chat-card', parentId: null, title: 'Chat only', description: 'Chat only.',
     aliases: [], discussions: [{ summary: 'Chat discussion.', sources: [chatRef] }], revision: 1,
-    summary: { markdown: '# Chat only', openQuestions: [], generatedFromRevision: 1, sources: [chatRef] },
   };
   const note: KnowledgeNote = {
     scope: { kind: 'project' }, revision: 1, generatedAt: NOW,
@@ -94,12 +90,6 @@ async function setup(): Promise<Setup> {
     await writeKnowledgeCard(tx, project.id, mixed);
     await writeKnowledgeCard(tx, project.id, chatOnly);
     await writeKnowledgeNote(tx, project.id, note);
-    await writeKnowledgeSummaryEvidence(tx, project.id, 'mixed-card', {
-      refs: [chatRef, passage.ref], policyRevisions: { 'mat-1': 2 },
-    });
-    await writeKnowledgeSummaryEvidence(tx, project.id, 'chat-card', {
-      refs: [chatRef], policyRevisions: {},
-    });
     await writeKnowledgeNoteEvidence(tx, project.id, { kind: 'project' }, {
       sections: {
         'mixed-section': { refs: [chatRef, passage.ref], policyRevisions: { 'mat-1': 2 } },
@@ -113,16 +103,14 @@ async function setup(): Promise<Setup> {
   };
 }
 
-test('A11 reconcile before narrowing keeps lineage-backed summary and sections', async () => {
+test('A11 reconcile before narrowing keeps lineage-backed sections', async () => {
   const s = await setup();
   const result = await reconcileKnowledgeProject({ db: s.db, projectId: s.projectId });
   expect(result.changed).toBe(false);
-  expect((await getKnowledgeCard(s.db, s.projectId, 'mixed-card'))?.summary).toBeDefined();
-  expect((await getKnowledgeSummaryEvidence(s.db, s.projectId, 'mixed-card'))?.refs).toHaveLength(2);
   expect((await getKnowledgeNote(s.db, s.projectId, { kind: 'project' }))?.sections).toHaveLength(2);
 });
 
-test('A11 reconcile after narrowing purges lineage-only summary and section, preserving chat-only objects', async () => {
+test('A11 reconcile after narrowing purges lineage-only section, preserving chat-only objects', async () => {
   const s = await setup();
   expect((await setKnowledgeMaterialPageLimit(s.db, s.projectId, 'mat-1', 1)).status).toBe('saved');
   const result = await reconcileKnowledgeProject({ db: s.db, projectId: s.projectId });
@@ -130,11 +118,7 @@ test('A11 reconcile after narrowing purges lineage-only summary and section, pre
   expect(result.graphChanged).toBe(true);
   const mixed = await getKnowledgeCard(s.db, s.projectId, 'mixed-card');
   expect(mixed).not.toBeNull();
-  expect(mixed?.summary).toBeUndefined();
-  expect(await getKnowledgeSummaryEvidence(s.db, s.projectId, 'mixed-card')).toBeNull();
-  const chatOnly = await getKnowledgeCard(s.db, s.projectId, 'chat-card');
-  expect(chatOnly?.summary?.markdown).toBe('# Chat only');
-  expect((await getKnowledgeSummaryEvidence(s.db, s.projectId, 'chat-card'))?.refs).toEqual([s.chatRef]);
+  expect(await getKnowledgeCard(s.db, s.projectId, 'chat-card')).not.toBeNull();
   const note = await getKnowledgeNote(s.db, s.projectId, { kind: 'project' });
   expect(note?.sections.map((section) => section.id)).toEqual([s.chatSectionId]);
   const evidence = await getKnowledgeNoteEvidence(s.db, s.projectId, { kind: 'project' });

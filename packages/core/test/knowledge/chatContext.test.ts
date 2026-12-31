@@ -124,9 +124,6 @@ function makeFakeEngine(): {
       if (excerpts.length === 0) throw new Error('Knowledge chat context source is unavailable.');
       lines.push(`Origin: card ${originCard.id} — ${originCard.title}`);
       lines.push(`Description: ${originCard.description}`);
-      for (const summary of input.freshSummaries ?? []) {
-        lines.push(`Fresh summary for card ${summary.cardId}:\n${summary.markdown}`);
-      }
       for (const excerpt of excerpts) {
         lines.push(`Original excerpt [${excerpt.handle}] (card: ${originCard.id} — ${originCard.title})\n${excerpt.text}`);
       }
@@ -224,7 +221,6 @@ test('a card origin adds one bounded untrusted item and keeps the typed text exa
   expect(fake.calls).toHaveLength(1);
   expect(fake.calls[0]?.origin).toEqual({ kind: 'card', cardId: 'card-1' });
   expect(fake.calls[0]?.question).toBe('What did we discuss about this card?');
-  expect(fake.calls[0]?.freshSummaries).toBeUndefined();
   const retrievedIds = built.snapshot.layers.find((layer) => layer.layer === 'retrieved')?.items.map((item) => item.id) ?? [];
   expect(retrievedIds.filter((id) => id === 'knowledge-context')).toHaveLength(1);
   expect(systemText(built.messages)).toContain('PROJECT CONTEXT: "Goal: learn card one."');
@@ -237,61 +233,6 @@ test('a card origin adds one bounded untrusted item and keeps the typed text exa
   expect(built.memory.scopes.every((scope) => scope.writeGuidanceIncluded === false)).toBe(true);
   // Assembly persists no synthetic message.
   expect(await listMessages(s.db, started.mainThreadId)).toEqual([]);
-});
-
-test('stored summaries are not sent as chat context', async () => {
-  const fresh = await setup();
-  await writeCard(fresh.db, fresh.projectId, card('card-1', 'Card One', fresh.ref, {
-    summary: {
-      markdown: 'Fresh summary text.',
-      openQuestions: [],
-      generatedFromRevision: 1,
-      sources: [fresh.ref],
-    },
-  }));
-  const freshFake = makeFakeEngine();
-  const freshCtx = engineCtx(fresh, freshFake);
-  const freshStarted = await startKnowledgeDiscussion(freshCtx, {
-    projectId: fresh.projectId,
-    origin: { kind: 'card', cardId: 'card-1' },
-  });
-  const freshBuilt = await build(freshCtx, freshStarted.mainThreadId, 'Summarize this card.');
-  expect(freshFake.calls[0]?.freshSummaries).toBeUndefined();
-  expect(lastUserText(freshBuilt.messages)).not.toContain('Fresh summary text.');
-
-  const stale = await setup();
-  await writeCard(stale.db, stale.projectId, card('card-1', 'Card One', stale.ref, {
-    revision: 2,
-    summary: {
-      markdown: 'Stale summary text.',
-      openQuestions: [],
-      generatedFromRevision: 1,
-      sources: [stale.ref],
-    },
-  }));
-  const staleFake = makeFakeEngine();
-  const staleCtx = engineCtx(stale, staleFake);
-  const staleStarted = await startKnowledgeDiscussion(staleCtx, {
-    projectId: stale.projectId,
-    origin: { kind: 'card', cardId: 'card-1' },
-  });
-  const staleBuilt = await build(staleCtx, staleStarted.mainThreadId, 'Summarize this card.');
-  expect(staleBuilt.hasKnowledgeContext).toBe(true);
-  expect(staleFake.calls[0]?.freshSummaries).toBeUndefined();
-  expect(lastUserText(staleBuilt.messages)).not.toContain('Stale summary text.');
-  expect(lastUserText(staleBuilt.messages)).toContain('Seed discussion text.');
-
-  const missing = await setup();
-  await writeCard(missing.db, missing.projectId, card('card-1', 'Card One', missing.ref));
-  const missingFake = makeFakeEngine();
-  const missingCtx = engineCtx(missing, missingFake);
-  const missingStarted = await startKnowledgeDiscussion(missingCtx, {
-    projectId: missing.projectId,
-    origin: { kind: 'card', cardId: 'card-1' },
-  });
-  const missingBuilt = await build(missingCtx, missingStarted.mainThreadId, 'Summarize this card.');
-  expect(missingFake.calls[0]?.freshSummaries).toBeUndefined();
-  expect(lastUserText(missingBuilt.messages)).toContain('Seed discussion text.');
 });
 
 test('ambiguous hardware asks a focused clarification through the normal chat provider', async () => {

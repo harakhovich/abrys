@@ -343,7 +343,9 @@ test('knowledge v1 enforces composite keys, revisions, JSON objects, and scope k
   ).rejects.toThrow();
 
   await db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)', ['p1', 'project', payload]);
-  await db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)', ['p1', 'card/shared', payload]);
+  await expect(
+    db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)', ['p1', 'card/shared', payload]),
+  ).rejects.toThrow();
   await expect(
     db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)', ['p1', 'card/', payload]),
   ).rejects.toThrow();
@@ -351,10 +353,10 @@ test('knowledge v1 enforces composite keys, revisions, JSON objects, and scope k
     db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)', ['p1', 'other', payload]),
   ).rejects.toThrow();
   await expect(
-    db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,0,$3)', ['p1', 'card/other', payload]),
+    db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,0,$3)', ['p1', 'project', payload]),
   ).rejects.toThrow();
   await expect(
-    db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)', ['p1', 'card/array', '[]']),
+    db.execute('INSERT INTO knowledge_notes(project_id,scope_key,publication_revision,payload_json) VALUES($1,$2,1,$3)', ['p1', 'project', '[]']),
   ).rejects.toThrow();
 
   await db.execute('INSERT INTO knowledge_state(project_id,state_key,revision,payload_json) VALUES($1,$2,0,$3)', ['p1', 'overview', payload]);

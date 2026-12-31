@@ -5,10 +5,10 @@ import type { SqlDriver } from '../../src/db/sqlDriver';
 import { createChat } from '../../src/db/repos/chatsRepo';
 import { insertMessage } from '../../src/db/repos/messagesRepo';
 import {
-  getKnowledgeNotes,
-  refreshKnowledgeNotes,
+  readSourceBasedProjectNotes,
+  refreshSourceBasedProjectNotes,
   type KnowledgeGenerateNotesFunction,
-} from '../../src/knowledge/knowledgeNotes';
+} from '../../src/knowledge/projectNotes';
 import {
   saveKnowledgeMaterialSelections,
   setKnowledgeMaterialPageLimit,
@@ -16,19 +16,8 @@ import {
 } from '../../src/knowledge/materialScope';
 import { prepareDiscussion } from '../../src/materials/reader';
 import { getKnowledgeSourcePreview } from '../../src/knowledge/navigation';
-import { loadKnowledgeAuthorizedPassages, loadKnowledgeProjectSources } from '../../src/knowledge/scopedSources';
-import { listChatKnowledgeSources } from '../../src/knowledge/sources';
-import {
-  getKnowledgeNoteEvidence,
-  writeKnowledgeCard,
-} from '../../src/knowledge/storage';
-import type {
-  KnowledgeCard,
-  KnowledgeEngineBudgets,
-  KnowledgeEngineContext,
-  KnowledgeSourceHandle,
-  KnowledgeSourceRef,
-} from '../../src/knowledge/types';
+import { loadKnowledgeProjectSources } from '../../src/knowledge/scopedSources';
+import type { KnowledgeEngineBudgets } from '../../src/knowledge/types';
 import { testCtx, testDb } from '../helpers';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -47,9 +36,7 @@ function selectionFor(text: string, page: number, pageText: string): KnowledgeMa
   return { page, start, end: start + text.length, text };
 }
 
-type Setup = {
-  db: SqlDriver; projectId: string; chatRef: KnowledgeSourceRef; passageRef: KnowledgeSourceRef;
-};
+type Setup = { db: SqlDriver; projectId: string };
 
 async function setup(): Promise<Setup> {
   const db = await testDb();
@@ -71,105 +58,50 @@ async function setup(): Promise<Setup> {
       selectionFor('late intervention', 2, PAGE2),
     ],
   })).status).toBe('saved');
-  const passages = await loadKnowledgeAuthorizedPassages(db, project.id);
-  const passage = passages.passages.find((entry) => entry.text === 'late intervention');
-  const chatRef = (await listChatKnowledgeSources(db, project.id))[0]?.ref;
-  if (!passage || !chatRef) throw new Error('Setup source is missing.');
-  const mixed: KnowledgeCard = {
-    id: 'mixed-card', parentId: null, title: 'Mixed topic', description: 'Mixed.',
-    aliases: [], discussions: [{ summary: 'Mixed discussion.', sources: [chatRef, passage.ref] }], revision: 1,
-  };
-  const chatOnly: KnowledgeCard = {
-    id: 'chat-card', parentId: null, title: 'Chat only', description: 'Chat only.',
-    aliases: [], discussions: [{ summary: 'Chat discussion.', sources: [chatRef] }], revision: 1,
-  };
-  await db.transaction(async (tx) => {
-    await writeKnowledgeCard(tx, project.id, mixed);
-    await writeKnowledgeCard(tx, project.id, chatOnly);
-  });
-  return { db, projectId: project.id, chatRef, passageRef: passage.ref };
+  return { db, projectId: project.id };
 }
 
-async function discussionHandle(ctx: KnowledgeEngineContext, cardId: string, index = 0): Promise<KnowledgeSourceHandle> {
-  const page = await ctx.reads.discussions(cardId, { limit: 10 });
-  const handle = page.items[0]?.sourceHandles[index];
-  if (!handle) throw new Error(`No discussion handle for ${cardId} at ${index}.`);
-  return handle;
-}
-
-function refresh(s: Setup, generateNotes: KnowledgeGenerateNotesFunction) {
-  return refreshKnowledgeNotes({
-    db: s.db, engine: generateNotes, complete: unusedComplete, budgets: BUDGETS,
-    projectId: s.projectId, scope: { kind: 'project' }, now: '2026-01-02T00:00:00.000Z',
+function refresh(s: Setup, engine: KnowledgeGenerateNotesFunction) {
+  return refreshSourceBasedProjectNotes({
+    ...s, engine, complete: unusedComplete, budgets: BUDGETS, now: '2026-01-02T00:00:00.000Z',
   });
 }
 
-// Open the passage handle but cite only the chat handle.
-const citeChatOnly: KnowledgeGenerateNotesFunction = async (ctx, input) => {
+const citeChatOnly: KnowledgeGenerateNotesFunction = async (_ctx, input) => {
+  const chat = input.sources.find(({ role }) => role === 'user');
+  if (!chat) throw new Error('Expected chat evidence.');
   if (input.mode === 'plan') {
-    return { mode: 'plan', items: [
-      { key: 'mixed', title: 'Mixed', cardIds: ['mixed-card'], connectionIds: [] },
-      { key: 'chat', title: 'Chat', cardIds: ['chat-card'], connectionIds: [] },
-    ] };
+    expect(input.sources.some(({ text }) => text === 'late intervention')).toBe(true);
+    expect(input.sources.some(({ text }) => text.includes('ZqxFutureMarker'))).toBe(false);
+    return { mode: 'plan', items: [{ key: 'mixed', title: 'Mixed', sourceHandles: input.sources.map(({ handle }) => handle) }] };
   }
-  if (input.mode !== 'section') throw new Error('Expected a separate section call.');
-  const mixed = input.item.key === 'mixed';
-  const chatHandle = await discussionHandle(ctx, mixed ? 'mixed-card' : 'chat-card');
-  if (mixed) await ctx.reads.source(await discussionHandle(ctx, 'mixed-card', 1));
   return { mode: 'section', section: {
-    ...input.item, markdown: 'Note. [Source](#knowledge-source-c1)', citations: { c1: { handle: chatHandle } },
+    key: input.item.key, title: input.item.title, markdown: 'Note. [Source](#knowledge-source-c1)',
+    citations: { c1: { handle: chat.handle } },
   } };
 };
 
-test('A11 notes record uncited opened passage evidence and read fresh before narrowing', async () => {
+test('narrowing hides a published document even if the excluded input was not cited', async () => {
   const s = await setup();
   const result = await refresh(s, citeChatOnly);
   expect(result.status).toBe('refreshed');
-  if (result.status !== 'refreshed') return;
-  expect((await getKnowledgeNotes(s.db, s.projectId, { kind: 'project' })).status).toBe('fresh');
-  const evidence = await getKnowledgeNoteEvidence(s.db, s.projectId, { kind: 'project' });
-  const mixedSection = result.note.sections.find((section) => section.title === 'Mixed');
-  if (!mixedSection || !evidence) throw new Error('Evidence or section is missing.');
-  expect(evidence.sections[mixedSection.id]?.refs.some(
-    (ref) => JSON.stringify(ref) === JSON.stringify(s.passageRef),
-  )).toBe(true);
-  expect(evidence.sections[mixedSection.id]?.policyRevisions).toEqual({ 'mat-1': 2 });
-});
-
-test('A11 narrowing hides the passage-backed note section and preserves the chat section', async () => {
-  const s = await setup();
-  const result = await refresh(s, citeChatOnly);
-  expect(result.status).toBe('refreshed');
-  if (result.status !== 'refreshed') return;
-  const mixedId = result.note.sections.find((section) => section.title === 'Mixed')?.id;
-  if (!mixedId) throw new Error('Mixed section is missing.');
-
-  expect((await setKnowledgeMaterialPageLimit(s.db, s.projectId, 'mat-1', 1)).status).toBe('saved');
-  const read = await getKnowledgeNotes(s.db, s.projectId, { kind: 'project' });
+  expect((await readSourceBasedProjectNotes(s.db, s.projectId)).status).toBe('fresh');
+  await setKnowledgeMaterialPageLimit(s.db, s.projectId, 'mat-1', 1);
+  const read = await readSourceBasedProjectNotes(s.db, s.projectId);
   expect(read.status).toBe('stale');
-  if (read.status !== 'stale') return;
-  expect(read.staleSectionIds).toEqual([mixedId]);
-  expect(read.note?.sections.map((section) => section.title)).toEqual(['Chat']);
+  expect('note' in read).toBe(false);
 });
 
-test('A11 narrowing during notes generation rejects publication', async () => {
+test('narrowing during section generation rejects publication', async () => {
   const s = await setup();
-  const narrowing: KnowledgeGenerateNotesFunction = async (ctx, input) => {
-    const result = await citeChatOnly(ctx, input);
-    if (input.mode === 'section' && input.item.key === 'mixed') {
-      await setKnowledgeMaterialPageLimit(s.db, s.projectId, 'mat-1', 1);
-    }
-    return result;
-  };
-  const result = await refresh(s, narrowing);
-  expect(result.status).toBe('error');
-  if (result.status === 'error') expect(result.error.code).toBe('conflict');
-  expect(await getKnowledgeNotes(s.db, s.projectId, { kind: 'project' })).toEqual({
-    status: 'missing', scope: { kind: 'project' },
+  const result = await refresh(s, async (ctx, input) => {
+    const draft = await citeChatOnly(ctx, input);
+    if (input.mode === 'section') await setKnowledgeMaterialPageLimit(s.db, s.projectId, 'mat-1', 1);
+    return draft;
   });
-  expect(await getKnowledgeNoteEvidence(s.db, s.projectId, { kind: 'project' })).toBeNull();
+  expect(result).toMatchObject({ status: 'error', error: { code: 'conflict' } });
+  expect(await readSourceBasedProjectNotes(s.db, s.projectId)).toEqual({ status: 'missing', scope: { kind: 'project' } });
 });
-
 
 test('book questions need an approved anchor and assistant answers without input proof stay out', async () => {
   const { db, projectId } = await setup();

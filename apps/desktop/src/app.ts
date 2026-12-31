@@ -11,7 +11,6 @@ import {
   ulid,
   getProject,
   getChat,
-  getKnowledgeNotes,
   hasBookConversations,
   readSourceBasedProjectNotes,
   refreshSourceBasedProjectNotes,
@@ -29,7 +28,6 @@ import {
   type KnowledgeChatOrigin,
   type KnowledgeMapUpdateInput,
   type KnowledgeMapUpdateResult,
-  type KnowledgeScope,
   type KnowledgeSourceRef,
   recoverPdfImports,
   chatBook,
@@ -118,7 +116,7 @@ export async function resetLocalProfile() {
 
 export async function selectProjectModel(projectId: string, ref: ModelRef | null, role: 'chat' | 'thread' = 'chat') {
   await setProjectChatModel(ctx.db, projectId, ref, ctx.now().toISOString(), role);
-  if (role === 'chat') await knowledgeScheduler?.activity({ kind: 'revoked', projectId });
+  if (role === 'chat') await knowledgeScheduler?.activity({ kind: 'execution-changed', projectId });
 }
 
 export function loadProjectContext(projectId: string) {
@@ -247,30 +245,29 @@ export function materialsFor(projectId: string) {
 async function knowledgeGeneration(projectId: string, signal: AbortSignal, background = false) {
   if (background && !isMockMode) await ctx.providers.reload();
   const { provider, model, caps } = await ctx.providers.resolve('chat', { projectId });
-  const remote = background && !isMockMode && provider.id !== localProviderId;
-  const consent = remote ? await getKnowledgeMapProviderBinding(ctx.db, provider.id, model) : null;
-  if (remote && (!consent || consent.binding !== await getKnowledgeMapBackgroundConsent(ctx.db, projectId))) return null;
+  const requiresConsent = background && !isMockMode && provider.id !== localProviderId;
+  const consent = requiresConsent ? await getKnowledgeMapProviderBinding(ctx.db, provider.id, model) : null;
+  const canPublish = async (db: CoreCtx['db']) => !requiresConsent || (consent !== null &&
+    (await getKnowledgeMapProviderBinding(db, provider.id, model))?.binding === consent.binding &&
+    await getKnowledgeMapBackgroundConsent(db, projectId) === consent.binding);
+  if (!(await canPublish(ctx.db))) return null;
   const outputTokens = Math.max(1, Math.min(4096, caps.maxOutputTokens, Math.floor(caps.contextWindow / 4)));
   return {
     budgets: { inputTokens: caps.contextWindow - outputTokens, outputTokens, maxReadCalls: 24, maxReadTextChars: 24000 },
-    complete: async ({ system, input, maxOutputTokens }: Parameters<KnowledgeMapUpdateInput['complete']>[0]) => {
+    canPublish,
+    complete: async ({ system, input, maxOutputTokens }: Parameters<KnowledgeMapUpdateInput['complete']>[0], requestSignal = signal) => {
       if (import.meta.env.VITE_MOCK === '1') {
-        signal.throwIfAborted();
+        requestSignal.throwIfAborted();
         const { mockKnowledgeCompletion } = await import('./platform/mockKnowledgeCompletion');
         return mockKnowledgeCompletion({ system, input, maxOutputTokens });
       }
-      if (background) {
-        const current = await ctx.providers.resolve('chat', { projectId });
-        if (current.provider !== provider || model !== current.model) throw new DOMException('Aborted', 'AbortError');
-        if (remote) {
-          const binding = await getKnowledgeMapProviderBinding(ctx.db, current.provider.id, current.model);
-          if (!binding || binding.binding !== consent?.binding || binding.binding !== await getKnowledgeMapBackgroundConsent(ctx.db, projectId)) {
-            throw new DOMException('Aborted', 'AbortError');
-          }
-        }
+      const current = await ctx.providers.resolve('chat', { projectId });
+      if (current.provider !== provider || current.model !== model || !(await canPublish(ctx.db))) {
+        throw new DOMException('Aborted', 'AbortError');
       }
+      requestSignal.throwIfAborted();
       const result = await complete(provider, {
-        model, signal, maxOutputTokens,
+        model, signal: requestSignal, maxOutputTokens,
         messages: [{ role: 'system', content: system }, { role: 'user', content: input }],
       });
       if (result.finishReason !== 'stop') throw new Error('Knowledge completion did not finish.');
@@ -287,6 +284,7 @@ async function runMapUpdate(
 ): Promise<KnowledgeMapUpdateResult | null> {
   const owner = ulid();
   const now = () => ctx.now().getTime();
+  if (background && !(await getProject(ctx.db, projectId))) return null;
   if (!(await reserveKnowledgeMap(ctx.db, projectId, owner, now()))) {
     return { status: 'error', error: { code: 'conflict', message: 'Another window owns the map update.', retryable: true } };
   }
@@ -304,8 +302,9 @@ async function runMapUpdate(
     if (!generation) return null;
     return await updateKnowledgeMap({
       db: ctx.db, projectId, engine: buildMap, signal: linked, budgets: generation.budgets,
-      ownsRun: (db) => ownsKnowledgeMap(db, projectId, owner, now()),
-      complete: (request) => { linked.throwIfAborted(); return generation.complete(request); },
+      ...(background ? { execution: { maxCompletions: 20, maxElapsedMs: 300_000 } } : {}),
+      ownsRun: async (db) => await ownsKnowledgeMap(db, projectId, owner, now()) && await generation.canPublish(db),
+      complete: generation.complete,
       ...(onProgress ? { onProgress } : {}),
     });
   } finally {
@@ -327,8 +326,8 @@ export function knowledgeFor(projectId: string) {
     incompleteBookCoverage: () => hasBookConversations(ctx.db, projectId),
     sourceMaterials: () => materialsFor(projectId).list(),
     graph: async (signal: AbortSignal) => ({
-      ...await loadVisibleGraph(ctx.db, projectId, signal, 'active', false),
-      suppressed: (await loadVisibleGraph(ctx.db, projectId, signal, 'suppressed', false)).connections,
+      ...await loadVisibleGraph(ctx.db, projectId, signal, 'active'),
+      suppressed: (await loadVisibleGraph(ctx.db, projectId, signal, 'suppressed')).connections,
     }),
     source: (ref: KnowledgeSourceRef, signal?: AbortSignal) =>
       getKnowledgeSourcePreview(ctx.db, projectId, ref, signal ? { signal } : undefined),
@@ -347,7 +346,7 @@ export function knowledgeFor(projectId: string) {
         if (!current || current.binding !== binding) throw new Error('The map model changed.');
       }
       await setKnowledgeMapBackgroundConsent(ctx.db, projectId, binding);
-      await knowledgeScheduler?.activity({ kind: 'revoked', projectId });
+      await knowledgeScheduler?.activity({ kind: 'execution-changed', projectId });
     },
     activate: async () => {
       await activateKnowledgeMap(ctx.db, projectId);
@@ -357,13 +356,7 @@ export function knowledgeFor(projectId: string) {
     status: () => knowledgeScheduler?.status(projectId),
     update: async (signal: AbortSignal, onProgress: KnowledgeMapUpdateInput['onProgress']) =>
       knowledgeScheduler?.update(projectId, signal, onProgress) ?? runMapUpdate(projectId, signal, onProgress),
-    notes: async (scope: KnowledgeScope, signal?: AbortSignal) => {
-      if (scope.kind === 'project') {
-        const sourceBased = await readSourceBasedProjectNotes(ctx.db, projectId, signal);
-        if (sourceBased) return sourceBased;
-      }
-      return getKnowledgeNotes(ctx.db, projectId, scope, signal ? { signal } : undefined);
-    },
+    notes: (signal?: AbortSignal) => readSourceBasedProjectNotes(ctx.db, projectId, signal),
     refreshNotes: (signal: AbortSignal) => {
       const refresh = async () => {
         const generation = await knowledgeGeneration(projectId, signal);

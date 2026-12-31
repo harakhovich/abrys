@@ -63,7 +63,6 @@ function makeCard(input: {
   description?: string;
   aliases?: readonly string[];
   discussions: ReadonlyArray<{ summary: string; sources: readonly KnowledgeSourceRef[] }>;
-  summarySources?: readonly KnowledgeSourceRef[];
 }): KnowledgeCard {
   const revision = input.revision ?? 1;
   return {
@@ -77,16 +76,6 @@ function makeCard(input: {
       sources: [...discussion.sources],
     })),
     revision,
-    ...(input.summarySources
-      ? {
-          summary: {
-            markdown: `# ${input.id}`,
-            openQuestions: [],
-            generatedFromRevision: revision,
-            sources: [...input.summarySources],
-          },
-        }
-      : {}),
   };
 }
 
@@ -150,7 +139,6 @@ test('an edited source removes discussions once, keeps stale publications, and r
         { summary: 'Old plus current.', sources: [old1, cur] },
         { summary: 'Old only.', sources: [old2] },
       ],
-      summarySources: [old1],
     }));
     await writeKnowledgeCard(tx, project.id, makeCard({
       id: 'card-b',
@@ -201,7 +189,6 @@ test('an edited source removes discussions once, keeps stale publications, and r
   const cardA = await getKnowledgeCard(db, project.id, 'card-a');
   expect(cardA?.discussions).toEqual([]);
   expect(cardA?.revision).toBe(4);
-  expect(cardA?.summary?.markdown).toBe('# card-a');
   expect((await getKnowledgeCard(db, project.id, 'card-b'))?.revision).toBe(2);
   expect(await getKnowledgeConnection(db, project.id, 'edge-1')).toBeNull();
   expect(await getKnowledgeConnection(db, project.id, 'edge-2')).not.toBeNull();
@@ -244,7 +231,6 @@ test('a deleted source removes its card, reparenting children and purging only a
     await writeKnowledgeCard(tx, project.id, makeCard({
       id: 'parent', revision: 2,
       discussions: [{ summary: 'Gone.', sources: [gone] }],
-      summarySources: [gone],
     }));
     await writeKnowledgeCard(tx, project.id, makeCard({
       id: 'child', parentId: 'parent', revision: 1,
@@ -260,9 +246,6 @@ test('a deleted source removes its card, reparenting children and purging only a
     await writeKnowledgeNote(tx, project.id, makeNote({ kind: 'project' }, [
       { id: 's-gone', title: 'Gone', markdown: 'Gone text.', cards: { parent: 2 }, connections: {}, citations: { c: gone } },
       { id: 's-keep', title: 'Keep', markdown: 'Keep text.', cards: { independent: 1 }, connections: {}, citations: { c: keep } },
-    ]));
-    await writeKnowledgeNote(tx, project.id, makeNote({ kind: 'card', cardId: 'parent' }, [
-      { id: 's-card', title: 'Card', markdown: 'Card text.', cards: { parent: 2 }, connections: {}, citations: { c: gone } },
     ]));
     await writeKnowledgeStreamCheckpoint(tx, project.id, threadId, {
       revision: 1,
@@ -284,11 +267,6 @@ test('a deleted source removes its card, reparenting children and purging only a
   const note = await getKnowledgeNote(db, project.id, { kind: 'project' });
   expect(note?.revision).toBe(2);
   expect(note?.sections.map((section) => section.id)).toEqual(['s-keep']);
-  const orphanRows = await db.select<{ n: number }>(
-    "SELECT count(*) AS n FROM knowledge_notes WHERE project_id = $1 AND scope_key = 'card/parent'",
-    [project.id],
-  );
-  expect(orphanRows[0]?.n).toBe(0);
   expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({
     revision: 2,
     sourceVersions: { keep: keep.kind === 'message' ? keep.version : '' },
@@ -380,7 +358,6 @@ test('a deleted discussion removes the whole card and requeues its surviving sou
         { summary: 'Deleted.', sources: [gone] },
         { summary: 'Surviving.', sources: [survivor] },
       ],
-      summarySources: [gone],
     }));
     await writeKnowledgeCard(tx, project.id, makeCard({
       id: 'child', parentId: 'affected', revision: 1,
@@ -397,9 +374,6 @@ test('a deleted discussion removes the whole card and requeues its surviving sou
     await writeKnowledgeNote(tx, project.id, makeNote({ kind: 'project' }, [
       { id: 's-affected', title: 'Affected', markdown: 'Affected text.', cards: { affected: 2 }, connections: { edge: 1 }, citations: { c: gone } },
       { id: 's-independent', title: 'Independent', markdown: 'Independent text.', cards: { independent: 3 }, connections: {}, citations: { c: independentRef } },
-    ]));
-    await writeKnowledgeNote(tx, project.id, makeNote({ kind: 'card', cardId: 'affected' }, [
-      { id: 's-card', title: 'Card', markdown: 'Card text.', cards: { affected: 2 }, connections: {}, citations: { c: gone } },
     ]));
     await writeKnowledgeStreamCheckpoint(tx, project.id, first.threadId, {
       revision: 1,
@@ -434,7 +408,6 @@ test('a deleted discussion removes the whole card and requeues its surviving sou
   const note = await getKnowledgeNote(db, project.id, { kind: 'project' });
   expect(note?.revision).toBe(2);
   expect(note?.sections.map((section) => section.id)).toEqual(['s-independent']);
-  expect(await getKnowledgeNote(db, project.id, { kind: 'card', cardId: 'affected' })).toBeNull();
   expect(await getKnowledgeStreamCheckpoint(db, project.id, first.threadId)).toEqual({
     revision: 2,
     sourceVersions: {
@@ -460,7 +433,6 @@ test('a clean project and a valid partial checkpoint change nothing', async () =
     await writeKnowledgeCard(tx, project.id, makeCard({
       id: 'card', revision: 2,
       discussions: [{ summary: 'Clean.', sources: [q] }],
-      summarySources: [q],
     }));
     await writeKnowledgeNote(tx, project.id, makeNote({ kind: 'project' }, [
       { id: 's', title: 'Clean', markdown: 'Clean text.', cards: { card: 2 }, connections: {}, citations: { c: q } },
@@ -481,39 +453,6 @@ test('a clean project and a valid partial checkpoint change nothing', async () =
   expect((await getKnowledgeCard(db, project.id, 'card'))?.revision).toBe(2);
   expect((await getKnowledgeNote(db, project.id, { kind: 'project' }))?.revision).toBe(1);
   expect((await getKnowledgeStreamCheckpoint(db, project.id, threadId)).revision).toBe(4);
-});
-
-test('a lost summary source clears only the summary when the discussion stays current', async () => {
-  const db = await testDb();
-  const ctx = testCtx(db);
-  const project = await createProject(ctx, { title: 'Summary' });
-  const { threadId } = await setupChat(db, project.id);
-  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Current.' });
-  await addMessage(db, { id: 'gone', threadId, parentId: 'q', role: 'assistant', content: 'Gone.' });
-  const q = await refFor(db, project.id, 'q');
-  const gone = await refFor(db, project.id, 'gone');
-  await seed(db, project.id, async (tx) => {
-    await writeKnowledgeCard(tx, project.id, makeCard({
-      id: 'card', revision: 1,
-      discussions: [{ summary: 'Current.', sources: [q] }],
-      summarySources: [gone],
-    }));
-    await writeKnowledgeStreamCheckpoint(tx, project.id, threadId, {
-      revision: 1,
-      sourceVersions: { q: q.kind === 'message' ? q.version : '', gone: gone.kind === 'message' ? gone.version : '' },
-    });
-  });
-
-  await updateMessage(db, 'gone', { deletedAt: NOW });
-  expect((await reconcileKnowledgeProject({ db, projectId: project.id })).graphChanged).toBe(true);
-  const card = await getKnowledgeCard(db, project.id, 'card');
-  expect(card?.revision).toBe(2);
-  expect(card?.discussions).toHaveLength(1);
-  expect(card?.summary).toBeUndefined();
-  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({
-    revision: 2,
-    sourceVersions: { q: q.kind === 'message' ? q.version : '' },
-  });
 });
 
 test('stored streams outside current enumeration are pruned without a graph change', async () => {

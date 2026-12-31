@@ -50,16 +50,6 @@ function card(
     aliases: [],
     discussions: [{ summary: `${id} discussion.`, sources: [...sources] }],
     revision,
-    ...(options.summary
-      ? {
-          summary: {
-            markdown: `# ${id}`,
-            openQuestions: [],
-            generatedFromRevision: revision,
-            sources: [...sources],
-          },
-        }
-      : {}),
   };
 }
 
@@ -138,10 +128,6 @@ test('an edited old message behind progress is stale, not purged', () => {
   expect(result.cardsNeedingRevision).toEqual([
     { cardId: 'card-a', reasons: ['source-superseded'] },
   ]);
-  expect(result.staleSummaries).toEqual([
-    { cardId: 'card-a', reasons: ['discussion-superseded', 'summary-source-superseded'] },
-  ]);
-  expect(result.purgedSummaries).toEqual([]);
   expect(result.staleSections).toEqual([
     {
       scope: { kind: 'project' },
@@ -172,14 +158,13 @@ test('a regenerated assistant is superseded and invalidates its connection only'
     { connectionId: 'edge-1', reasons: ['source-superseded'], refs: [oldAssistant] },
   ]);
   expect(result.cardsNeedingRevision).toEqual([]);
-  expect(result.staleSummaries).toEqual([]);
   expect(result.staleSections).toEqual([
     { scope: { kind: 'project' }, sectionId: 's1', reasons: ['connection-superseded'], refs: [] },
   ]);
   expect(result.purgedSections).toEqual([]);
 });
 
-test('a deleted source purges its summary and section', () => {
+test('a deleted source purges its section', () => {
   const deletedRef = messageRef('gone', 'v1');
   const result = plan({
     cards: [card('card-a', [deletedRef], { summary: true })],
@@ -190,10 +175,6 @@ test('a deleted source purges its summary and section', () => {
 
   expect(result.invalidatedDiscussions).toEqual([
     { cardId: 'card-a', discussionIndex: 0, reasons: ['source-unavailable'], refs: [deletedRef] },
-  ]);
-  expect(result.staleSummaries).toEqual([]);
-  expect(result.purgedSummaries).toEqual([
-    { cardId: 'card-a', reasons: ['discussion-unavailable', 'summary-source-unavailable'] },
   ]);
   expect(result.staleSections).toEqual([]);
   expect(result.purgedSections).toEqual([
@@ -215,9 +196,7 @@ test('a moved source is unavailable and purges published content', () => {
     classifiedRefs: [classified(movedRef, 'unavailable', 'missing')],
   });
 
-  expect(result.purgedSummaries.map((entry) => entry.cardId)).toEqual(['card-a']);
   expect(result.purgedSections.map((entry) => entry.sectionId)).toEqual(['s1']);
-  expect(result.staleSummaries).toEqual([]);
   expect(result.staleSections).toEqual([]);
 });
 
@@ -239,8 +218,6 @@ test('ordinary append and unrelated streams invalidate nothing', () => {
     invalidatedDiscussions: [],
     invalidatedConnections: [],
     cardsNeedingRevision: [],
-    staleSummaries: [],
-    purgedSummaries: [],
     staleSections: [],
     purgedSections: [],
     appendOnlyStreamKeys: ['thread-1', 'thread-3'],
@@ -272,7 +249,6 @@ test('material refs use only the caller classification map', () => {
 
   const unclassified = plan(base);
   expect(unclassified.invalidatedDiscussions[0]?.reasons).toEqual(['source-unclassified']);
-  expect(unclassified.purgedSummaries.map((entry) => entry.cardId)).toEqual(['card-a']);
   expect(unclassified.purgedSections.map((entry) => entry.sectionId)).toEqual(['s1']);
 
   const superseded = plan({
@@ -281,9 +257,7 @@ test('material refs use only the caller classification map', () => {
       [knowledgeSourceRefKey(passage)]: { status: 'superseded', reason: 'version-changed' },
     },
   });
-  expect(superseded.staleSummaries.map((entry) => entry.cardId)).toEqual(['card-a']);
   expect(superseded.staleSections.map((entry) => entry.sectionId)).toEqual(['s1']);
-  expect(superseded.purgedSummaries).toEqual([]);
   expect(superseded.purgedSections).toEqual([]);
 
   const current = plan({
@@ -293,7 +267,6 @@ test('material refs use only the caller classification map', () => {
     },
   });
   expect(current.invalidatedDiscussions).toEqual([]);
-  expect(current.staleSummaries).toEqual([]);
 
   const unavailable = plan({
     ...base,
@@ -301,7 +274,7 @@ test('material refs use only the caller classification map', () => {
       [knowledgeSourceRefKey(passage)]: { status: 'unavailable', reason: 'missing' },
     },
   });
-  expect(unavailable.purgedSummaries.map((entry) => entry.cardId)).toEqual(['card-a']);
+  expect(unavailable.purgedSections.map(({ sectionId }) => sectionId)).toEqual(['s1']);
 });
 
 test('an unclassified message ref is conservative and a section with a missing dependency is purged', () => {
@@ -365,8 +338,6 @@ test('empty input returns an empty plan and frozen inputs are not mutated', () =
     invalidatedDiscussions: [],
     invalidatedConnections: [],
     cardsNeedingRevision: [],
-    staleSummaries: [],
-    purgedSummaries: [],
     staleSections: [],
     purgedSections: [],
     appendOnlyStreamKeys: [],
@@ -390,7 +361,6 @@ test('empty input returns an empty plan and frozen inputs are not mutated', () =
     }
   };
   deepFreeze(input);
-  const result = buildKnowledgeReconcilePlan(input);
-  expect(result.staleSummaries.map((entry) => entry.cardId)).toEqual(['card-a']);
+  buildKnowledgeReconcilePlan(input);
   expect(JSON.stringify(input)).toBe(before);
 });

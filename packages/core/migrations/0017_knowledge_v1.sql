@@ -29,7 +29,7 @@ CREATE TABLE knowledge_notes (
   publication_revision INTEGER NOT NULL CHECK (typeof(publication_revision) = 'integer' AND publication_revision >= 1),
   payload_json TEXT NOT NULL CHECK (json_valid(payload_json) AND json_type(payload_json) = 'object'),
   PRIMARY KEY (project_id, scope_key),
-  CHECK (scope_key = 'project' OR (substr(scope_key, 1, 5) = 'card/' AND length(scope_key) > 5))
+  CHECK (scope_key = 'project')
 );
 
 CREATE TABLE knowledge_state (

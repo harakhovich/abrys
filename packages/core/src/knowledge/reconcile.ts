@@ -60,9 +60,6 @@ export type KnowledgeInvalidationReason =
   | 'connection-superseded'
   | 'connection-unavailable'
   | 'dependency-missing'
-  | 'summary-source-superseded'
-  | 'summary-source-unavailable'
-  | 'summary-source-unclassified'
   | 'discussion-superseded'
   | 'discussion-unavailable';
 
@@ -84,11 +81,6 @@ export type KnowledgeCardRevisionEntry = Readonly<{
   reasons: readonly KnowledgeInvalidationReason[];
 }>;
 
-export type KnowledgeSummaryEntry = Readonly<{
-  cardId: string;
-  reasons: readonly KnowledgeInvalidationReason[];
-}>;
-
 export type KnowledgeSectionEntry = Readonly<{
   scope: KnowledgeScope;
   sectionId: string;
@@ -100,8 +92,6 @@ export type KnowledgeReconcilePlan = Readonly<{
   invalidatedDiscussions: readonly KnowledgeInvalidatedDiscussion[];
   invalidatedConnections: readonly KnowledgeInvalidatedConnection[];
   cardsNeedingRevision: readonly KnowledgeCardRevisionEntry[];
-  staleSummaries: readonly KnowledgeSummaryEntry[];
-  purgedSummaries: readonly KnowledgeSummaryEntry[];
   staleSections: readonly KnowledgeSectionEntry[];
   purgedSections: readonly KnowledgeSectionEntry[];
   appendOnlyStreamKeys: readonly string[];
@@ -121,7 +111,7 @@ function statusRank(status: PlanClassification['status']): number {
 }
 
 function reasonFor(
-  prefix: 'source' | 'citation' | 'summary-source',
+  prefix: 'source' | 'citation',
   classification: PlanClassification,
 ): KnowledgeInvalidationReason {
   if (classification.status === 'superseded') {
@@ -300,27 +290,6 @@ export function buildKnowledgeReconcilePlan(
     connectionState.set(connection.id, { superseded, unavailable });
   }
 
-  const staleSummaries: KnowledgeSummaryEntry[] = [];
-  const purgedSummaries: KnowledgeSummaryEntry[] = [];
-  for (const card of cards) {
-    if (!card.summary) continue;
-    const state = cardState.get(card.id) ?? { superseded: false, unavailable: false };
-    const reasons: KnowledgeInvalidationReason[] = [];
-    let purged = state.unavailable;
-    let stale = state.superseded;
-    if (state.unavailable) addReason(reasons, 'discussion-unavailable');
-    if (state.superseded) addReason(reasons, 'discussion-superseded');
-    for (const ref of card.summary.sources) {
-      const classification = classify(ref);
-      if (classification.status === 'current') continue;
-      addReason(reasons, reasonFor('summary-source', classification));
-      if (classification.status === 'superseded') stale = true;
-      else purged = true;
-    }
-    if (purged) purgedSummaries.push({ cardId: card.id, reasons });
-    else if (stale) staleSummaries.push({ cardId: card.id, reasons });
-  }
-
   const staleSections: KnowledgeSectionEntry[] = [];
   const purgedSections: KnowledgeSectionEntry[] = [];
   for (const note of notes) {
@@ -405,8 +374,6 @@ export function buildKnowledgeReconcilePlan(
     invalidatedDiscussions,
     invalidatedConnections,
     cardsNeedingRevision,
-    staleSummaries,
-    purgedSummaries,
     staleSections,
     purgedSections,
     appendOnlyStreamKeys,
