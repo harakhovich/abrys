@@ -15,6 +15,10 @@ export async function activateKnowledgeMap(db: SqlDriver, projectId: string): Pr
 }
 
 export async function listActivatedKnowledgeMaps(db: SqlDriver): Promise<readonly string[]> {
+  const [store] = await db.select<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_state'",
+  );
+  if (!store) return [];
   const rows = await db.select<{ project_id: string }>(
     'SELECT project_id FROM knowledge_state WHERE state_key = $1 ORDER BY project_id',
     [activation],
