@@ -33,6 +33,7 @@ export interface CoreCtx {
    * never imports a learning engine.
    */
   onKnowledgeActivity?: (activity: KnowledgeActivity) => Promise<void>;
+  knowledgeChatContextEnabled?: () => Promise<boolean>;
   buildKnowledgeChatContext?: KnowledgeBuildChatContextFunction;
   extractPdf?: (bytes: Uint8Array, signal?: AbortSignal) => Promise<import('./materials/parse').PdfExtraction>;
   webSearch?: import('./web/search').WebSearch;

@@ -14,6 +14,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sourcesForMessage, materialsFor, reader } from '../../app';
+import { useKnowledgeFeatures } from '../../hooks/useKnowledgeFeatures';
 import { useSession } from '../../session';
 import { Button } from '../ui/button';
 import { BookPanel } from './BookPanel';
@@ -32,6 +33,8 @@ type Route = BookId & DocumentSearch & { visible: boolean };
 export function ReaderPage(route: Route) {
   const { projectId, materialId, source, marker } = route;
   const { t } = useSession();
+  const knowledge = useKnowledgeFeatures();
+  const knowledgeEnabled = Boolean(knowledge.data?.map || knowledge.data?.notes);
   const api = useMemo(() => reader(projectId, materialId), [projectId, materialId]);
   const book = useQuery({
     queryKey: ['reader', projectId, materialId],
@@ -49,7 +52,7 @@ export function ReaderPage(route: Route) {
   const { knowledgePage, knowledgeStart, knowledgeEnd, knowledgeVersion } = route;
   const passage = useQuery({
     queryKey: ['knowledge', projectId, 'passage', materialId, knowledgePage, knowledgeStart, knowledgeEnd, knowledgeVersion],
-    enabled: knowledgeVersion !== undefined,
+    enabled: knowledgeEnabled && knowledgeVersion !== undefined,
     queryFn: async ({ signal }) => {
       if (knowledgePage === undefined || knowledgeStart === undefined || knowledgeEnd === undefined || knowledgeVersion === undefined) return null;
       const preview = await knowledgeFor(projectId).source({
@@ -63,10 +66,10 @@ export function ReaderPage(route: Route) {
       return { page: knowledgePage, excerpt: preview.text, focus, available: true };
     },
   });
-  const citation = passage.data ?? link.data?.find(
+  const citation = (knowledgeEnabled ? passage.data : undefined) ?? link.data?.find(
     (row) => row.marker === marker && row.materialId === materialId && row.projectId === projectId,
   );
-  if (book.isPending || threads.isPending || (source && link.isPending) || (knowledgeVersion && passage.isPending)) return <p>{t('project.loading')}</p>;
+  if (book.isPending || threads.isPending || (source && link.isPending) || (knowledgeVersion && (knowledge.isPending || (knowledgeEnabled && passage.isPending)))) return <p>{t('project.loading')}</p>;
   const unavailable = !book.data || ((source || knowledgeVersion) && !citation?.available);
   return (
     <Reader
@@ -76,6 +79,7 @@ export function ReaderPage(route: Route) {
       threads={threads.data ?? []}
       book={unavailable ? undefined : book.data}
       citation={citation}
+      knowledgeEnabled={knowledgeEnabled}
     />
   );
 }
@@ -86,7 +90,9 @@ function Reader({
   threads,
   book,
   citation,
+  knowledgeEnabled,
 }: {
+  knowledgeEnabled: boolean;
   api: Reader;
   route: Route;
   threads: Discussion[];
@@ -218,7 +224,7 @@ function Reader({
     <div className="workspace book-workspace">
       <section className="chat book-reader">
         {book && <header className="topbar">
-            {!source && !knowledgeVersion && <KnowledgeMaterialControls
+            {knowledgeEnabled && !source && !knowledgeVersion && <KnowledgeMaterialControls
               projectId={projectId} materialId={materialId} selection={panel?.selection}
             />}
             {threads.length > 0 &&

@@ -92,6 +92,7 @@ export async function loadKnowledgeChatContext(
   const projectId = input.projectId;
   try {
     throwIfAborted(signal);
+    if (ctx.knowledgeChatContextEnabled && !(await ctx.knowledgeChatContextEnabled())) return null;
     const stored = await getKnowledgeChatOrigin(ctx.db, chatId, { signal });
     if (stored.status !== 'available') return null;
     const chat = await getChat(ctx.db, chatId);

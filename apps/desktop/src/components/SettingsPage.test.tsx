@@ -44,7 +44,7 @@ vi.mock('../app', () => {
     execute: (...args: Parameters<typeof dbExecute>) => dbExecute(...args),
     transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(db),
   };
-  return { ctx: { db, providers: { reload: () => providersReload() } }, configureEmbeddingModel: (...args: unknown[]) => configureEmbedding(...args), checkEmbeddingModel: (...args: unknown[]) => checkEmbedding(...args), saveProfileName: (name: string) => saveProfileName(name), resetLocalProfile: vi.fn(), isMockMode: false };
+  return { ctx: { db, providers: { reload: () => providersReload() } }, configureEmbeddingModel: (...args: unknown[]) => configureEmbedding(...args), checkEmbeddingModel: (...args: unknown[]) => checkEmbedding(...args), saveProfileName: (name: string) => saveProfileName(name), resetLocalProfile: vi.fn(), readKnowledgeFeatures: async () => ({ map: false, notes: false }), saveKnowledgeFeature: vi.fn(), isMockMode: false };
 });
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => undefined),

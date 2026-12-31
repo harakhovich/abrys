@@ -1,9 +1,22 @@
 import { expect, test } from '@playwright/test';
 import { AbrysApp } from '../pages/abrys';
 
+async function enableKnowledge(app: AbrysApp) {
+  await app.settings.open('profile');
+  const map = app.page.getByTestId('profile-knowledge-map');
+  await map.click();
+  await expect(map).toBeChecked();
+  const notes = app.page.getByTestId('profile-knowledge-notes');
+  await notes.click();
+  await expect(notes).toBeChecked();
+  await expect(notes).toBeEnabled();
+  await app.settings.backToChat();
+}
+
 test('build a project map and publish notes from a saved conversation', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();
+  await enableKnowledge(app);
   await page.getByTestId('new-project').click();
   await page.getByTestId('project-name').fill('Interview');
   await page.getByTestId('project-submit').click();
@@ -82,6 +95,7 @@ test('build a project map and publish notes from a saved conversation', async ({
 test('Project Notes generate from sources even when the map cannot load', async ({ page }) => {
   const app = new AbrysApp(page);
   await app.startPractice();
+  await enableKnowledge(app);
   await app.createProject('Independent Notes');
   const projectId = new URL(page.url()).pathname.split('/').at(-1);
   if (!projectId) throw new Error('Expected the project route.');
@@ -103,4 +117,43 @@ test('Project Notes generate from sources even when the map cannot load', async 
   await notes.getByRole('button', { name: 'Generate notes' }).click();
   await expect(notes).toContainText('The exact approved answer is to check the release checklist.');
   await expect(page.getByTestId('knowledge-notes-refresh')).toHaveCount(0);
+});
+
+test('profile switches independently enable Map and Notes', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await app.createProject('Knowledge preferences');
+  const projectUrl = page.url();
+  const mapTab = page.getByTestId('project-tab-map');
+  const notesTab = page.getByTestId('project-tab-notes');
+  await expect(mapTab).toHaveCount(0);
+  await expect(notesTab).toHaveCount(0);
+  await page.goto(`${projectUrl}/map`);
+  await expect(page).toHaveURL(projectUrl);
+
+  await app.settings.open('profile');
+  const map = page.getByTestId('profile-knowledge-map');
+  const notes = page.getByTestId('profile-knowledge-notes');
+  await expect(map).not.toBeChecked();
+  await expect(notes).not.toBeChecked();
+  await notes.click();
+  await expect(notes).toBeChecked();
+  await expect(notes).toBeEnabled();
+  await page.goto(projectUrl);
+  await expect(notesTab).toBeVisible();
+  await expect(mapTab).toHaveCount(0);
+  await page.reload();
+  await expect(notesTab).toBeVisible();
+
+  await app.settings.open('profile');
+  await notes.click();
+  await expect(notes).not.toBeChecked();
+  await map.click();
+  await expect(map).toBeChecked();
+  await expect(map).toBeEnabled();
+  await page.goto(projectUrl);
+  await expect(mapTab).toBeVisible();
+  await expect(notesTab).toHaveCount(0);
+  await page.goto(`${projectUrl}/notes`);
+  await expect(page).toHaveURL(projectUrl);
 });

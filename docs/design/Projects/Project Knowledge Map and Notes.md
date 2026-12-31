@@ -2,7 +2,7 @@
 
 The [V1 plan](../../roadmap/Knowledge%20Map%20and%20Notes%20V1.md) records the product decisions and the implementation sequence.
 
-The project shows Chats, Materials, Map, and Notes in one tab row. The header shows the project title above the tabs. The tab row has the project options menu.
+The project shows Chats and Materials in one tab row. Map and Notes each have an opt-in switch in Settings → Profile. An enabled feature adds its tab. Disabling a feature keeps its saved data. The header shows the project title above the tabs. The tab row has the project options menu.
 Map and Notes also show Search and Update in that row. Search expands toward the tabs.
 Map results select and center the item. Notes results scroll to the matching passage.
 Use this menu to open Context or Memory, rename the project, or delete it.
