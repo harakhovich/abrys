@@ -40,7 +40,6 @@ export type KnowledgeStreamCheckpoint = Readonly<{
 const GRAPH_STATE_KEY = 'graph';
 const STREAM_STATE_PREFIX = 'stream/';
 const MATERIAL_SCOPE_STATE_PREFIX = 'material-scope/';
-const NOTE_EVIDENCE_STATE_PREFIX = 'evidence/note/';
 
 const nonEmpty = z.string().min(1);
 const text = z.string();
@@ -231,16 +230,6 @@ const evidenceEntrySchema = z
   .strict();
 
 const graphEvidencePayloadSchema = evidenceEntrySchema
-  .extend({ schemaVersion: z.literal(1) })
-  .strict();
-
-const noteEvidenceContentSchema = z
-  .object({
-    sections: safeRecord(evidenceEntrySchema),
-  })
-  .strict();
-
-const noteEvidencePayloadSchema = noteEvidenceContentSchema
   .extend({ schemaVersion: z.literal(1) })
   .strict();
 
@@ -514,14 +503,6 @@ export async function setKnowledgeConnectionSuppressed(
   });
 }
 
-export async function listKnowledgeNotes(db: SqlDriver, projectId: string): Promise<readonly KnowledgeNote[]> {
-  const rows = await db.select<NoteRow>(
-    'SELECT scope_key, publication_revision, payload_json FROM knowledge_notes WHERE project_id = $1 AND scope_key = $2',
-    [projectId, 'project'],
-  );
-  return rows.map((row) => decodeNoteRow(row, { kind: 'project' }));
-}
-
 export type KnowledgeStoredStreamCheckpoint = Readonly<{
   streamKey: string;
   revision: number;
@@ -558,13 +539,6 @@ export async function deleteKnowledgeCard(tx: SqlDriver, projectId: string, id: 
 
 export async function deleteKnowledgeConnection(tx: SqlDriver, projectId: string, id: string): Promise<void> {
   await tx.execute('DELETE FROM knowledge_connections WHERE project_id = $1 AND id = $2', [projectId, id]);
-}
-
-export async function deleteKnowledgeNote(tx: SqlDriver, projectId: string, scope: KnowledgeScope): Promise<void> {
-  await tx.execute(
-    'DELETE FROM knowledge_notes WHERE project_id = $1 AND scope_key = $2',
-    [projectId, scopeKey(scope)],
-  );
 }
 
 export async function getKnowledgeGraphState(db: SqlDriver, projectId: string): Promise<KnowledgeGraphState> {
@@ -796,24 +770,6 @@ export type KnowledgeEvidenceEntry = Readonly<{
 }>;
 
 
-export type KnowledgeNoteEvidence = Readonly<{
-  revision: number;
-  sections: Readonly<Record<string, KnowledgeEvidenceEntry>>;
-}>;
-
-function noteEvidenceStateKey(scope: KnowledgeScope): string {
-  return `${NOTE_EVIDENCE_STATE_PREFIX}${scopeKey(scope)}`;
-}
-
-function assertEvidenceRefsUnique(entry: KnowledgeEvidenceEntry, message: string): void {
-  const seen = new Set<string>();
-  for (const ref of entry.refs) {
-    const key = knowledgeSourceRefKey(ref);
-    if (seen.has(key)) throw new Error(message);
-    seen.add(key);
-  }
-}
-
 async function nextEvidenceRevision(tx: SqlDriver, projectId: string, key: string): Promise<number> {
   const rows = await tx.select<StateRow>(
     'SELECT revision, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
@@ -838,45 +794,6 @@ async function upsertEvidenceState(
        payload_json = excluded.payload_json
      WHERE project_id = $5 AND state_key = $6`,
     [projectId, key, nextRevision, payload, projectId, key],
-  );
-}
-
-export async function getKnowledgeNoteEvidence(
-  db: SqlDriver,
-  projectId: string,
-  scope: KnowledgeScope,
-): Promise<KnowledgeNoteEvidence | null> {
-  const rows = await db.select<StateRow>(
-    'SELECT revision, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
-    [projectId, noteEvidenceStateKey(scope)],
-  );
-  const row = rows[0];
-  if (!row) return null;
-  const { schemaVersion: _schemaVersion, ...content } = parsePayload(row.payload_json, noteEvidencePayloadSchema);
-  return { revision: requireColumnRevision(row.revision, 1), ...content };
-}
-
-export async function writeKnowledgeNoteEvidence(
-  tx: SqlDriver,
-  projectId: string,
-  scope: KnowledgeScope,
-  evidence: Readonly<{ sections: Readonly<Record<string, KnowledgeEvidenceEntry>> }>,
-): Promise<void> {
-  const parsed = parseInput(noteEvidenceContentSchema, evidence, 'Invalid knowledge note evidence.');
-  for (const entry of Object.values(parsed.sections)) {
-    assertEvidenceRefsUnique(entry, 'Knowledge note evidence has a duplicate ref.');
-  }
-  await upsertEvidenceState(tx, projectId, noteEvidenceStateKey(scope), JSON.stringify({ schemaVersion: 1, ...parsed }));
-}
-
-export async function deleteKnowledgeNoteEvidence(
-  tx: SqlDriver,
-  projectId: string,
-  scope: KnowledgeScope,
-): Promise<void> {
-  await tx.execute(
-    'DELETE FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
-    [projectId, noteEvidenceStateKey(scope)],
   );
 }
 

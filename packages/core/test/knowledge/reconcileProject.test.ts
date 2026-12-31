@@ -217,7 +217,7 @@ test('an edited source removes discussions once, keeps stale publications, and r
   });
 });
 
-test('a deleted source removes its card, reparenting children and purging only affected note parts', async () => {
+test('a deleted source removes its card, reparenting children and preserving the independent Notes publication', async () => {
   const db = await testDb();
   const ctx = testCtx(db);
   const project = await createProject(ctx, { title: 'Deleted' });
@@ -265,8 +265,8 @@ test('a deleted source removes its card, reparenting children and purging only a
   expect((await getKnowledgeCard(db, project.id, 'independent'))?.revision).toBe(1);
   expect(await getKnowledgeConnection(db, project.id, 'edge')).toBeNull();
   const note = await getKnowledgeNote(db, project.id, { kind: 'project' });
-  expect(note?.revision).toBe(2);
-  expect(note?.sections.map((section) => section.id)).toEqual(['s-keep']);
+  expect(note?.revision).toBe(1);
+  expect(note?.sections.map((section) => section.id)).toEqual(['s-gone', 's-keep']);
   expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({
     revision: 2,
     sourceVersions: { keep: keep.kind === 'message' ? keep.version : '' },
@@ -320,7 +320,7 @@ test('a moved chat removes the whole card and requeues its current evidence', as
   expect(independent?.revision).toBe(1);
   expect(independent?.discussions.map((discussion) => discussion.summary)).toEqual(['Current.']);
   expect((await getKnowledgeNote(db, project.id, { kind: 'project' }))?.sections.map((section) => section.id))
-    .toEqual(['s-keep']);
+    .toEqual(['s-moved', 's-keep']);
   expect(await getKnowledgeStreamCheckpoint(db, project.id, first.threadId)).toEqual({ revision: 2, sourceVersions: {} });
   expect(await getKnowledgeStreamCheckpoint(db, project.id, second.threadId)).toEqual({
     revision: 8,
@@ -406,8 +406,8 @@ test('a deleted discussion removes the whole card and requeues its surviving sou
   expect(child?.discussions.map((discussion) => discussion.summary)).toEqual(['Child.']);
   expect(await getKnowledgeConnection(db, project.id, 'edge')).toBeNull();
   const note = await getKnowledgeNote(db, project.id, { kind: 'project' });
-  expect(note?.revision).toBe(2);
-  expect(note?.sections.map((section) => section.id)).toEqual(['s-independent']);
+  expect(note?.revision).toBe(1);
+  expect(note?.sections.map((section) => section.id)).toEqual(['s-affected', 's-independent']);
   expect(await getKnowledgeStreamCheckpoint(db, project.id, first.threadId)).toEqual({
     revision: 2,
     sourceVersions: {
@@ -502,8 +502,8 @@ test('a write failure rolls back the whole reconcile', async () => {
     select: <T>(sql: string, params?: never) => db.select<T>(sql, params as never),
     transaction: async (fn) => db.transaction(async (tx) => {
       const wrapped: SqlDriver = {
-        execute: (sql, params) => (sql.includes('knowledge_notes')
-          ? Promise.reject(new Error('injected note failure'))
+        execute: (sql, params) => (sql.includes('DELETE FROM knowledge_cards')
+          ? Promise.reject(new Error('injected card failure'))
           : tx.execute(sql, params)),
         select: <T>(sql: string, params?: never) => tx.select<T>(sql, params as never),
         transaction: (inner) => tx.transaction(inner),
@@ -512,7 +512,7 @@ test('a write failure rolls back the whole reconcile', async () => {
     }),
   };
 
-  await expect(reconcileKnowledgeProject({ db: failing, projectId: project.id })).rejects.toThrow('injected note failure');
+  await expect(reconcileKnowledgeProject({ db: failing, projectId: project.id })).rejects.toThrow('injected card failure');
   expect((await getKnowledgeCard(db, project.id, 'card'))?.discussions).toHaveLength(1);
   expect((await getKnowledgeNote(db, project.id, { kind: 'project' }))?.sections).toHaveLength(1);
   expect(await getKnowledgeGraphState(db, project.id)).toEqual({ revision: 1 });

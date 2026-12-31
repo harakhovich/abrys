@@ -13,27 +13,19 @@ import {
   deleteKnowledgeCard,
   deleteKnowledgeGraphEvidence,
   deleteKnowledgeConnection,
-  deleteKnowledgeNote,
-  deleteKnowledgeNoteEvidence,
   getKnowledgeGraphState,
-  getKnowledgeNoteEvidence,
   listKnowledgeCards,
   listKnowledgeConnections,
   listKnowledgeMaterialScopeStates,
-  listKnowledgeNotes,
   listKnowledgeStreamCheckpoints,
   writeKnowledgeCard,
   writeKnowledgeGraphState,
-  writeKnowledgeNote,
-  writeKnowledgeNoteEvidence,
   writeKnowledgeStreamCheckpoint,
   type KnowledgeEvidenceEntry,
 } from './storage';
 import type {
   KnowledgeCard,
   KnowledgeConnection,
-  KnowledgeNote,
-  KnowledgeScope,
   KnowledgeSourceRef,
 } from './types';
 
@@ -109,7 +101,6 @@ function isMessageRef(ref: KnowledgeSourceRef): ref is Extract<KnowledgeSourceRe
 function collectMessageRefs(
   cards: readonly KnowledgeCard[],
   connections: readonly KnowledgeConnection[],
-  notes: readonly KnowledgeNote[],
 ): KnowledgeSourceRef[] {
   const seen = new Set<string>();
   const refs: KnowledgeSourceRef[] = [];
@@ -127,9 +118,6 @@ function collectMessageRefs(
     for (const ref of connection.fromSources) add(ref);
     for (const ref of connection.toSources) add(ref);
   }
-  for (const note of notes) {
-    for (const section of note.sections) for (const ref of Object.values(section.citations)) add(ref);
-  }
   return refs;
 }
 
@@ -146,7 +134,6 @@ function isPassageRef(ref: KnowledgeSourceRef): ref is Extract<KnowledgeSourceRe
 function collectPassageRefs(
   cards: readonly KnowledgeCard[],
   connections: readonly KnowledgeConnection[],
-  notes: readonly KnowledgeNote[],
 ): KnowledgeSourceRef[] {
   const seen = new Set<string>();
   const refs: KnowledgeSourceRef[] = [];
@@ -163,9 +150,6 @@ function collectPassageRefs(
   for (const connection of connections) {
     for (const ref of connection.fromSources) add(ref);
     for (const ref of connection.toSources) add(ref);
-  }
-  for (const note of notes) {
-    for (const section of note.sections) for (const ref of Object.values(section.citations)) add(ref);
   }
   return refs;
 }
@@ -249,10 +233,6 @@ function cardDepth(card: KnowledgeCard, cardById: ReadonlyMap<string, KnowledgeC
   return depth;
 }
 
-function scopeKeyOf(scope: KnowledgeScope): string {
-  return scope.kind === 'project' ? 'project' : `card/${scope.cardId}`;
-}
-
 export async function reconcileKnowledgeProject(
   input: KnowledgeReconcileProjectInput,
 ): Promise<KnowledgeReconcileProjectResult> {
@@ -265,7 +245,6 @@ export async function reconcileKnowledgeProject(
     const graph = await getKnowledgeGraphState(tx, projectId);
     const cards = await listKnowledgeCards(tx, projectId);
     const connections = await listKnowledgeConnections(tx, projectId);
-    const notes = await listKnowledgeNotes(tx, projectId);
     const storedCheckpoints = await listKnowledgeStreamCheckpoints(tx, projectId);
     // Material streams use the material ID as the stream
     // key. Their checkpoints name authorized passage
@@ -281,11 +260,11 @@ export async function reconcileKnowledgeProject(
     ];
     throwIfAborted(signal);
 
-    const messageRefs = collectMessageRefs(cards, connections, notes);
+    const messageRefs = collectMessageRefs(cards, connections);
     const classifiedRefs = await classifyKnowledgeScopedMessageRefs(tx, projectId, messageRefs, { signal });
     throwIfAborted(signal);
     const materialClassifications = await classifyPassageRefs(
-      tx, projectId, collectPassageRefs(cards, connections, notes), signal,
+      tx, projectId, collectPassageRefs(cards, connections), signal,
     );
     throwIfAborted(signal);
     const byKey = classificationByKey(classifiedRefs);
@@ -293,59 +272,9 @@ export async function reconcileKnowledgeProject(
       byKey.set(key, classification);
     }
 
-    // Evidence lineage may name sources no citation
-    // names. Classify those refs too, then purge any
-    // summary or section whose lineage lost access.
-    const noteEvidence = new Map<string, Readonly<Record<string, KnowledgeEvidenceEntry>>>();
-    const lineageRefs: KnowledgeSourceRef[] = [];
-    const lineageSeen = new Set<string>();
-    const addLineageRef = (ref: KnowledgeSourceRef): void => {
-      const key = knowledgeSourceRefKey(ref);
-      if (lineageSeen.has(key)) return;
-      lineageSeen.add(key);
-      lineageRefs.push(ref);
-    };
-    for (const note of notes) {
-      const evidence = await getKnowledgeNoteEvidence(tx, projectId, note.scope);
-      throwIfAborted(signal);
-      if (!evidence) continue;
-      noteEvidence.set(scopeKeyOf(note.scope), evidence.sections);
-      for (const entry of Object.values(evidence.sections)) {
-        for (const ref of entry.refs) addLineageRef(ref);
-      }
-    }
-    if (lineageRefs.length > 0) {
-      const lineageClassified = await classifyKnowledgeScopedMessageRefs(
-        tx, projectId,
-        lineageRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
-        { signal },
-      );
-      const lineagePassages = await classifyPassageRefs(
-        tx, projectId,
-        lineageRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'passage' }> => ref.kind === 'passage'),
-        signal,
-      );
-      throwIfAborted(signal);
-      for (const entry of lineageClassified) byKey.set(knowledgeSourceRefKey(entry.ref), entry);
-      for (const [key, classification] of Object.entries(lineagePassages)) byKey.set(key, classification);
-    }
-    const lineagePurgedSections = new Map<string, Set<string>>();
-    for (const [scopeKey, sections] of noteEvidence) {
-      for (const [sectionId, entry] of Object.entries(sections)) {
-        if (!entry.refs.some((ref) => statusOf(ref, byKey) === 'unavailable')) continue;
-        let sectionIds = lineagePurgedSections.get(scopeKey);
-        if (!sectionIds) {
-          sectionIds = new Set<string>();
-          lineagePurgedSections.set(scopeKey, sectionIds);
-        }
-        sectionIds.add(sectionId);
-      }
-    }
-
     const plan = buildKnowledgeReconcilePlan({
       cards,
       connections,
-      notes,
       classifiedRefs,
       materialClassifications,
       checkpointChanges: [],
@@ -411,50 +340,6 @@ export async function reconcileKnowledgeProject(
       }
     }
 
-    const purgedSections = new Map<string, Set<string>>();
-    for (const entry of plan.purgedSections) {
-      const scopeKey = scopeKeyOf(entry.scope);
-      let sectionIds = purgedSections.get(scopeKey);
-      if (!sectionIds) {
-        sectionIds = new Set<string>();
-        purgedSections.set(scopeKey, sectionIds);
-      }
-      sectionIds.add(entry.sectionId);
-    }
-    for (const [scopeKey, sectionIds] of lineagePurgedSections) {
-      const existing = purgedSections.get(scopeKey);
-      if (existing) {
-        for (const sectionId of sectionIds) existing.add(sectionId);
-      } else {
-        purgedSections.set(scopeKey, new Set(sectionIds));
-      }
-    }
-    const noteDeletes: KnowledgeScope[] = [];
-    const noteWrites = new Map<string, KnowledgeNote>();
-    for (const note of notes) {
-      if (note.scope.kind === 'card' && deletedCardIds.has(note.scope.cardId)) {
-        noteDeletes.push(note.scope);
-        continue;
-      }
-      const sectionIds = purgedSections.get(scopeKeyOf(note.scope));
-      if (!sectionIds || sectionIds.size === 0) continue;
-      const remaining = note.sections.filter((section) => !sectionIds.has(section.id));
-      if (remaining.length === 0) {
-        noteDeletes.push(note.scope);
-      } else {
-        noteWrites.set(scopeKeyOf(note.scope), {
-          ...note,
-          sections: remaining,
-          revision: note.revision + 1,
-        });
-      }
-    }
-
-    // Requeue still-current evidence from removed discussions.
-    // A removed card loses its metadata too. Requeue every
-    // still-current reference from it, not only references
-    // that shared a discussion with a lost reference. A later
-    // build can then rebuild the card from current evidence.
     const requeue = new Map<string, Set<string>>();
     const materialRequeue = new Set<string>();
     const addRequeue = (ref: KnowledgeSourceRef): void => {
@@ -528,7 +413,7 @@ export async function reconcileKnowledgeProject(
     }
 
     const graphChanged = cardWrites.size > 0 || deletedCardIds.size > 0
-      || connectionDeleteIds.size > 0 || noteDeletes.length > 0 || noteWrites.size > 0;
+      || connectionDeleteIds.size > 0;
 
     for (const next of cardWrites.values()) {
       await writeKnowledgeCard(tx, projectId, next);
@@ -544,40 +429,6 @@ export async function reconcileKnowledgeProject(
       await deleteKnowledgeCard(tx, projectId, card.id);
       await deleteKnowledgeGraphEvidence(tx, projectId, 'card', card.id);
     }
-    for (const scope of noteDeletes) {
-      await deleteKnowledgeNote(tx, projectId, scope);
-    }
-    for (const next of noteWrites.values()) {
-      await writeKnowledgeNote(tx, projectId, next);
-    }
-    // Evidence lineage follows the derived object it
-    // proves. Delete lineage for deleted cards and
-    // purged summaries. Rewrite lineage for notes with
-    // remaining sections, or delete it with the note.
-    let evidenceChanged = false;
-    const deletedScopes = new Set(noteDeletes.map((scope) => scopeKeyOf(scope)));
-    for (const note of notes) {
-      const scopeKey = scopeKeyOf(note.scope);
-      const previousSections = noteEvidence.get(scopeKey);
-      if (!previousSections) continue;
-      if (deletedScopes.has(scopeKey)) {
-        await deleteKnowledgeNoteEvidence(tx, projectId, note.scope);
-        evidenceChanged = true;
-        continue;
-      }
-      const purged = purgedSections.get(scopeKey);
-      if (!purged || purged.size === 0) continue;
-      const remaining: Record<string, KnowledgeEvidenceEntry> = {};
-      for (const [sectionId, entry] of Object.entries(previousSections)) {
-        if (!purged.has(sectionId)) remaining[sectionId] = entry;
-      }
-      if (Object.keys(remaining).length === 0) {
-        await deleteKnowledgeNoteEvidence(tx, projectId, note.scope);
-      } else {
-        await writeKnowledgeNoteEvidence(tx, projectId, note.scope, { sections: remaining });
-      }
-      evidenceChanged = true;
-    }
     const graphRevision = graphChanged ? graph.revision + 1 : graph.revision;
     if (graphChanged) {
       await writeKnowledgeGraphState(tx, projectId, { revision: graphRevision });
@@ -592,7 +443,7 @@ export async function reconcileKnowledgeProject(
     return {
       plan,
       graphRevision,
-      changed: graphChanged || checkpointWrites.length > 0 || evidenceChanged,
+      changed: graphChanged || checkpointWrites.length > 0,
       graphChanged,
       repairedStreamKeys: checkpointWrites.map((write) => write.streamKey),
     };

@@ -13,7 +13,6 @@ import {
 import type {
   KnowledgeCard,
   KnowledgeConnection,
-  KnowledgeNote,
   KnowledgeSourceRef,
 } from '../../src/knowledge/types';
 
@@ -74,22 +73,6 @@ function connection(
   };
 }
 
-function note(
-  sectionId: string,
-  cards: Record<string, number>,
-  connections: Record<string, number>,
-  citations: Record<string, KnowledgeSourceRef> = {},
-): KnowledgeNote {
-  return {
-    scope: { kind: 'project' },
-    sections: [
-      { id: sectionId, title: 'Section', markdown: 'Text.', cards, connections, citations },
-    ],
-    revision: 1,
-    generatedAt: '2026-01-01T00:00:00.000Z',
-  };
-}
-
 function checkpoint(
   streamKey: string,
   previousSourceVersions: Record<string, string>,
@@ -100,7 +83,7 @@ function checkpoint(
 
 function plan(
   input: Partial<KnowledgeReconcilePlanInput> &
-    Pick<KnowledgeReconcilePlanInput, 'cards' | 'connections' | 'notes' | 'classifiedRefs'>,
+    Pick<KnowledgeReconcilePlanInput, 'cards' | 'connections' | 'classifiedRefs'>,
 ) {
   return buildKnowledgeReconcilePlan({
     checkpointChanges: [],
@@ -114,7 +97,6 @@ test('an edited old message behind progress is stale, not purged', () => {
   const result = plan({
     cards: [card('card-a', [oldRef, currentRef], { revision: 2, summary: true })],
     connections: [],
-    notes: [note('s1', { 'card-a': 2 }, {}, { c1: oldRef })],
     classifiedRefs: [
       classified(oldRef, 'superseded', 'version-changed'),
       classified(currentRef, 'current', 'current'),
@@ -128,15 +110,6 @@ test('an edited old message behind progress is stale, not purged', () => {
   expect(result.cardsNeedingRevision).toEqual([
     { cardId: 'card-a', reasons: ['source-superseded'] },
   ]);
-  expect(result.staleSections).toEqual([
-    {
-      scope: { kind: 'project' },
-      sectionId: 's1',
-      reasons: ['citation-superseded', 'card-superseded'],
-      refs: [oldRef],
-    },
-  ]);
-  expect(result.purgedSections).toEqual([]);
   expect(result.changedStreamKeys).toEqual(['thread-1']);
 });
 
@@ -146,7 +119,6 @@ test('a regenerated assistant is superseded and invalidates its connection only'
   const result = plan({
     cards: [card('card-a', [question], { summary: true }), card('card-b', [question])],
     connections: [connection('edge-1', 'card-a', 'card-b', [oldAssistant], [question])],
-    notes: [note('s1', {}, { 'edge-1': 1 })],
     classifiedRefs: [
       classified(oldAssistant, 'superseded', 'inactive-version'),
       classified(question, 'current', 'current'),
@@ -158,46 +130,29 @@ test('a regenerated assistant is superseded and invalidates its connection only'
     { connectionId: 'edge-1', reasons: ['source-superseded'], refs: [oldAssistant] },
   ]);
   expect(result.cardsNeedingRevision).toEqual([]);
-  expect(result.staleSections).toEqual([
-    { scope: { kind: 'project' }, sectionId: 's1', reasons: ['connection-superseded'], refs: [] },
-  ]);
-  expect(result.purgedSections).toEqual([]);
 });
 
-test('a deleted source purges its section', () => {
+test('a deleted source invalidates its discussion', () => {
   const deletedRef = messageRef('gone', 'v1');
   const result = plan({
     cards: [card('card-a', [deletedRef], { summary: true })],
     connections: [],
-    notes: [note('s1', { 'card-a': 1 }, {}, { c1: deletedRef })],
     classifiedRefs: [classified(deletedRef, 'unavailable', 'deleted')],
   });
 
   expect(result.invalidatedDiscussions).toEqual([
     { cardId: 'card-a', discussionIndex: 0, reasons: ['source-unavailable'], refs: [deletedRef] },
   ]);
-  expect(result.staleSections).toEqual([]);
-  expect(result.purgedSections).toEqual([
-    {
-      scope: { kind: 'project' },
-      sectionId: 's1',
-      reasons: ['citation-unavailable', 'card-unavailable'],
-      refs: [deletedRef],
-    },
-  ]);
 });
 
-test('a moved source is unavailable and purges published content', () => {
+test('a moved source invalidates its discussion', () => {
   const movedRef = messageRef('moved', 'v1');
   const result = plan({
     cards: [card('card-a', [movedRef], { summary: true })],
     connections: [],
-    notes: [note('s1', { 'card-a': 1 }, {})],
     classifiedRefs: [classified(movedRef, 'unavailable', 'missing')],
   });
 
-  expect(result.purgedSections.map((entry) => entry.sectionId)).toEqual(['s1']);
-  expect(result.staleSections).toEqual([]);
 });
 
 test('ordinary append and unrelated streams invalidate nothing', () => {
@@ -205,7 +160,6 @@ test('ordinary append and unrelated streams invalidate nothing', () => {
   const result = plan({
     cards: [card('card-a', [currentRef], { summary: true }), card('card-b', [currentRef])],
     connections: [],
-    notes: [note('s1', { 'card-a': 1, 'card-b': 1 }, {}, { c1: currentRef })],
     classifiedRefs: [classified(currentRef, 'current', 'current')],
     checkpointChanges: [
       checkpoint('thread-1', { m1: 'v1' }, { m1: 'v1', m2: 'v1' }),
@@ -218,8 +172,6 @@ test('ordinary append and unrelated streams invalidate nothing', () => {
     invalidatedDiscussions: [],
     invalidatedConnections: [],
     cardsNeedingRevision: [],
-    staleSections: [],
-    purgedSections: [],
     appendOnlyStreamKeys: ['thread-1', 'thread-3'],
     changedStreamKeys: [],
     unchangedStreamKeys: ['thread-2'],
@@ -230,7 +182,6 @@ test('a checkpoint removal is changed even when no stored ref is affected', () =
   const result = plan({
     cards: [],
     connections: [],
-    notes: [],
     classifiedRefs: [],
     checkpointChanges: [checkpoint('thread-1', { m1: 'v1' }, {})],
   });
@@ -243,13 +194,11 @@ test('material refs use only the caller classification map', () => {
   const base = {
     cards: [card('card-a', [passage], { summary: true })],
     connections: [],
-    notes: [note('s1', { 'card-a': 1 }, {}, { c1: passage })],
     classifiedRefs: [] as readonly KnowledgeClassifiedSourceRef[],
   };
 
   const unclassified = plan(base);
   expect(unclassified.invalidatedDiscussions[0]?.reasons).toEqual(['source-unclassified']);
-  expect(unclassified.purgedSections.map((entry) => entry.sectionId)).toEqual(['s1']);
 
   const superseded = plan({
     ...base,
@@ -257,8 +206,8 @@ test('material refs use only the caller classification map', () => {
       [knowledgeSourceRefKey(passage)]: { status: 'superseded', reason: 'version-changed' },
     },
   });
-  expect(superseded.staleSections.map((entry) => entry.sectionId)).toEqual(['s1']);
-  expect(superseded.purgedSections).toEqual([]);
+  expect(superseded.invalidatedDiscussions).toHaveLength(1);
+  expect(unclassified.invalidatedDiscussions).toHaveLength(1);
 
   const current = plan({
     ...base,
@@ -274,21 +223,17 @@ test('material refs use only the caller classification map', () => {
       [knowledgeSourceRefKey(passage)]: { status: 'unavailable', reason: 'missing' },
     },
   });
-  expect(unavailable.purgedSections.map(({ sectionId }) => sectionId)).toEqual(['s1']);
+  expect(unavailable.invalidatedDiscussions).toHaveLength(1);
 });
 
-test('an unclassified message ref is conservative and a section with a missing dependency is purged', () => {
+test('an unclassified message ref is conservative', () => {
   const unknownRef = messageRef('unknown');
   const result = plan({
     cards: [card('card-a', [unknownRef])],
     connections: [],
-    notes: [note('s1', { missing: 1 }, {})],
     classifiedRefs: [],
   });
   expect(result.invalidatedDiscussions[0]?.reasons).toEqual(['source-unclassified']);
-  expect(result.purgedSections).toEqual([
-    { scope: { kind: 'project' }, sectionId: 's1', reasons: ['dependency-missing'], refs: [] },
-  ]);
 });
 
 test('duplicate classified refs use the worst status', () => {
@@ -296,7 +241,6 @@ test('duplicate classified refs use the worst status', () => {
   const result = plan({
     cards: [card('card-a', [ref])],
     connections: [],
-    notes: [],
     classifiedRefs: [
       classified(ref, 'current', 'current'),
       classified(ref, 'unavailable', 'deleted'),
@@ -305,41 +249,11 @@ test('duplicate classified refs use the worst status', () => {
   expect(result.invalidatedDiscussions[0]?.reasons).toEqual(['source-unavailable']);
 });
 
-test('a removed dependency with accessible citations is stale, not purged again', () => {
-  const currentRef = messageRef('m1');
-  const result = plan({
-    cards: [],
-    connections: [],
-    notes: [note('s1', {}, { 'removed-edge': 1 }, { c1: currentRef })],
-    classifiedRefs: [classified(currentRef, 'current', 'current')],
-  });
-  expect(result.staleSections).toEqual([
-    {
-      scope: { kind: 'project' },
-      sectionId: 's1',
-      reasons: ['dependency-missing'],
-      refs: [],
-    },
-  ]);
-  expect(result.purgedSections).toEqual([]);
-
-  const purged = plan({
-    cards: [],
-    connections: [],
-    notes: [note('s1', {}, { 'removed-edge': 1 })],
-    classifiedRefs: [],
-  });
-  expect(purged.staleSections).toEqual([]);
-  expect(purged.purgedSections.map((entry) => entry.sectionId)).toEqual(['s1']);
-});
-
 test('empty input returns an empty plan and frozen inputs are not mutated', () => {
-  expect(plan({ cards: [], connections: [], notes: [], classifiedRefs: [] })).toEqual({
+  expect(plan({ cards: [], connections: [], classifiedRefs: [] })).toEqual({
     invalidatedDiscussions: [],
     invalidatedConnections: [],
     cardsNeedingRevision: [],
-    staleSections: [],
-    purgedSections: [],
     appendOnlyStreamKeys: [],
     changedStreamKeys: [],
     unchangedStreamKeys: [],
@@ -349,7 +263,6 @@ test('empty input returns an empty plan and frozen inputs are not mutated', () =
   const input = {
     cards: [card('card-a', [ref], { summary: true })],
     connections: [],
-    notes: [note('s1', { 'card-a': 1 }, {})],
     classifiedRefs: [classified(ref, 'superseded', 'version-changed')],
     checkpointChanges: [checkpoint('thread-1', { m1: 'v1' }, { m1: 'v2' })],
   };

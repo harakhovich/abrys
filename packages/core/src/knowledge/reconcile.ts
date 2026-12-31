@@ -6,8 +6,6 @@ import {
 import type {
   KnowledgeCard,
   KnowledgeConnection,
-  KnowledgeNote,
-  KnowledgeScope,
   KnowledgeSourceRef,
 } from './types';
 
@@ -42,7 +40,6 @@ export type KnowledgeStreamCheckpointChange = Readonly<{
 export type KnowledgeReconcilePlanInput = Readonly<{
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
-  notes: readonly KnowledgeNote[];
   classifiedRefs: readonly KnowledgeClassifiedSourceRef[];
   materialClassifications?: Readonly<Record<string, KnowledgeSourceClassification>>;
   checkpointChanges: readonly KnowledgeStreamCheckpointChange[];
@@ -51,17 +48,7 @@ export type KnowledgeReconcilePlanInput = Readonly<{
 export type KnowledgeInvalidationReason =
   | 'source-superseded'
   | 'source-unavailable'
-  | 'source-unclassified'
-  | 'citation-superseded'
-  | 'citation-unavailable'
-  | 'citation-unclassified'
-  | 'card-superseded'
-  | 'card-unavailable'
-  | 'connection-superseded'
-  | 'connection-unavailable'
-  | 'dependency-missing'
-  | 'discussion-superseded'
-  | 'discussion-unavailable';
+  | 'source-unclassified';
 
 export type KnowledgeInvalidatedDiscussion = Readonly<{
   cardId: string;
@@ -81,19 +68,10 @@ export type KnowledgeCardRevisionEntry = Readonly<{
   reasons: readonly KnowledgeInvalidationReason[];
 }>;
 
-export type KnowledgeSectionEntry = Readonly<{
-  scope: KnowledgeScope;
-  sectionId: string;
-  reasons: readonly KnowledgeInvalidationReason[];
-  refs: readonly KnowledgeSourceRef[];
-}>;
-
 export type KnowledgeReconcilePlan = Readonly<{
   invalidatedDiscussions: readonly KnowledgeInvalidatedDiscussion[];
   invalidatedConnections: readonly KnowledgeInvalidatedConnection[];
   cardsNeedingRevision: readonly KnowledgeCardRevisionEntry[];
-  staleSections: readonly KnowledgeSectionEntry[];
-  purgedSections: readonly KnowledgeSectionEntry[];
   appendOnlyStreamKeys: readonly string[];
   changedStreamKeys: readonly string[];
   unchangedStreamKeys: readonly string[];
@@ -111,7 +89,7 @@ function statusRank(status: PlanClassification['status']): number {
 }
 
 function reasonFor(
-  prefix: 'source' | 'citation',
+  prefix: 'source',
   classification: PlanClassification,
 ): KnowledgeInvalidationReason {
   if (classification.status === 'superseded') {
@@ -128,10 +106,6 @@ function addReason(
   reason: KnowledgeInvalidationReason,
 ): void {
   if (!reasons.includes(reason)) reasons.push(reason);
-}
-
-function copyScope(scope: KnowledgeScope): KnowledgeScope {
-  return scope.kind === 'project' ? { kind: 'project' } : { kind: 'card', cardId: scope.cardId };
 }
 
 function requireArray(value: unknown, name: string): readonly unknown[] {
@@ -171,7 +145,6 @@ export function buildKnowledgeReconcilePlan(
     input.connections,
     'connections',
   ) as readonly KnowledgeConnection[];
-  const notes = requireArray(input.notes, 'notes') as readonly KnowledgeNote[];
   const classifiedRefs = requireArray(
     input.classifiedRefs,
     'classifiedRefs',
@@ -230,11 +203,8 @@ export function buildKnowledgeReconcilePlan(
 
   const invalidatedDiscussions: KnowledgeInvalidatedDiscussion[] = [];
   const cardsNeedingRevision: KnowledgeCardRevisionEntry[] = [];
-  const cardState = new Map<string, { superseded: boolean; unavailable: boolean }>();
   for (const card of cards) {
     const reasons: KnowledgeInvalidationReason[] = [];
-    let superseded = false;
-    let unavailable = false;
     card.discussions.forEach((discussion, discussionIndex) => {
       const refs: KnowledgeSourceRef[] = [];
       const seen = new Set<string>();
@@ -248,8 +218,6 @@ export function buildKnowledgeReconcilePlan(
           refs.push(ref);
         }
         addReason(discussionReasons, reasonFor('source', classification));
-        if (classification.status === 'superseded') superseded = true;
-        else unavailable = true;
       }
       if (refs.length > 0) {
         invalidatedDiscussions.push({
@@ -262,17 +230,13 @@ export function buildKnowledgeReconcilePlan(
       }
     });
     if (reasons.length > 0) cardsNeedingRevision.push({ cardId: card.id, reasons });
-    cardState.set(card.id, { superseded, unavailable });
   }
 
   const invalidatedConnections: KnowledgeInvalidatedConnection[] = [];
-  const connectionState = new Map<string, { superseded: boolean; unavailable: boolean }>();
   for (const connection of connections) {
     const refs: KnowledgeSourceRef[] = [];
     const seen = new Set<string>();
     const reasons: KnowledgeInvalidationReason[] = [];
-    let superseded = false;
-    let unavailable = false;
     for (const ref of [...connection.fromSources, ...connection.toSources]) {
       const classification = classify(ref);
       if (classification.status === 'current') continue;
@@ -282,82 +246,9 @@ export function buildKnowledgeReconcilePlan(
         refs.push(ref);
       }
       addReason(reasons, reasonFor('source', classification));
-      if (classification.status === 'superseded') superseded = true;
-      else unavailable = true;
     }
     if (refs.length > 0)
       invalidatedConnections.push({ connectionId: connection.id, reasons, refs });
-    connectionState.set(connection.id, { superseded, unavailable });
-  }
-
-  const staleSections: KnowledgeSectionEntry[] = [];
-  const purgedSections: KnowledgeSectionEntry[] = [];
-  for (const note of notes) {
-    for (const section of note.sections) {
-      const reasons: KnowledgeInvalidationReason[] = [];
-      const refs: KnowledgeSourceRef[] = [];
-      const seenRefs = new Set<string>();
-      let purged = false;
-      let stale = false;
-      let missingDependency = false;
-      let citationsAccessible = Object.keys(section.citations).length > 0;
-      for (const ref of Object.values(section.citations)) {
-        const classification = classify(ref);
-        if (classification.status !== 'current') citationsAccessible = false;
-        if (classification.status === 'current') continue;
-        const key = knowledgeSourceRefKey(ref);
-        if (!seenRefs.has(key)) {
-          seenRefs.add(key);
-          refs.push(ref);
-        }
-        addReason(reasons, reasonFor('citation', classification));
-        if (classification.status === 'superseded') stale = true;
-        else purged = true;
-      }
-      for (const cardId of Object.keys(section.cards)) {
-        if (!cardById.has(cardId)) {
-          addReason(reasons, 'dependency-missing');
-          missingDependency = true;
-          continue;
-        }
-        const state = cardState.get(cardId);
-        if (!state) continue;
-        if (state.unavailable) {
-          addReason(reasons, 'card-unavailable');
-          purged = true;
-        } else if (state.superseded) {
-          addReason(reasons, 'card-superseded');
-          stale = true;
-        }
-      }
-      for (const connectionId of Object.keys(section.connections)) {
-        if (!connectionById.has(connectionId)) {
-          addReason(reasons, 'dependency-missing');
-          missingDependency = true;
-          continue;
-        }
-        const state = connectionState.get(connectionId);
-        if (!state) continue;
-        if (state.unavailable) {
-          addReason(reasons, 'connection-unavailable');
-          purged = true;
-        } else if (state.superseded) {
-          addReason(reasons, 'connection-superseded');
-          stale = true;
-        }
-      }
-      // A dependency removed by an earlier sweep is stale, not
-      // purged, when at least one citation remains and every
-      // citation stays accessible. A later sweep must not purge
-      // a publication kept for correction. With no accessible
-      // citation, a missing dependency still purges the section.
-      if (missingDependency && !purged && !stale && citationsAccessible) stale = true;
-      if (missingDependency && !purged && !stale) purged = true;
-      if (purged)
-        purgedSections.push({ scope: copyScope(note.scope), sectionId: section.id, reasons, refs });
-      else if (stale)
-        staleSections.push({ scope: copyScope(note.scope), sectionId: section.id, reasons, refs });
-    }
   }
 
   const appendOnlyStreamKeys: string[] = [];
@@ -374,8 +265,6 @@ export function buildKnowledgeReconcilePlan(
     invalidatedDiscussions,
     invalidatedConnections,
     cardsNeedingRevision,
-    staleSections,
-    purgedSections,
     appendOnlyStreamKeys,
     changedStreamKeys,
     unchangedStreamKeys,
