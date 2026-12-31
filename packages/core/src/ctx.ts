@@ -7,6 +7,8 @@ import type { KnowledgeBuildChatContextFunction } from './knowledge/types';
 export type KnowledgeActivity = Readonly<{
   kind: 'changed' | 'revoked'; projectId: string;
 }> | Readonly<{
+  kind: 'execution-changed'; projectId: string | null;
+}> | Readonly<{
   kind: 'stream-start' | 'stream-end'; projectId: string | null; streamId: string;
 }>;
 

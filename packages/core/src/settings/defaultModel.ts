@@ -1,4 +1,4 @@
-import type { CoreCtx } from '../ctx';
+import { notifyKnowledge, type CoreCtx } from '../ctx';
 import type { ModelRef } from '../llm/registry';
 import { setSetting } from '../db/repos/settingsRepo';
 
@@ -15,6 +15,7 @@ export async function setDefaultChatModel(ctx: CoreCtx, ref: ModelRef, options: 
     // The local inventory is authoritative and is not stored in the database.
     if (!options.localModelIds?.includes(ref.modelId)) throw new Error('chat model not available');
     await ctx.db.transaction((db) => setSetting(db, 'models.chat', ref));
+    await notifyKnowledge(ctx, { kind: 'execution-changed', projectId: null });
     return;
   }
   await ctx.db.transaction(async (db) => {
@@ -26,4 +27,5 @@ export async function setDefaultChatModel(ctx: CoreCtx, ref: ModelRef, options: 
     if (!model) throw new Error('chat model not available');
     await setSetting(db, 'models.chat', ref);
   });
+  await notifyKnowledge(ctx, { kind: 'execution-changed', projectId: null });
 }

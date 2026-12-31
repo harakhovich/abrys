@@ -18,7 +18,8 @@ import {
 } from '../../src/knowledge/materialScope';
 import { loadKnowledgeAuthorizedPassages } from '../../src/knowledge/scopedSources';
 import { listChatKnowledgeSources } from '../../src/knowledge/sources';
-import { writeKnowledgeCard } from '../../src/knowledge/storage';
+import { updateKnowledgeMap } from '../../src/knowledge/updateKnowledgeMap';
+import { listKnowledgeGraphEvidence, writeKnowledgeCard } from '../../src/knowledge/storage';
 import type { KnowledgeCard, KnowledgeEngineBudgets, KnowledgeSourceRef } from '../../src/knowledge/types';
 import { testCtx, testDb } from '../helpers';
 
@@ -116,4 +117,84 @@ test('A11 narrowing hides the passage card and preview but preserves the ordinar
   });
   expect(await reads.card('passage-card')).toBeNull();
   expect((await reads.overview({ limit: 10 })).items).toEqual([]);
+});
+
+test('ordinary management work survives revocation of a previously generated restricted CUDA card', async () => {
+  const { db, projectId } = await setup();
+  const bookResult = await updateKnowledgeMap({
+    db, projectId, budgets: BUDGETS, complete: async () => '',
+    engine: async (_ctx, input) => {
+      const passage = input.batch.find(({ text }) => text === 'late intervention');
+      return {
+        createCards: passage ? [{
+          tempId: 'cuda', parent: null, title: 'CUDA', description: 'Restricted GPU details.', aliases: [],
+          discussion: { summary: passage.text, sources: [{ handle: passage.handle }] },
+        }] : [],
+        updateCards: [], createConnections: [], updateConnections: [],
+      };
+    },
+  });
+  expect(bookResult.status).toBe('committed');
+  const [cuda] = (await searchKnowledgeCards(db, projectId, 'CUDA', { limit: 10 })).items;
+  if (!cuda) throw new Error('The restricted CUDA card was not created.');
+  expect((await listKnowledgeGraphEvidence(db, projectId)).get(`card/${cuda.id}`)?.refs.some(({ kind }) => kind === 'passage')).toBe(true);
+  const chat = await createChat(db, { projectId, title: 'Engineering management', now: NOW });
+  if (!chat.mainThreadId) throw new Error('Chat has no main thread.');
+  await insertMessage(db, { id: 'manager', threadId: chat.mainThreadId, parentId: null, role: 'user', content: 'Use specific observations in performance feedback.', now: NOW });
+  let materialVisibleToWriter = false;
+  const result = await updateKnowledgeMap({
+    db, projectId, budgets: BUDGETS, complete: async () => '',
+    engine: async (ctx, input) => {
+      materialVisibleToWriter = Boolean(input.catalogue?.cards.some(({ id }) => id === cuda.id)
+        || await ctx.reads.card(cuda.id));
+      const message = input.batch.find(({ text }) => text.startsWith('Use specific observations'));
+      if (!message) throw new Error('The management message was not presented.');
+      ctx.presentMapEvidence?.({
+        graphIds: input.catalogue?.cards.map(({ id }) => id) ?? [],
+        sourceHandles: [message.handle],
+      });
+      return {
+        createCards: [{
+          tempId: 'feedback', parent: null, title: 'Management feedback', description: message.text, aliases: [],
+          discussion: { summary: message.text, sources: [{ handle: message.handle }] },
+        }],
+        updateCards: [], createConnections: [], updateConnections: [],
+      };
+    },
+  });
+  expect(result.status).toBe('committed');
+  expect(materialVisibleToWriter).toBe(false);
+  expect((await setKnowledgeMaterialPageLimit(db, projectId, 'mat-1', 1)).status).toBe('saved');
+  expect(await getKnowledgeCard(db, projectId, cuda.id)).toBeNull();
+  expect((await searchKnowledgeCards(db, projectId, 'Management feedback', { limit: 10 })).items).toHaveLength(1);
+});
+
+test('revoking a passage during completion prevents its map patch from publishing', async () => {
+  const { db, projectId } = await setup();
+  let requests = 0;
+  let revocationSucceeded = false;
+  const result = await updateKnowledgeMap({
+    db, projectId, budgets: BUDGETS,
+    complete: async () => {
+      requests++;
+      revocationSucceeded = (await setKnowledgeMaterialPageLimit(db, projectId, 'mat-1', 1)).status === 'saved';
+      return '';
+    },
+    engine: async (ctx, input) => {
+      const passage = input.batch.find(({ text }) => text === 'late intervention');
+      if (passage) await ctx.complete({ system: '', input: passage.text, maxOutputTokens: 32 });
+      return {
+        createCards: passage ? [{
+          tempId: 'private', parent: null, title: 'Revoked text', description: passage.text, aliases: [],
+          discussion: { summary: passage.text, sources: [{ handle: passage.handle }] },
+        }] : [],
+        updateCards: [], createConnections: [], updateConnections: [],
+      };
+    },
+  });
+  expect(result.status).toBe('committed');
+  expect(requests).toBe(1);
+  expect(revocationSucceeded).toBe(true);
+  expect((await searchKnowledgeCards(db, projectId, 'Revoked text', { limit: 10 })).items).toEqual([]);
+  expect(await getKnowledgeCard(db, projectId, 'chat-card')).not.toBeNull();
 });

@@ -76,8 +76,9 @@ export type KnowledgeBuildMapFunction = KnowledgeEngine['buildMap'];
 export type KnowledgeMapUpdateInput = Readonly<{
   db: SqlDriver;
   engine: KnowledgeEngine | KnowledgeBuildMapFunction;
-  complete: KnowledgeModelCompletion;
+  complete: (request: Parameters<KnowledgeModelCompletion>[0], signal?: AbortSignal) => Promise<string>;
   budgets: KnowledgeEngineBudgets;
+  execution?: Readonly<{ maxCompletions: number; maxElapsedMs: number }>;
   projectId: string;
   signal?: AbortSignal;
   ownsRun?: (db: SqlDriver) => Promise<boolean>;
@@ -93,12 +94,14 @@ export type KnowledgeMapUpdateProgress = Readonly<{
 export type KnowledgeMapUpdateResult =
   | Readonly<{ status: 'up-to-date' }>
   | Readonly<{ status: 'committed'; batches: number; graphRevision: number }>
+  | Readonly<{ status: 'partial'; batches: number; graphRevision: number }>
   | Readonly<{ status: 'error'; error: KnowledgeError }>;
 
 const MAX_CONFLICT_RETRIES = 2;
-const MAX_COMPLETIONS_PER_UPDATE = 120;
+const DEFAULT_EXECUTION = { maxCompletions: 120, maxElapsedMs: 900_000 };
 const MAX_COMPLETIONS_WITH_CONFLICTS = 8;
-const completionBudgetExceeded = 'Knowledge map completion budget was exhausted.';
+const batchBudgetExceeded = new Error('Knowledge map batch completion budget was exhausted.');
+const executionBudgetExceeded = new Error('Knowledge map execution budget was exhausted.');
 const PATCH_ID_POOL_SIZE = 32;
 
 type Snapshot = Readonly<{
@@ -115,7 +118,7 @@ type Snapshot = Readonly<{
 }>;
 
 type AttemptOutcome =
-  | Readonly<{ kind: 'no-batch' }>
+  | Readonly<{ kind: 'no-batch' | 'execution-budget' }>
   | Readonly<{ kind: 'committed'; graphRevision: number }>
   | Readonly<{ kind: 'conflict' }>
   | Readonly<{ kind: 'error'; error: KnowledgeError }>;
@@ -156,6 +159,11 @@ function validateInput(input: KnowledgeMapUpdateInput): void {
     || !Number.isSafeInteger(budgets.maxReadTextChars) || budgets.maxReadTextChars < 0
   ) {
     throw new Error('Invalid knowledge engine budgets.');
+  }
+  const execution = input.execution ?? DEFAULT_EXECUTION;
+  if (!Number.isSafeInteger(execution.maxCompletions) || execution.maxCompletions <= 0 ||
+      !Number.isSafeInteger(execution.maxElapsedMs) || execution.maxElapsedMs <= 0 || execution.maxElapsedMs > 2_147_483_647) {
+    throw new Error('Invalid knowledge map execution budget.');
   }
   resolveBuildMap(input.engine);
 }
@@ -314,6 +322,7 @@ async function attemptOnce(
   signal: AbortSignal | undefined,
   onProgress: KnowledgeMapUpdateInput['onProgress'],
   ownsRun: KnowledgeMapUpdateInput['ownsRun'],
+  executionExhausted: () => boolean,
 ): Promise<AttemptOutcome> {
   // Reconcile stored work before every model snapshot, even
   // when no eligible source remains. A clean run writes nothing.
@@ -321,6 +330,7 @@ async function attemptOnce(
   await reconcileKnowledgeProject({ db, projectId, signal });
   const snapshot = await loadSnapshot(db, projectId, signal, textBudgetTokens(budgets));
   if (!snapshot) return { kind: 'no-batch' };
+  if (executionExhausted()) return { kind: 'execution-budget' };
 
   const run = createKnowledgeModelRun();
   const sourceByKey = new Map(snapshot.sources.map((source) => [source.sourceKey, source]));
@@ -375,14 +385,58 @@ async function attemptOnce(
   const anchorLength = Math.min(800, Math.floor(budgets.inputTokens / 10));
   if (anchor) markKnowledgeModelSourceUsed(run, anchor.ref);
 
+  const storedEvidence = await listKnowledgeGraphEvidence(db, projectId);
+  const graphById = new Map([...snapshot.cards, ...snapshot.connections].map((item) => [item.id, item]));
+  const graphLineage = (item: KnowledgeCard | KnowledgeConnection): readonly KnowledgeSourceRef[] => {
+    const kind = 'fromSources' in item ? 'connection' : 'card';
+    return storedEvidence.get(`${kind}/${item.id}`)?.refs ?? [];
+  };
+  const graphRefs = (item: KnowledgeCard | KnowledgeConnection): readonly KnowledgeSourceRef[] => {
+    const direct = 'fromSources' in item
+      ? [...item.fromSources, ...item.toSources]
+      : item.discussions.flatMap(({ sources }) => sources);
+    return [...direct, ...graphLineage(item)];
+  };
+  const isRestricted = (ref: KnowledgeSourceRef) => ref.kind === 'passage' || Boolean(ref.documentMaterialId);
+  // An ordinary discussion can use only graph context free of reading-scope restrictions.
+  // Titles and descriptions can expose restricted content even without a source excerpt.
+  const allowRestricted = [...run.usedRefs.values()].some(isRestricted);
+  const withheldGraphIds = new Set(allowRestricted ? [] : [...graphById.values()]
+    .filter((item) => graphRefs(item).some(isRestricted))
+    .map(({ id }) => id));
+  const dependencies = new Map<string, KnowledgeSourceRef>();
+  const checkCurrent = async (tx: SqlDriver, refs: Iterable<KnowledgeSourceRef>) => {
+    const unique = new Map(Array.from(refs, (ref) => [knowledgeSourceRefKey(ref), ref]));
+    const materials = new Set([...unique.values()].flatMap((ref) => ref.kind === 'passage'
+      ? [ref.materialId] : ref.documentMaterialId ? [ref.documentMaterialId] : []));
+    return checkKnowledgeScopedSourcesCurrent(
+      tx, projectId, unique.values(), snapshot.materialPolicies.filter(({ materialId }) => materials.has(materialId)), { signal },
+    );
+  };
+
   const access = createKnowledgeModelAccess({
     db, projectId, signal, budgets,
-    snapshot: { cards: snapshot.cards, connections: snapshot.connections.filter((connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection))) },
+    snapshot: {
+      cards: snapshot.cards.filter(({ id }) => !withheldGraphIds.has(id)),
+      connections: snapshot.connections.filter((connection) =>
+        !withheldGraphIds.has(connection.id) && !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection))),
+    },
     run,
   });
   const catalogue = await access.catalogue();
   const allowedGraphIds = new Set([...catalogue.cards, ...catalogue.connections].map(({ id }) => id));
-  const graphById = new Map([...snapshot.cards, ...snapshot.connections].map((item) => [item.id, item]));
+  const contextualRefs = new Map<string, KnowledgeSourceRef>();
+  function rememberGraphContext(id: string): boolean {
+    const item = graphById.get(id);
+    if (!item) return false;
+    for (const ref of graphRefs(item)) {
+      const key = knowledgeSourceRefKey(ref);
+      dependencies.set(key, ref);
+      if (isRestricted(ref)) contextualRefs.set(key, ref);
+    }
+    for (const ref of graphLineage(item)) contextualRefs.set(knowledgeSourceRefKey(ref), ref);
+    return true;
+  }
   let presented: { graphIds: ReadonlySet<string>; sourceHandles: ReadonlySet<string> } | undefined;
   const engineContext: KnowledgeEngineContext = {
     reads: access.reads,
@@ -390,17 +444,10 @@ async function attemptOnce(
       const stillCurrent = await db.transaction(async (tx) => {
         const graph = await getKnowledgeGraphState(tx, projectId);
         if (graph.revision !== snapshot.graphRevision || (ownsRun && !(await ownsRun(tx)))) return false;
-        const inherited = presented ? await listKnowledgeGraphEvidence(tx, projectId) : undefined;
-        const refs = [...run.usedRefs.values()];
-        for (const id of presented?.graphIds ?? []) {
-          const item = graphById.get(id);
-          if (!item) return false;
-          if ('fromSources' in item) refs.push(...item.fromSources, ...item.toSources);
-          else refs.push(...item.discussions.flatMap(({ sources }) => sources));
-          refs.push(...(inherited?.get(`card/${id}`)?.refs ?? []), ...(inherited?.get(`connection/${id}`)?.refs ?? []));
+        for (const id of presented?.graphIds ?? run.presentedGraphIds) {
+          if (!rememberGraphContext(id)) return false;
         }
-        const unique = new Map(refs.map((ref) => [knowledgeSourceRefKey(ref), ref]));
-        return checkKnowledgeScopedSourcesCurrent(tx, projectId, unique.values(), snapshot.materialPolicies, { signal });
+        return checkCurrent(tx, [...run.usedRefs.values(), ...dependencies.values()]);
       });
       if (!stillCurrent) throw new Error('Knowledge map inputs changed before completion.');
       return complete(request);
@@ -432,7 +479,8 @@ async function attemptOnce(
       throw new DOMException('Aborted', 'AbortError');
     }
     if (error instanceof Error && error.message === 'Knowledge map inputs changed before completion.') return { kind: 'conflict' };
-    if (error instanceof Error && [completionBudgetExceeded, 'Knowledge map input exceeds token budget.'].includes(error.message)) {
+    if (error === executionBudgetExceeded) return { kind: 'execution-budget' };
+    if (error instanceof Error && (error === batchBudgetExceeded || error.message === 'Knowledge map input exceeds token budget.')) {
       return { kind: 'error', error: { code: 'unavailable', message: error.message, retryable: false } };
     }
     if (error instanceof Error && error.message === 'Invalid knowledge graph patch.') {
@@ -475,21 +523,14 @@ async function attemptOnce(
   }
   throwIfAborted(signal);
 
-  const storedEvidence = await listKnowledgeGraphEvidence(db, projectId);
-  const evidenceRefs = new Map(
-    [...run.usedRefs].filter(([, ref]) => ref.kind === 'passage' || ref.documentMaterialId || ref.messageId === anchor?.ref.messageId),
-  );
-  for (const id of presented?.graphIds ?? run.presentedGraphIds) {
-    for (const kind of ['card', 'connection']) {
-      const entry = storedEvidence.get(`${kind}/${id}`);
-      for (const ref of entry?.refs ?? []) evidenceRefs.set(knowledgeSourceRefKey(ref), ref);
+  // Keep restricted sources and inherited contextual lineage for the exposed graph.
+  // Model output cannot establish that it ignored supplied context.
+  for (const [key, ref] of run.usedRefs) {
+    if (isRestricted(ref) || (ref.kind === 'message' && ref.messageId === anchor?.ref.messageId)) {
+      contextualRefs.set(key, ref);
     }
   }
-  for (const card of applied.changedCards) {
-    for (const ref of storedEvidence.get(`card/${card.id}`)?.refs ?? []) {
-      evidenceRefs.set(knowledgeSourceRefKey(ref), ref);
-    }
-  }
+  for (const id of presented?.graphIds ?? run.presentedGraphIds) rememberGraphContext(id);
   const publishConnections = await filterSuppressedRelations(
     db, applied.changedConnections.filter((connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection))),
     snapshot.suppressed,
@@ -503,7 +544,7 @@ async function attemptOnce(
       expectedGraphRevision: snapshot.graphRevision,
       expectedStreamRevision: snapshot.streamRevisions.get(streamKey) ?? 0,
       nextSourceVersions: snapshot.batch.nextSourceVersions,
-      evidence: { refs: [...evidenceRefs.values()], policyRevisions: {} },
+      evidence: { refs: [...contextualRefs.values()], policyRevisions: {} },
       changedCards: applied.changedCards,
       changedConnections: publishConnections,
       retiredConnectionIds: applied.retiredConnectionIds,
@@ -511,9 +552,7 @@ async function attemptOnce(
     async (tx) => {
       throwIfAborted(signal);
       if (ownsRun && !(await ownsRun(tx))) return { status: 'changed' as const };
-      const current = await checkKnowledgeScopedSourcesCurrent(
-        tx, projectId, [...run.usedRefs.values(), ...evidenceRefs.values()], snapshot.materialPolicies, { signal },
-      );
+      const current = await checkCurrent(tx, [...run.usedRefs.values(), ...dependencies.values(), ...contextualRefs.values()]);
       return current ? { status: 'current' as const } : { status: 'changed' as const };
     },
   );
@@ -535,20 +574,28 @@ async function attemptOnce(
 
 async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUpdateResult> {
   const buildMap = resolveBuildMap(input.engine);
+  const execution = input.execution ?? DEFAULT_EXECUTION;
+  const deadline = AbortSignal.timeout(execution.maxElapsedMs);
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   try {
     let batches = 0;
     let graphRevision = 0;
     let totalCompletions = 0;
+    const executionExhausted = () => totalCompletions >= execution.maxCompletions || deadline.aborted;
     while (true) {
       let conflicts = 0;
       let batchCompletions = 0;
-      const complete: KnowledgeModelCompletion = (request) => {
-        if (totalCompletions >= MAX_COMPLETIONS_PER_UPDATE || batchCompletions >= MAX_COMPLETIONS_WITH_CONFLICTS) {
-          throw new Error(completionBudgetExceeded);
-        }
+      const complete: KnowledgeModelCompletion = async (request) => {
+        if (batchCompletions >= MAX_COMPLETIONS_WITH_CONFLICTS) throw batchBudgetExceeded;
+        if (executionExhausted()) throw executionBudgetExceeded;
         totalCompletions += 1;
         batchCompletions += 1;
-        return input.complete(request);
+        try {
+          return await input.complete(request, requestSignal);
+        } catch (error) {
+          if (deadline.aborted && !input.signal?.aborted) throw executionBudgetExceeded;
+          throw error;
+        }
       };
       while (true) {
         const outcome = await attemptOnce(
@@ -560,11 +607,16 @@ async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUp
           input.signal,
           input.onProgress,
           input.ownsRun,
+          executionExhausted,
         );
         if (outcome.kind === 'no-batch') {
           return batches === 0
             ? { status: 'up-to-date' }
             : { status: 'committed', batches, graphRevision };
+        }
+        if (outcome.kind === 'execution-budget') {
+          return batches > 0 ? { status: 'partial', batches, graphRevision }
+            : errorResult('unavailable', 'Knowledge map execution budget ended before any checkpoint advanced.', false);
         }
         if (outcome.kind === 'committed') {
           batches += 1;

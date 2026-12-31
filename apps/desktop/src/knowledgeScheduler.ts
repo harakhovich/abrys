@@ -3,16 +3,19 @@ import type { KnowledgeActivity, KnowledgeMapUpdateInput, KnowledgeMapUpdateResu
 const quietMs = 90_000;
 const maxWaitMs = 600_000;
 const retryMs = 30_000;
+const continuationMs = 15_000;
+const maxFailures = 2;
 
-type Pending = Readonly<{ firstAt: number; dueAt: number; failures: number; generation: number }>;
+type Pending = Readonly<{ firstAt: number; dueAt: number | null; failures: number; generation: number }>;
 
 export function scheduleKnowledgeChange(previous: Pending | undefined, now: number, immediate: boolean): Pending {
-  const firstAt = previous?.firstAt ?? now;
-  const failures = previous?.failures ?? 0;
+  const active = previous?.dueAt === null ? undefined : previous;
+  const firstAt = active?.firstAt ?? now;
+  const failures = active?.failures ?? 0;
   return {
     firstAt, failures,
     generation: (previous?.generation ?? 0) + 1,
-    dueAt: failures >= 2 ? Infinity : failures === 1 ? previous?.dueAt ?? now + retryMs
+    dueAt: failures ? active?.dueAt ?? now + retryMs
       : immediate ? now : Math.min(now + quietMs, firstAt + maxWaitMs),
   };
 }
@@ -25,6 +28,7 @@ type Options = Readonly<{
 }>;
 
 type Signal = KnowledgeActivity | Readonly<{ kind: 'activate' | 'display' | 'left-chat'; projectId: string }>;
+type Scheduled = Readonly<{ projectId: string; entry: Pending; dueAt: number }>;
 const channelName = 'abrys.knowledge.activity';
 
 export function createKnowledgeScheduler(options: Options) {
@@ -36,6 +40,7 @@ export function createKnowledgeScheduler(options: Options) {
   const currentProjects = new Set<string>();
   const listeners = new Map<string, Set<(revoked: boolean) => void>>();
   const idleWaiters = new Set<() => void>();
+  const foregroundMaps = new Map<AbortController, string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running: { projectId: string; abort: AbortController; done: Promise<void> } | null = null;
   let manualCount = 0;
@@ -49,33 +54,43 @@ export function createKnowledgeScheduler(options: Options) {
     if (timer !== null) clearTimeout(timer);
     timer = null;
     if (closed || !options.main || streams.size || running || manualCount) return;
-    let next: { projectId: string; entry: Pending } | null = null;
+    let next: Scheduled | null = null;
     for (const [projectId, entry] of pending) {
-      if (Number.isFinite(entry.dueAt) && (!next || entry.dueAt < next.entry.dueAt)) next = { projectId, entry };
+      const { dueAt } = entry;
+      if (dueAt !== null && (!next || dueAt < next.dueAt)) next = { projectId, entry, dueAt };
     }
     if (!next) return;
-    const { projectId, entry } = next;
+    const { projectId, entry, dueAt } = next;
     timer = setTimeout(() => {
       timer = null;
       const abort = new AbortController();
-      const done = run(projectId, entry, abort);
+      const done = Promise.resolve().then(() => run(projectId, entry, abort));
       running = { projectId, abort, done };
       sendDisplay(projectId);
-    }, Math.max(0, entry.dueAt - options.now()));
+    }, Math.max(0, dueAt - options.now()));
   }
 
   function finish(projectId: string, before: Pending, outcome: KnowledgeMapUpdateResult | null, aborted: boolean) {
     const current = pending.get(projectId);
     if (!current) return;
-    if (aborted) {
-      pending.set(projectId, scheduleKnowledgeChange(current, options.now(), false));
+    const now = options.now();
+    const newerWork = current.generation !== before.generation;
+    if (outcome?.status === 'partial') {
+      pending.set(projectId, {
+        ...current, firstAt: now, failures: 0,
+        dueAt: Math.max(now + continuationMs, newerWork ? current.dueAt ?? 0 : 0),
+      });
+    } else if (newerWork) {
+      if (!aborted && outcome?.status === 'error') {
+        pending.set(projectId, { ...current, dueAt: Math.max(now + retryMs, current.dueAt ?? 0) });
+      }
+    } else if (aborted) {
+      pending.set(projectId, { ...current, dueAt: Math.max(now + continuationMs, current.dueAt ?? 0) });
     } else if (outcome?.status === 'error') {
-      const failures = outcome.error.retryable ? before.failures + 1 : 2;
-      pending.set(projectId, { ...current, failures, dueAt: failures >= 2 ? Infinity : options.now() + retryMs });
-    } else if (current.generation === before.generation) {
-      pending.delete(projectId);
+      const failures = outcome.error.retryable ? before.failures + 1 : maxFailures;
+      pending.set(projectId, { ...current, failures, dueAt: failures >= maxFailures ? null : now + retryMs });
     } else {
-      pending.set(projectId, { ...current, failures: 0 });
+      pending.delete(projectId);
     }
   }
 
@@ -87,7 +102,9 @@ export function createKnowledgeScheduler(options: Options) {
       outcome = { status: 'error', error: { code: 'unavailable', message: 'Map update failed.', retryable: true } };
     } finally {
       finish(projectId, before, outcome, abort.signal.aborted);
-      if (outcome && outcome.status !== 'error' && !pending.has(projectId)) currentProjects.add(projectId);
+      if (!abort.signal.aborted && outcome && outcome.status !== 'error' && outcome.status !== 'partial' && !pending.has(projectId)) {
+        currentProjects.add(projectId);
+      }
       running = null;
       sendDisplay(projectId);
       arm();
@@ -97,6 +114,24 @@ export function createKnowledgeScheduler(options: Options) {
   function apply(event: Signal) {
     if (event.kind === 'display') {
       notify(event.projectId);
+      return;
+    }
+    if (event.kind === 'execution-changed') {
+      for (const [controller, projectId] of foregroundMaps) {
+        if (event.projectId === null || event.projectId === projectId) controller.abort();
+      }
+      for (const projectId of event.projectId === null ? projects : [event.projectId]) {
+        if (!projects.has(projectId)) continue;
+        const queued = pending.get(projectId);
+        if (running?.projectId === projectId) running.abort.abort();
+        currentProjects.delete(projectId);
+        pending.set(projectId, {
+          ...scheduleKnowledgeChange(undefined, options.now(), true),
+          generation: (queued?.generation ?? 0) + 1,
+        });
+        notify(projectId);
+      }
+      arm();
       return;
     }
     if (event.kind === 'stream-start') {
@@ -119,13 +154,23 @@ export function createKnowledgeScheduler(options: Options) {
     if (projectId) {
       if (event.kind === 'left-chat') {
         const queued = pending.get(projectId);
-        if (queued) pending.set(projectId, scheduleKnowledgeChange(queued, options.now(), true));
+        if (queued && queued.dueAt !== null && !queued.failures && !running) {
+          pending.set(projectId, { ...queued, dueAt: options.now() });
+        }
         arm();
         return;
       }
-      if (event.kind === 'activate') projects.add(projectId);
+      if (event.kind === 'activate') {
+        if (projects.has(projectId)) return;
+        projects.add(projectId);
+      }
       if (event.kind !== 'activate') currentProjects.delete(projectId);
-      if (event.kind === 'revoked' && running?.projectId === projectId) running.abort.abort();
+      if (event.kind === 'revoked') {
+        if (running?.projectId === projectId) running.abort.abort();
+        for (const [controller, pendingProject] of foregroundMaps) {
+          if (pendingProject === projectId) controller.abort();
+        }
+      }
       if (projects.has(projectId) && event.kind !== 'stream-start') {
         pending.set(projectId, scheduleKnowledgeChange(pending.get(projectId), options.now(), event.kind === 'activate' || event.kind === 'revoked'));
       }
@@ -149,6 +194,8 @@ export function createKnowledgeScheduler(options: Options) {
       if (!data || typeof data !== 'object') return;
       if (data.kind === 'stream-start' || data.kind === 'stream-end') {
         if (typeof data.streamId === 'string') apply(data);
+      } else if (data.kind === 'execution-changed') {
+        if (data.projectId === null || typeof data.projectId === 'string') apply(data);
       } else if (['display', 'activate', 'changed', 'revoked', 'left-chat'].includes(data.kind) && typeof data.projectId === 'string') {
         apply(data);
       }
@@ -192,6 +239,7 @@ export function createKnowledgeScheduler(options: Options) {
       closed = true;
       const current = running;
       current?.abort.abort();
+      for (const controller of foregroundMaps.keys()) controller.abort();
       pending.clear();
       projects.clear();
       if (timer !== null) clearTimeout(timer);
@@ -220,12 +268,12 @@ export function createKnowledgeScheduler(options: Options) {
         if (pulse !== undefined) clearInterval(pulse);
         heartbeats.delete(event.streamId);
       }
-      if ((event.kind === 'revoked' || event.kind === 'stream-start') && previous?.abort.signal.aborted) {
+      if ((event.kind === 'revoked' || event.kind === 'stream-start' || event.kind === 'execution-changed') && previous?.abort.signal.aborted) {
         await previous.done;
       }
     },
     status(projectId: string) {
-      return { busy: running?.projectId === projectId, current: currentProjects.has(projectId), failed: (pending.get(projectId)?.failures ?? 0) >= 2 };
+      return { busy: running?.projectId === projectId, current: currentProjects.has(projectId), failed: pending.get(projectId)?.dueAt === null };
     },
     subscribe(projectId: string, listener: (revoked: boolean) => void) {
       const group = listeners.get(projectId) ?? new Set();
@@ -236,21 +284,32 @@ export function createKnowledgeScheduler(options: Options) {
         if (!group.size) listeners.delete(projectId);
       };
     },
-    update(projectId: string, abort: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress']) {
-      return foreground(async () => {
-        abort.throwIfAborted();
-        const generation = pending.get(projectId)?.generation;
-        try {
-          const outcome = await options.manual(projectId, abort, progress);
-          if (outcome.status !== 'error' && pending.get(projectId)?.generation === generation) {
+    async update(projectId: string, abort: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress']) {
+      const execution = new AbortController();
+      const signal = AbortSignal.any([abort, execution.signal]);
+      foregroundMaps.set(execution, projectId);
+      try {
+        return await foreground(async () => {
+          signal.throwIfAborted();
+          const previous = pending.get(projectId);
+          const outcome = await options.manual(projectId, signal, progress);
+          if (outcome.status === 'partial') {
+            currentProjects.delete(projectId);
+            if (projects.has(projectId)) {
+              const queued = pending.get(projectId) ?? scheduleKnowledgeChange(undefined, options.now(), false);
+              pending.set(projectId, queued);
+              finish(projectId, previous ?? queued, outcome, false);
+            }
+          } else if (outcome.status !== 'error' && pending.get(projectId)?.generation === previous?.generation) {
             pending.delete(projectId);
             currentProjects.add(projectId);
           }
           return outcome;
-        } finally {
-          sendDisplay(projectId);
-        }
-      }, abort);
+        }, signal);
+      } finally {
+        foregroundMaps.delete(execution);
+        sendDisplay(projectId);
+      }
     },
   };
 }
