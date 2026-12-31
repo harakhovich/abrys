@@ -330,3 +330,48 @@ test('source-based project notes publish without a map and track sources without
   expect(revoked).toMatchObject({ status: 'stale', reason: 'updated-material' });
   expect(revoked && 'note' in revoked).toBe(false);
 });
+
+test('long project notes reopen the passages chosen by the plan and publish only after the final section', async () => {
+  const db = await testDb();
+  const project = await createProject(db, { title: 'Bounded source notes', now: NOW });
+  const chat = await createChat(db, { projectId: project.id, now: NOW });
+  if (!chat.mainThreadId) throw new Error('Expected main thread.');
+  const first = 'An independent hardware constraint.';
+  const last = 'A later bound on cache memory.';
+  const content = 'Long discussion data. '.repeat(235);
+  await insertMessage(db, { id: 'source-first', threadId: chat.mainThreadId, parentId: null, role: 'user',
+    content: first + ' ' + content, now: NOW });
+  await insertMessage(db, { id: 'source-last', threadId: chat.mainThreadId, parentId: 'source-first', role: 'user',
+    content: last + ' ' + content, now: NOW });
+  const phases: string[] = [];
+  let failLast = false;
+  const complete: KnowledgeModelCompletion = async ({ input }) => {
+    const payload: { mode: string; sources: { text: string; handle: string }[]; item?: { key: string; title: string } } = JSON.parse(input);
+    phases.push(payload.mode);
+    if (payload.mode === 'plan') {
+      return JSON.stringify({ items: payload.sources.flatMap(({ text, handle }) => {
+        const title = text.includes(first) ? 'Hardware' : text.includes(last) ? 'Cache' : null;
+        return title ? [{ key: title, title, sourceHandles: [handle], cardIds: [], connectionIds: [] }] : [];
+      }) });
+    }
+    const source = payload.sources[0];
+    const item = payload.item;
+    if (payload.mode !== 'section' || !source || !item) throw new Error('Expected a planned section.');
+    expect(payload.sources).toHaveLength(1);
+    if (failLast && item.title === 'Cache') throw new Error('Model transport failed.');
+    return JSON.stringify({ section: {
+      ...item, cardIds: [], connectionIds: [],
+      markdown: 'A supported constraint. [Source](#knowledge-source-evidence)',
+      citations: { evidence: { handle: source.handle } },
+    } });
+  };
+  const args = { db, projectId: project.id, budgets: { ...BUDGETS, inputTokens: 5500 }, engine: generateNotes, complete };
+  const result = await refreshSourceBasedProjectNotes(args);
+  expect(result).toMatchObject({ status: 'refreshed', note: { revision: 1, sections: [{ title: 'Hardware' }, { title: 'Cache' }] } });
+  expect(phases.filter((phase) => phase === 'plan').length).toBeGreaterThan(1);
+  expect(phases.slice(-2)).toEqual(['section', 'section']);
+  if (result.status !== 'refreshed') throw new Error(result.error.message);
+  failLast = true;
+  expect(await refreshSourceBasedProjectNotes(args)).toMatchObject({ status: 'error' });
+  expect(await readSourceBasedProjectNotes(db, project.id)).toMatchObject({ status: 'fresh', note: result.note });
+});

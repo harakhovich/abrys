@@ -35,7 +35,9 @@ export function mockKnowledgeCompletion({ input }: KnowledgeCompletionRequest): 
   if (value.mode === 'plan') {
     const cardIds = records(value.cards).map((card) => card.id).filter((id) => typeof id === 'string');
     const connectionIds = records(value.connections).map((connection) => connection.id).filter((id) => typeof id === 'string');
-    return JSON.stringify({ items: [{ key: 'discussion', title: 'Discussion', cardIds, connectionIds }] });
+    return JSON.stringify({ items: [{ key: 'discussion', title: 'Discussion', cardIds, connectionIds,
+      ...(value.sources && evidence && typeof evidence.handle === 'string' ? { sourceHandles: [evidence.handle] } : {}),
+    }] });
   }
   if (!evidence || typeof evidence.handle !== 'string' || typeof evidence.text !== 'string') {
     throw new Error('Mock request has no evidence.');

@@ -370,6 +370,7 @@ export type KnowledgeNotesPlanItem = Readonly<{
   title: string;
   cardIds: readonly string[];
   connectionIds: readonly string[];
+  sourceHandles?: readonly KnowledgeSourceHandle[];
 }>;
 
 /** Reading order and project guidance for the current publication. */

@@ -165,15 +165,18 @@ export async function refreshSourceBasedProjectNotes(
           document: { ...document, outline: [...planned.values()].map(({ item }) => ({ key: item.key, title: item.title })) },
         });
         if (result.mode !== 'plan') return fail('invalid-output', 'Incomplete project notes plan.');
-        for (const item of result.items) {
+        for (const { sourceHandles, ...item } of result.items) {
+          const selected = new Set(sourceHandles);
+          const evidence = sources.filter(({ handle }) => selected.has(handle));
+          if (!evidence.length || evidence.length !== selected.size) return fail('invalid-output', 'The project plan names unavailable sources.');
           const title = item.title.trim().toLowerCase();
           const previous = planned.get(title);
           if (previous) {
             const handles = new Set(previous.sources.map(({ handle }) => handle));
-            previous.sources.push(...sources.filter(({ handle }) => !handles.has(handle)));
+            previous.sources.push(...evidence.filter(({ handle }) => !handles.has(handle)));
           } else {
             const entry = { ...item, key: `topic-${planned.size + 1}` };
-            planned.set(title, { item: entry, sources: [...sources] });
+            planned.set(title, { item: entry, sources: evidence });
           }
         }
       }

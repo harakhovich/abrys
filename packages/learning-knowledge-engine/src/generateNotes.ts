@@ -621,13 +621,18 @@ function parseCitations(value: unknown): Readonly<Record<string, KnowledgeSource
 }
 
 function parsePlanItem(value: unknown): KnowledgeNotesPlanItem | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['key', 'title', 'cardIds', 'connectionIds'])) {
-    return null;
-  }
+  if (!isRecord(value)) return null;
+  const requiredKeys = ['key', 'title', 'cardIds', 'connectionIds'];
+  const keys = Object.hasOwn(value, 'sourceHandles') ? [...requiredKeys, 'sourceHandles'] : requiredKeys;
+  if (!hasOnlyKeys(value, keys)) return null;
   if (!isKeyString(value.key) || !isNonBlankString(value.title, MAX_TITLE_CHARS)) return null;
   const cardIds = parseIdArray(value.cardIds);
   const connectionIds = parseIdArray(value.connectionIds);
   if (cardIds === null || connectionIds === null) return null;
+  if (value.sourceHandles !== undefined) {
+    if (!Array.isArray(value.sourceHandles) || !value.sourceHandles.every((handle): handle is string => isNonBlankString(handle, MAX_HANDLE_CHARS))) return null;
+    return { key: value.key, title: value.title, cardIds, connectionIds, sourceHandles: value.sourceHandles };
+  }
   return { key: value.key, title: value.title, cardIds, connectionIds };
 }
 
@@ -844,6 +849,8 @@ async function completeWithRepair(
 const SOURCE_NOTES_PROMPT = `
 
 This is source-based Project Notes. Use empty cardIds and connectionIds arrays in every item and section.
+In plan mode include sourceHandles on each item. Name the passages that support its topic, including corrections and useful examples.
+Return an empty items array when a portion has no material for the document.
 Use sources in their presented order and compare roles, dates, and stream identifiers.
 The graph is absent. Plan from the original passages and use only the evidence shown.
 When the same entity, event, and period appear in several streams, use one coherent section.
@@ -867,7 +874,9 @@ async function generateSourceNotes(ctx: KnowledgeEngineContext, input: Knowledge
   return completeWithRepair(ctx, input.mode, payload, (parsed) => {
     if (parsed.kind === 'plan') {
       if (new Set(parsed.items.map(({ key }) => key)).size !== parsed.items.length ||
-        parsed.items.some(({ cardIds, connectionIds }) => cardIds.length || connectionIds.length)) throw invalidNotesError();
+        parsed.items.some(({ cardIds, connectionIds, sourceHandles }) => cardIds.length || connectionIds.length ||
+          !sourceHandles?.length || new Set(sourceHandles).size !== sourceHandles.length ||
+          sourceHandles.some((handle) => !presented.has(handle)))) throw invalidNotesError();
       return { mode: 'plan', items: parsed.items };
     }
     if (parsed.kind === 'complete') {

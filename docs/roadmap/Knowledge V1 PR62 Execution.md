@@ -14,6 +14,7 @@ It supersedes earlier decisions on generation, freshness, and background updates
 ## Product rules
 
 - Project Notes reads approved original sources. Do not send graph descriptions, AI links, or card summaries to the project writer.
+- The planner assigns original source handles to each section. The writer opens only the assigned material.
 - Only Generate and Update publish project Notes. Store the input versions with the publication in the same transaction. An idle reader makes no model request.
 - A map update and a Notes publication track different source versions. A new eligible discussion can make Notes stale without changing the map.
 - Preserve the previous permitted publication after an error. Hide a publication when its recorded inputs lose access and the text cannot be isolated safely.
