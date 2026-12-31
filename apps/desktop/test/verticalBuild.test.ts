@@ -89,6 +89,8 @@ describe('desktop vertical build selection', () => {
     const outDir = tempDir('abrys-custom-build-');
     const result = await build(outDir, verticalDir);
     expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('has no config.json');
+    expect(result.output).toContain('@abrys/learning-knowledge-engine');
     const emitted = emitFiles(outDir).map((file) => readFileSync(file, 'utf8')).join('\n');
     expect(emitted).toContain(sentinel);
     expect(emitted).not.toContain('Big picture first.');

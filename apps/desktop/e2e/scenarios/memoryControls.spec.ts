@@ -14,6 +14,7 @@ function projectIdFromUrl(page: Page) {
 }
 
 async function openProjectMemory(page: Page) {
+  await page.getByTestId('project-actions').click();
   await page.getByTestId('project-memory-action').click();
   await expect(page.getByTestId('project-memory-panel')).toBeVisible();
 }

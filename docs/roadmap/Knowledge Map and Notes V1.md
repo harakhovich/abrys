@@ -4,6 +4,8 @@ Technical decision record and implementation brief for Codex · 28 December 2026
 
 Product baseline [Abrys-Knowledge-Map-and-Notes.md, revision 0.1](https://chatgpt.com/library?file_id=libfile_fdd8e1abd3d08191b9db716cd7fa5769&account_id=personal). Repository [harakhovich/abrys](https://github.com/harakhovich/abrys). The design discussion used [main at a9b638a](https://github.com/harakhovich/abrys/tree/a9b638a). Verify the target checkout before editing. This document describes proposed work. It does not report completed changes.
 
+The [PR #62 execution record](Knowledge%20V1%20PR62%20Execution.md) supersedes this plan where the generation, scheduling, compatibility, and publication agreements differ.
+
 ## 1. Start here
 
 The first demonstration should answer one question. Can a user return to a project, discover a connection across chats, check both passages and use the result immediately?
@@ -301,7 +303,7 @@ Support project and individual card scopes. A project note must work before any 
 
 1. For a small scope, generate one structured document. For longer input, use plan and section modes of the same writer. Plan by subject and reading order. Place definitions before proofs. Group interview material by question.
 2. Assign one primary section to a repeated case. Other sections explain their angle and link to it. Keep stable section IDs where possible. Include new topics when refreshing coverage.
-3. Write each section from relevant original passages. Use reference handles in text. Resolve them into a local citation map. Insert exact approved wording, formulas or code from verified source spans when verbatim fidelity matters.
+3. Write each section from relevant original passages. Do not send graph cards or edges to the project writer. Use reference handles in text. Resolve them into a local citation map. Insert exact approved wording, formulas or code from verified source spans when verbatim fidelity matters.
 4. Check every citation and section target. Keep sections in memory or temporary private staging until complete. Recheck access and input versions. Atomically replace the publication. Preserve unchanged section text and IDs. A failure on the final section must leave the previous version readable.
 
 ### Chat context
@@ -314,16 +316,45 @@ These choices apply to the first desktop renderer. The domain contract must rema
 
 | Surface | Components and behavior |
 |---|---|
-| Project | Keep Chats and Materials. Add Map and Notes in `ProjectPage.tsx`. Use TanStack Router for project, selected card or connection and note scope. Remove the global demo route. |
-| Map | `KnowledgeMapPage` owns loading and error states. `KnowledgeCanvas` projects DTOs into `@xyflow/react` nodes and edges. `MapToolbar` handles search, zoom, fit and progress. Disable editing, dragging connections and deletion. |
-| Card | `ConceptNode` shows title and short description. `CardInspector` shows the saved summary, questions, discussions, neighbors, Read notes, Discuss and Refresh. Opening the panel keeps the map visible. |
-| Connection | `KnowledgeEdge` has a readable label and usable hit area. `ConnectionInspector` shows direction, explanation, provenance, both source passages, Discuss and Report. Distinguish origin by text and line style as well as color. |
-| Notes | `NotesReader`, `NotesOutline`, `NotesSection` and `SourceReference` reuse the existing Markdown renderer, KaTeX, code and safe link handling. Use stable anchors and a readable central column. |
-| Return navigation | Reuse existing chat, thread and reader navigation. Resolve citations through core. Save viewport, selected ID, section anchor and local offset by project and view. Restore after data loads. |
+| Project | Show Chats, Materials, Map, and Notes in one tab row. Put the title in a separate row above the tabs. |
+| Map | Use React Flow to display cards and semantic connections. Keep all eligible cards visible in the overview. |
+| Card | Show a title and short description. Selection highlights neighbors. Double-click or select Open to open the inspector. |
+| Connection | The inspector shows the direction, explanation, origin, and verified sources. Use line style as well as color to indicate origin. |
+| Notes | Use the same reader for project and card Notes. Reuse Markdown, KaTeX, code, and safe links. |
+| Return navigation | Reuse existing chat, thread, and reader navigation. Resolve citations through core. Restore the saved view after data loads. |
+
+### Project header
+
+- Use 20 px top padding and 24 px horizontal padding. Apply the traffic-light safe area when the macOS title bar overlays the app.
+- Use a 20 px semibold title with a line height of 1.3. Leave 12 px between the title and the tabs.
+- Use a 36 px tab row and 32 px tabs. Use 12 px horizontal tab padding and 4 px gaps. Align the first tab label with the title.
+- Leave 8 px below the tab row before the divider. Leave 32 px below the divider on Notes. Start the Map canvas at the divider.
+- Put the project options menu at the right edge of the tab row. Keep its position the same across all four tabs.
+- Put Context and Memory first in the menu. Add a divider before the remaining actions. Put Delete last.
+- On Map and Notes, show Search, Update, and project options in that order. Use 32 px controls. Use a 16 px Update icon with a 6 px gap.
+- Click Search or press Command-K to expand and focus the search field. Keep Update and project options in place.
+- Show a scrollable results list below the field. Arrow keys move through results. Enter selects the active result. Escape closes search.
+- Map search finds cards and connections and dims unrelated cards. A result centers and selects its map item. Open the inspector separately.
+- Put Fit to view in the lower-left map controls. Notes search finds text in the document and scrolls to the result.
+- During an update, disable the button and show a spinner with “Updating…”. Mute the button and show “Up to date” when the current state is known.
+- Close the menu on outside click or Escape. Return focus to the options button. Give the closed menu no visible surface.
+
+### Notes reader
+
+- Open the project document from the Notes tab. Previously saved Card Notes are available from their existing direct links.
+- Use the document title or “Notes” as the main heading. Do not repeat the project title from the header.
+- Saved Card Notes show the parent project. Back to map restores the card and the available saved map state.
+- When no map view is saved, Back to map opens the corresponding card. Keep project reading sections free of Card Notes controls.
+- Show contents when the document has two or more headings. Keep the text column centered at the same position with or without contents.
+- At 1200 px and above, show a sticky right rail labeled “On this page”. Align it with the document title.
+- Keep the rail 24 px below the project header as the document scrolls. Indent nested headings. Mark the active link with a 2 px left indicator.
+- Below 1200 px, show a Contents button on the metadata line. Open a popover and close it after the user selects a heading.
+- Track the active heading during scroll. When a user selects a heading, scroll below the header and update the URL hash.
+- Keep the published document readable during an update or after an error. Show one document-level update indicator when new material is available.
 
 Suggested project routes are `/projects/$projectId/map` with optional validated `card` or `edge` search parameters, `/projects/$projectId/notes` and `/projects/$projectId/notes/$cardId`. Keep domain selection linkable. Use TanStack Query for persisted reads. Keep transient viewport state in client state. Reuse Button, IconButton, ActionMenu, existing panels and translations. Provide keyboard focus, a searchable list fallback and accessible link labels. Check English, Russian and Czech, light and dark themes.
 
-For overview, show roots and important cross-branch links. Expand local children on zoom or explicit focus. Keep cluster projection separate from the canonical tree. On selection, emphasize neighbors and dim unrelated nodes. Avoid creating a false semantic connection between parent cards when aggregating edges. A grouped line must let the reader inspect its actual endpoints.
+Keep the visual groups separate from the canonical tree. Show an unlabeled frame only when two or more cards in its group are visible. Search dims cards and keeps their frames. On selection, emphasize neighbors and dim unrelated nodes. Avoid creating a false semantic connection between parent cards when aggregating edges. A grouped line must let the reader inspect its actual endpoints.
 
 Start with stable deterministic placement and saved client coordinates. Place additions near visible relatives. If necessary use `d3-force` in a worker, pin unaffected nodes, resolve rectangular overlaps and stop the simulation. Avoid a full relayout on every React render. Keep React Flow and layout imports out of core. Add Fuse.js or a panel package only if existing search or resizing is inadequate.
 

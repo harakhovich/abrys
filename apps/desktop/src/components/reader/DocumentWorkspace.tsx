@@ -125,7 +125,7 @@ export function DocumentWorkspace({ projectId, materialId, search }: BookId & { 
         {chats.isError ? <p role="alert">{t('error.generic')}</p> : null}
         {(chatVisible || visited.chat) && (chats.isPending ? <p role="status">{t('project.loading')}</p> : !chats.isError && (
           <DocumentChat projectId={projectId} materialId={materialId} chats={bookChats} selected={selected}
-            visible={chatVisible} sourceThreadId={search.threadId} sourceMessageId={search.messageId}
+            visible={chatVisible} sourceThreadId={search.threadId} sourceMessageId={search.messageId} knowledgeMessage={search.knowledgeMessage}
             onSelectChat={(id) => switchTo('chat', id)} onDraftCreated={finishDraft}
             onResponse={useDocumentUnread.getState().receive} />
         ))}

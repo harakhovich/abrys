@@ -1,4 +1,34 @@
 import {
+  complete,
+  activateKnowledgeMap,
+  getKnowledgeMapBackgroundConsent,
+  getKnowledgeMapProviderBinding,
+  setKnowledgeMapBackgroundConsent,
+  listActivatedKnowledgeMaps,
+  ownsKnowledgeMap,
+  releaseKnowledgeMap,
+  reserveKnowledgeMap,
+  ulid,
+  getProject,
+  getChat,
+  hasBookConversations,
+  readSourceBasedProjectNotes,
+  refreshSourceBasedProjectNotes,
+  getKnowledgeMaterialScope,
+  setKnowledgeMaterialPageLimit,
+  saveKnowledgeMaterialSelections,
+  replaceKnowledgeMaterialSelections,
+  reconcileKnowledgeProject,
+  type KnowledgeMaterialSelectionInput,
+  getKnowledgeSourcePreview,
+  loadVisibleGraph,
+  setKnowledgeConnectionSuppressed,
+  startKnowledgeDiscussion,
+  updateKnowledgeMap,
+  type KnowledgeChatOrigin,
+  type KnowledgeMapUpdateInput,
+  type KnowledgeMapUpdateResult,
+  type KnowledgeSourceRef,
   recoverPdfImports,
   chatBook,
   listChats,
@@ -38,13 +68,16 @@ import { memoryKeychain, tauriDeleteSecret, tauriGetSecret, tauriSetSecret } fro
 import { connectionTestDeps } from './platform/connectionTest';
 import { loadNativeIcons } from './platform/icons';
 import { parseResponseTokenLimit } from './platform/responseLimit';
-import { localInferenceAvailable, localInferenceProvider } from './platform/localInference';
+import { localInferenceAvailable, localInferenceProvider, localProviderId } from './platform/localInference';
 import { useStreaming } from './stores/streaming';
 import { APP_ID } from './brand';
 import { systemLocale } from './i18n';
-import { CHAT_SYSTEM_PROMPT } from 'virtual:abrys/vertical';
+import { CHAT_SYSTEM_PROMPT, buildMap, buildChatContext, generateNotes } from 'virtual:abrys/vertical';
+
+import { createKnowledgeScheduler, type KnowledgeScheduler } from './knowledgeScheduler';
 
 export let ctx: CoreCtx;
+let knowledgeScheduler: KnowledgeScheduler | undefined;
 
 export const isMockMode = import.meta.env.VITE_MOCK === '1';
 
@@ -56,6 +89,9 @@ let clearLocalFiles: () => Promise<void>;
 
 export async function resetLocalProfile() {
   for (const stream of Object.values(useStreaming.getState().byThread)) stream?.controller.abort();
+  delete ctx.onKnowledgeActivity;
+  await knowledgeScheduler?.close();
+  knowledgeScheduler = undefined;
   await deleteAccount(ctx, {
     deleteSecret: isMockMode ? memoryKeychain.deleteSecret : tauriDeleteSecret,
     clearFiles: clearLocalFiles,
@@ -78,8 +114,9 @@ export async function resetLocalProfile() {
   }
 }
 
-export function selectProjectModel(projectId: string, ref: ModelRef | null, role: 'chat' | 'thread' = 'chat') {
-  return setProjectChatModel(ctx.db, projectId, ref, ctx.now().toISOString(), role);
+export async function selectProjectModel(projectId: string, ref: ModelRef | null, role: 'chat' | 'thread' = 'chat') {
+  await setProjectChatModel(ctx.db, projectId, ref, ctx.now().toISOString(), role);
+  if (role === 'chat') await knowledgeScheduler?.activity({ kind: 'execution-changed', projectId });
 }
 
 export function loadProjectContext(projectId: string) {
@@ -205,6 +242,164 @@ export function materialsFor(projectId: string) {
   });
 }
 
+async function knowledgeGeneration(projectId: string, signal: AbortSignal, background = false) {
+  if (background && !isMockMode) await ctx.providers.reload();
+  const { provider, model, caps } = await ctx.providers.resolve('chat', { projectId });
+  const requiresConsent = background && !isMockMode && provider.id !== localProviderId;
+  const consent = requiresConsent ? await getKnowledgeMapProviderBinding(ctx.db, provider.id, model) : null;
+  const canPublish = async (db: CoreCtx['db']) => !requiresConsent || (consent !== null &&
+    (await getKnowledgeMapProviderBinding(db, provider.id, model))?.binding === consent.binding &&
+    await getKnowledgeMapBackgroundConsent(db, projectId) === consent.binding);
+  if (!(await canPublish(ctx.db))) return null;
+  const outputTokens = Math.max(1, Math.min(4096, caps.maxOutputTokens, Math.floor(caps.contextWindow / 4)));
+  return {
+    budgets: { inputTokens: caps.contextWindow - outputTokens, outputTokens, maxReadCalls: 24, maxReadTextChars: 24000 },
+    canPublish,
+    complete: async ({ system, input, maxOutputTokens }: Parameters<KnowledgeMapUpdateInput['complete']>[0], requestSignal = signal) => {
+      if (import.meta.env.VITE_MOCK === '1') {
+        requestSignal.throwIfAborted();
+        const { mockKnowledgeCompletion } = await import('./platform/mockKnowledgeCompletion');
+        return mockKnowledgeCompletion({ system, input, maxOutputTokens });
+      }
+      const current = await ctx.providers.resolve('chat', { projectId });
+      if (current.provider !== provider || current.model !== model || !(await canPublish(ctx.db))) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      requestSignal.throwIfAborted();
+      const result = await complete(provider, {
+        model, signal: requestSignal, maxOutputTokens,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: input }],
+      });
+      if (result.finishReason !== 'stop') throw new Error('Knowledge completion did not finish.');
+      return result.text;
+    },
+  };
+}
+
+async function runMapUpdate(
+  projectId: string,
+  signal: AbortSignal,
+  onProgress: KnowledgeMapUpdateInput['onProgress'],
+  background = false,
+): Promise<KnowledgeMapUpdateResult | null> {
+  const owner = ulid();
+  const now = () => ctx.now().getTime();
+  if (background && !(await getProject(ctx.db, projectId))) return null;
+  if (!(await reserveKnowledgeMap(ctx.db, projectId, owner, now()))) {
+    return { status: 'error', error: { code: 'conflict', message: 'Another window owns the map update.', retryable: true } };
+  }
+  const execution = new AbortController();
+  const linked = AbortSignal.any([signal, execution.signal]);
+  let renewal: Promise<void> | null = null;
+  const keepAlive = setInterval(() => {
+    if (renewal) return;
+    renewal = reserveKnowledgeMap(ctx.db, projectId, owner, now()).then((owned) => {
+      if (!owned) execution.abort();
+    }).catch(() => execution.abort()).finally(() => { renewal = null; });
+  }, 30_000);
+  try {
+    const generation = await knowledgeGeneration(projectId, linked, background);
+    if (!generation) return null;
+    return await updateKnowledgeMap({
+      db: ctx.db, projectId, engine: buildMap, signal: linked, budgets: generation.budgets,
+      ...(background ? { execution: { maxCompletions: 20, maxElapsedMs: 300_000 } } : {}),
+      ownsRun: async (db) => await ownsKnowledgeMap(db, projectId, owner, now()) && await generation.canPublish(db),
+      complete: generation.complete,
+      ...(onProgress ? { onProgress } : {}),
+    });
+  } finally {
+    clearInterval(keepAlive);
+    await renewal;
+    await releaseKnowledgeMap(ctx.db, projectId, owner);
+  }
+}
+
+export async function leaveKnowledgeChat(chatId: string): Promise<void> {
+  const projectId = (await getChat(ctx.db, chatId))?.projectId;
+  if (projectId) knowledgeScheduler?.leaveChat(projectId);
+}
+
+export function knowledgeFor(projectId: string) {
+  return {
+    project: () => getProject(ctx.db, projectId),
+    sourceChats: () => projectChats(projectId),
+    incompleteBookCoverage: () => hasBookConversations(ctx.db, projectId),
+    sourceMaterials: () => materialsFor(projectId).list(),
+    graph: async (signal: AbortSignal) => ({
+      ...await loadVisibleGraph(ctx.db, projectId, signal, 'active'),
+      suppressed: (await loadVisibleGraph(ctx.db, projectId, signal, 'suppressed')).connections,
+    }),
+    source: (ref: KnowledgeSourceRef, signal?: AbortSignal) =>
+      getKnowledgeSourcePreview(ctx.db, projectId, ref, signal ? { signal } : undefined),
+    background: async () => {
+      if (isMockMode) return null;
+      const { provider, model } = await ctx.providers.resolve('chat', { projectId });
+      if (provider.id === localProviderId) return null;
+      const info = await getKnowledgeMapProviderBinding(ctx.db, provider.id, model);
+      if (!info) return null;
+      return { ...info, allowed: info.binding === await getKnowledgeMapBackgroundConsent(ctx.db, projectId) };
+    },
+    setBackground: async (binding: string | null) => {
+      if (binding) {
+        const { provider, model } = await ctx.providers.resolve('chat', { projectId });
+        const current = await getKnowledgeMapProviderBinding(ctx.db, provider.id, model);
+        if (!current || current.binding !== binding) throw new Error('The map model changed.');
+      }
+      await setKnowledgeMapBackgroundConsent(ctx.db, projectId, binding);
+      await knowledgeScheduler?.activity({ kind: 'execution-changed', projectId });
+    },
+    activate: async () => {
+      await activateKnowledgeMap(ctx.db, projectId);
+      knowledgeScheduler?.activate(projectId);
+    },
+    subscribe: (listener: (revoked: boolean) => void) => knowledgeScheduler?.subscribe(projectId, listener),
+    status: () => knowledgeScheduler?.status(projectId),
+    update: async (signal: AbortSignal, onProgress: KnowledgeMapUpdateInput['onProgress']) =>
+      knowledgeScheduler?.update(projectId, signal, onProgress) ?? runMapUpdate(projectId, signal, onProgress),
+    notes: (signal?: AbortSignal) => readSourceBasedProjectNotes(ctx.db, projectId, signal),
+    refreshNotes: (signal: AbortSignal) => {
+      const refresh = async () => {
+        const generation = await knowledgeGeneration(projectId, signal);
+        if (!generation) throw new Error('Notes model unavailable.');
+        return refreshSourceBasedProjectNotes({
+          db: ctx.db, projectId, engine: generateNotes, signal, now: ctx.now().toISOString(), ...generation,
+        });
+      };
+      return knowledgeScheduler?.foreground(refresh, signal) ?? refresh();
+    },
+    discuss: (origin: KnowledgeChatOrigin) => startKnowledgeDiscussion(ctx, { projectId, origin }),
+    suppress: (connectionId: string, suppressed: boolean) =>
+      setKnowledgeConnectionSuppressed(ctx.db, projectId, connectionId, suppressed),
+  };
+}
+
+export function knowledgeMaterialFor(projectId: string, materialId: string) {
+  return {
+    scope: () => getKnowledgeMaterialScope(ctx.db, projectId, materialId),
+    setLimit: async (page: number) => {
+      const result = await setKnowledgeMaterialPageLimit(ctx.db, projectId, materialId, page);
+      if (result.status === 'saved') {
+        await knowledgeScheduler?.activity({ kind: 'revoked', projectId });
+        await reconcileKnowledgeProject({ db: ctx.db, projectId });
+      }
+      return result;
+    },
+    saveSelection: async (selections: readonly KnowledgeMaterialSelectionInput[]) => {
+      const result = await saveKnowledgeMaterialSelections(ctx.db, projectId, materialId, { kind: 'explicit', selections });
+      if (result.status === 'saved') await knowledgeScheduler?.activity({ kind: 'changed', projectId });
+      return result;
+    },
+    clear: async () => {
+      const result = await replaceKnowledgeMaterialSelections(ctx.db, projectId, materialId, { kind: 'explicit', selections: [] });
+      if (result.status === 'saved') {
+        await knowledgeScheduler?.activity({ kind: 'revoked', projectId });
+        await reconcileKnowledgeProject({ db: ctx.db, projectId });
+      }
+      return result;
+    },
+  };
+}
+
 let opening: Promise<CoreCtx> | null = null;
 
 export function initApp(): Promise<CoreCtx> {
@@ -255,12 +450,25 @@ async function openApp(): Promise<CoreCtx> {
       chatSystemPrompt: CHAT_SYSTEM_PROMPT,
     };
   }
+  const main = isMockMode || (await import('@tauri-apps/api/window')).getCurrentWindow().label === 'main';
+  knowledgeScheduler = createKnowledgeScheduler({
+    main, now: () => ctx.now().getTime(),
+    background: (projectId, signal) => runMapUpdate(projectId, signal, undefined, true),
+    manual: async (projectId, signal, progress) => {
+      const result = await runMapUpdate(projectId, signal, progress);
+      if (!result) throw new Error('Map model unavailable.');
+      return result;
+    },
+  });
+  ctx.onKnowledgeActivity = knowledgeScheduler.activity;
+  ctx.buildKnowledgeChatContext = buildChatContext;
   ctx.projectMemoryWritePrompt = PROJECT_MEMORY_WRITE_PROMPT;
   ctx.extractPdf = async (bytes, signal) => (await import('./platform/pdfReader')).extractPdf(bytes, signal);
   ctx.config = readContextConfig({ CHAT_RECENT_MESSAGES: import.meta.env.CHAT_RECENT_MESSAGES });
   if (!window.location.pathname.startsWith('/artifacts/')) {
     await recoverStreaming(ctx.db);
     await recoverPdfImports(ctx);
+    if (main) knowledgeScheduler.recover(await listActivatedKnowledgeMaps(ctx.db));
     void resumeIndexQueue(ctx).catch(() => undefined);
   }
   return ctx;

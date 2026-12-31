@@ -18,8 +18,11 @@ import { useSession } from '../../session';
 import { Button } from '../ui/button';
 import { BookPanel } from './BookPanel';
 import type { BookId, DocumentSearch } from '../../lib/documentLocation';
+import { knowledgeFor } from '../../app';
 import { ReadingPane } from './ReadingPane';
 import '../../styles/reader.css';
+
+import { KnowledgeMaterialControls } from './KnowledgeMaterialControls';
 
 type DiscussionFilter = readonly string[] | 'all';
 type Reader = ReturnType<typeof reader>;
@@ -43,14 +46,31 @@ export function ReaderPage(route: Route) {
     queryFn: () => sourcesForMessage(source!),
     enabled: !!source,
   });
-  const citation = link.data?.find(
+  const { knowledgePage, knowledgeStart, knowledgeEnd, knowledgeVersion } = route;
+  const passage = useQuery({
+    queryKey: ['knowledge', projectId, 'passage', materialId, knowledgePage, knowledgeStart, knowledgeEnd, knowledgeVersion],
+    enabled: knowledgeVersion !== undefined,
+    queryFn: async ({ signal }) => {
+      if (knowledgePage === undefined || knowledgeStart === undefined || knowledgeEnd === undefined || knowledgeVersion === undefined) return null;
+      const preview = await knowledgeFor(projectId).source({
+        kind: 'passage', materialId, page: knowledgePage, version: knowledgeVersion,
+        span: { start: knowledgeStart, end: knowledgeEnd },
+      }, signal);
+      if (preview.status !== 'available') return null;
+      const focus: BookSelection = {
+        type: 'text', ranges: [{ page: knowledgePage, start: knowledgeStart, end: knowledgeEnd, text: preview.text }],
+      };
+      return { page: knowledgePage, excerpt: preview.text, focus, available: true };
+    },
+  });
+  const citation = passage.data ?? link.data?.find(
     (row) => row.marker === marker && row.materialId === materialId && row.projectId === projectId,
   );
-  if (book.isPending || threads.isPending || (source && link.isPending)) return <p>{t('project.loading')}</p>;
-  const unavailable = !book.data || (source && !citation?.available);
+  if (book.isPending || threads.isPending || (source && link.isPending) || (knowledgeVersion && passage.isPending)) return <p>{t('project.loading')}</p>;
+  const unavailable = !book.data || ((source || knowledgeVersion) && !citation?.available);
   return (
     <Reader
-      key={source ? source + marker : 'book'}
+      key={source ? source + marker : knowledgeVersion ? [knowledgeVersion, knowledgePage, knowledgeStart, knowledgeEnd].join(':') : 'book'}
       api={api}
       route={route}
       threads={threads.data ?? []}
@@ -73,7 +93,7 @@ function Reader({
   book: Book | undefined;
   citation: { page: number; excerpt: string; focus: BookSelection | null } | undefined;
 }) {
-  const { projectId, materialId, source, visible } = route;
+  const { projectId, materialId, source, visible, knowledgeVersion } = route;
   const { t } = useSession();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -101,13 +121,13 @@ function Reader({
   });
   const last = useRef(state);
   useEffect(() => {
-    if (!book || source) return;
+    if (!book || source || knowledgeVersion) return;
     last.current = state;
     const timer = setTimeout(() => void api.save(state).catch(() => setFailed(true)), 100);
     return () => clearTimeout(timer);
-  }, [api, state, book, source]);
+  }, [api, state, book, source, knowledgeVersion]);
   useEffect(() => {
-    if (!book || source) return;
+    if (!book || source || knowledgeVersion) return;
     const save = () => {
       void api.save(last.current).catch(() => setFailed(true));
     };
@@ -116,7 +136,7 @@ function Reader({
       window.removeEventListener('pagehide', save);
       save();
     };
-  }, [api, book, source]);
+  }, [api, book, source, knowledgeVersion]);
   const patch = useCallback((change: Partial<ReadingState>) => setState((current) => ({ ...current, ...change })), []);
   const position = (page: number, offset = 0, focus?: BookSelection) => {
     setJump({ page, offset, focus });
@@ -197,7 +217,11 @@ function Reader({
   return (
     <div className="workspace book-workspace">
       <section className="chat book-reader">
-        {threads.length > 0 && <header className="topbar">
+        {book && <header className="topbar">
+            {!source && !knowledgeVersion && <KnowledgeMaterialControls
+              projectId={projectId} materialId={materialId} selection={panel?.selection}
+            />}
+            {threads.length > 0 &&
             <Button
               variant="ghost"
               size="action"
@@ -208,7 +232,7 @@ function Reader({
             >
               <AppIcon name="thread" size={16} />
               {t('thread.all')}
-            </Button>
+            </Button>}
         </header>}
         {failed && <p role="alert">{t('error.generic')}</p>}
         {!book ? (
@@ -269,6 +293,7 @@ function Reader({
         panel && (
           <BookPanel
             key={panel.id}
+            focusMessageId={route.discussion === panel.id ? route.messageId : undefined}
             draft={panel}
             missing={!book}
             saved={threads.some((d) => d.id === panel.id)}

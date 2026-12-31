@@ -108,6 +108,18 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../../../../packages/core/migrations/0016_remove_knowledge_map.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 17,
+            description: "knowledge v1",
+            sql: include_str!("../../../../packages/core/migrations/0017_knowledge_v1.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 18,
+            description: "chat knowledge origin",
+            sql: include_str!("../../../../packages/core/migrations/0018_chat_knowledge_origin.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

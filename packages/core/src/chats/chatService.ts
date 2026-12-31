@@ -1,7 +1,7 @@
 import { prepareDiscussion, documentAnchor, chatBook, type DocumentDraft } from '../materials/reader';
 import { bookDefinitionsFor, bookTools } from '../materials/bookTools';
 import type { CoreCtx } from '../ctx';
-import { iso } from '../ctx';
+import { iso, notifyKnowledge } from '../ctx';
 import { createChat as insertChat, getChat, replaceAutomaticTitle, touchChat, updateChat } from '../db/repos/chatsRepo';
 import {
   getMessage,
@@ -55,9 +55,23 @@ export async function moveChat(ctx: CoreCtx, chatId: string, projectId: string |
     const project = await getProject(ctx.db, projectId);
     if (!project || project.archived) throw new Error('project not found');
   }
-  await ctx.db.execute('UPDATE chats SET project_id = $2, updated_at = $3 WHERE id = $1', [chatId, projectId, iso(ctx)]);
+  // A move to another project clears the Knowledge origin.
+  // A move to the same project keeps it. One statement keeps
+  // the project change and the origin clear atomic.
+  await ctx.db.transaction(async (tx) => {
+    await tx.execute(
+      `UPDATE chats SET project_id = $2,
+         knowledge_origin_json = CASE WHEN $2 IS NOT $3 THEN NULL ELSE knowledge_origin_json END,
+         updated_at = $4 WHERE id = $1`,
+      [chatId, projectId, chat.projectId, iso(ctx)],
+    );
+  });
   const moved = await getChat(ctx.db, chatId);
   if (!moved) throw new Error('chat not found');
+  if (chat.projectId !== projectId) {
+    if (chat.projectId) await notifyKnowledge(ctx, { kind: 'revoked', projectId: chat.projectId });
+    if (projectId) await notifyKnowledge(ctx, { kind: 'changed', projectId });
+  }
   return moved;
 }
 
@@ -68,11 +82,14 @@ export async function createChat(ctx: CoreCtx, input: { projectId?: string | nul
 export { getChat, getMessage, getProject, listProjects, listMessages, recoverStreaming, updateChat, updateProject };
 
 export async function deleteChat(ctx: CoreCtx, chatId: string): Promise<void> {
+  const projectId = (await getChat(ctx.db, chatId))?.projectId;
   await ctx.db.execute('DELETE FROM chats WHERE id = $1', [chatId]);
+  if (projectId) await notifyKnowledge(ctx, { kind: 'revoked', projectId });
 }
 
 export async function deleteProject(ctx: CoreCtx, projectId: string): Promise<void> {
   await ctx.db.execute('DELETE FROM projects WHERE id = $1', [projectId]);
+  await notifyKnowledge(ctx, { kind: 'revoked', projectId });
   discardMemoryUndo(ctx, { scope: 'project', projectId });
   const unused = await deleteUnusedBlobs(ctx.db);
   for (const sha of unused) await ctx.files.remove(sha);
@@ -258,7 +275,17 @@ export async function* editUserMessage(
   });
 }
 
-async function* streamInto(
+async function* streamInto(ctx: CoreCtx, input: Parameters<typeof streamCommittedTurn>[1]): AsyncGenerator<SendEvent> {
+  const { originalProjectId: projectId, assistantId: streamId } = input;
+  await notifyKnowledge(ctx, { kind: 'stream-start', projectId, streamId });
+  try {
+    yield* streamCommittedTurn(ctx, input);
+  } finally {
+    await notifyKnowledge(ctx, { kind: 'stream-end', projectId, streamId });
+  }
+}
+
+async function* streamCommittedTurn(
   ctx: CoreCtx,
   input: {
     chatId: string;
@@ -394,7 +421,8 @@ async function* streamInto(
   };
 
   const temperature = resolved.caps.reasoning ? undefined : resolved.params.temperature;
-  const memoryTools = input.allowMemoryWrites && supported ? createMemoryTools(ctx, assembled.memory, {
+  const memoryTools = input.allowMemoryWrites && supported && !assembled.hasKnowledgeContext
+    ? createMemoryTools(ctx, assembled.memory, {
     expectedProjectId: projectId,
     threadId: input.threadId,
     turnMessageId: input.turnMessageId,
@@ -514,6 +542,8 @@ export async function activateVersion(ctx: CoreCtx, messageId: string): Promise<
   const root = message.versionOf ?? message.id;
   await ctx.db.execute('UPDATE messages SET is_active_version = 0 WHERE id = $1 OR version_of = $1', [root]);
   await ctx.db.execute('UPDATE messages SET is_active_version = 1 WHERE id = $1', [messageId]);
+  const { projectId } = await resolveEffectiveProject(ctx.db, message.threadId);
+  if (projectId) await notifyKnowledge(ctx, { kind: 'revoked', projectId });
 }
 
 export async function setPinned(ctx: CoreCtx, messageId: string, pinned: boolean): Promise<void> {

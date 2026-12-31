@@ -1,6 +1,6 @@
 import { quotation, selectionPage, type DocumentDraft } from '@abrys/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { discussionMessages, reader, selectProjectModel } from '../../app';
 import { useSendMessage } from '../../hooks/useSendMessage';
 import { useSession } from '../../session';
@@ -9,6 +9,7 @@ import { Button } from '../ui/button';
 
 export function BookPanel({
   draft,
+  focusMessageId,
   saved,
   text,
   onText,
@@ -21,6 +22,7 @@ export function BookPanel({
   missing,
 }: {
   draft: DocumentDraft;
+  focusMessageId?: string | undefined;
   saved: boolean;
   text: string;
   onText: (value: string) => void;
@@ -37,9 +39,21 @@ export function BookPanel({
   const { id, projectId, materialId, selection } = draft;
   const live = useSendMessage('', id);
   const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => input.current?.focus(), [id]);
+  const panel = useRef<HTMLElement>(null);
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusMessageId) input.current?.focus();
+  }, [id, focusMessageId]);
   const api = reader(projectId, materialId);
   const messages = useQuery({ queryKey: ['messages', id], queryFn: () => discussionMessages(id) });
+  useLayoutEffect(() => {
+    if (!focusMessageId || !messages.data || focused.current === focusMessageId) return;
+    const message = panel.current?.querySelector(`[data-message-id="${CSS.escape(focusMessageId)}"]`);
+    if (message) {
+      message.scrollIntoView({ block: 'center' });
+      focused.current = focusMessageId;
+    }
+  }, [focusMessageId, messages.data]);
   const vision = useQuery({
     queryKey: ['vision', projectId],
     queryFn: api.vision,
@@ -61,6 +75,7 @@ export function BookPanel({
   };
   return (
     <ThreadFrame
+      panel={panel}
       onClose={onClose}
       breadcrumbs={[t('reader.page') + ' ' + selectionPage(selection)]}
       {...(onBack ? { onBack } : {})}

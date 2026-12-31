@@ -1,5 +1,5 @@
 import type { CoreCtx } from '../ctx';
-import { iso } from '../ctx';
+import { iso, notifyKnowledge } from '../ctx';
 import { replaceModels, upsertProvider, listProviders, type ProviderRecord } from '../db/repos/providersRepo';
 import { deleteSetting, getSetting, setSetting } from '../db/repos/settingsRepo';
 import { ulid } from '../domain/ulid';
@@ -62,6 +62,7 @@ export async function saveAzureProvider(
     [JSON.stringify({ providerId: id, modelId: firstChat.modelId })],
   );
   await ctx.providers.reload();
+  await notifyKnowledge(ctx, { kind: 'execution-changed', projectId: null });
   return id;
 }
 
@@ -134,6 +135,7 @@ export async function saveCompatibleProvider(
     [JSON.stringify({ providerId: id, modelId: firstChat.modelId })],
   );
   await ctx.providers.reload();
+  await notifyKnowledge(ctx, { kind: 'execution-changed', projectId: null });
   return id;
 }
 
@@ -142,11 +144,9 @@ export async function listConfiguredProviders(ctx: CoreCtx): Promise<ProviderRec
 }
 
 export async function setModelRole(ctx: CoreCtx, role: ModelRole, ref: ModelRef | null): Promise<void> {
-  if (!ref) {
-    await deleteSetting(ctx.db, `models.${role}`);
-    return;
-  }
-  await setSetting(ctx.db, `models.${role}`, ref);
+  if (!ref) await deleteSetting(ctx.db, `models.${role}`);
+  else await setSetting(ctx.db, `models.${role}`, ref);
+  if (role === 'chat') await notifyKnowledge(ctx, { kind: 'execution-changed', projectId: null });
 }
 
 export async function readModelRoles(ctx: CoreCtx): Promise<Partial<Record<ModelRole, ModelRef>>> {

@@ -7,9 +7,14 @@ export interface DocumentSearch {
   chatId?: string;
   threadId?: string;
   messageId?: string;
+  knowledgeMessage?: string;
   discussion?: string;
   source?: string;
   marker?: number;
+  knowledgeVersion?: string;
+  knowledgePage?: number;
+  knowledgeStart?: number;
+  knowledgeEnd?: number;
 }
 
 export interface BookId {
@@ -41,6 +46,6 @@ export function saveDocumentPreference(book: BookId, view: DocumentView, chatId?
   }
 }
 
-export function documentLocation(params: BookId, search = documentPreference(params)) {
+export function documentLocation(params: BookId, search: DocumentSearch = documentPreference(params)) {
   return { to: '/projects/$projectId/read/$materialId' as const, params, search };
 }

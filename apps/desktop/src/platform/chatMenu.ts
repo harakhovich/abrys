@@ -5,6 +5,7 @@ import type { MenuPoint } from './messageMenu';
 export const nativeChatMenus = isTauri();
 
 export async function createChatMenu(options: {
+  leadingActions?: readonly { label: string; run: () => void }[];
   renameLabel: string;
   moveLabel?: string;
   deleteDisabled?: boolean;
@@ -25,12 +26,17 @@ export async function createChatMenu(options: {
       resources.push(item);
       items.push(item);
     };
-    await add(options.renameLabel, options.onRename);
-    if (options.onMove && options.moveLabel) await add(options.moveLabel, options.onMove);
-    if (options.onDelete || options.deleteDisabled) {
+    const separate = async () => {
       const separator = await PredefinedMenuItem.new({ item: 'Separator' });
       resources.push(separator);
       items.push(separator);
+    };
+    for (const action of options.leadingActions ?? []) await add(action.label, action.run);
+    if (options.leadingActions?.length) await separate();
+    await add(options.renameLabel, options.onRename);
+    if (options.onMove && options.moveLabel) await add(options.moveLabel, options.onMove);
+    if (options.onDelete || options.deleteDisabled) {
+      if (!options.leadingActions?.length) await separate();
       await add(options.deleteLabel, options.deleteDisabled ? undefined : options.onDelete);
     }
     const menu = await Menu.new({ items });

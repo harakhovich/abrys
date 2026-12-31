@@ -1,0 +1,1 @@
+export const CHAT_SYSTEM_PROMPT: string = 'FIXTURE_VERTICAL_PROMPT_3b8a1f';

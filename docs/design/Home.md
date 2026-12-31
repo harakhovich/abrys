@@ -40,7 +40,7 @@ This directory is the **current product and design specification**. It documents
 [[Tutor System Prompt]] · [[Final Turn Template]] · [[Thread Type Instructions]] · [[Thread Summary Prompt]] · [[Title and Classifier Prompts]] · [[i18n]]
 
 ## Projects
-[[Projects — Model]] · [[Project Memory]]
+[[Projects — Model]] · [[Project Memory]] · [[Project Knowledge Map and Notes]]
 
 ## Testing
 [[Testing Strategy]] · [[Test Fixtures and Commands]]

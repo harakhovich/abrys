@@ -100,6 +100,53 @@ Desktop uses the Tauri Menu API. A regular web page cannot add its own item to t
 
 macOS uses SF Symbols through AppKit and applies transparent PNGs as single-color masks. Windows uses Segoe Fluent Icons or Segoe MDL2 Assets. A vector fallback is used when the native command is unavailable. Native macOS menus use Tauri `NativeIcon` template images; Windows uses RGBA system glyphs.
 
+## Knowledge map fixture route (T16)
+
+The read-only knowledge map is shown only through a development fixture
+route at `/knowledge-map-fixture`. The route is registered only when
+`VITE_MOCK=1` and `VITE_KNOWLEDGE_MAP_FIXTURE=1` are set at build time.
+A normal build emits no fixture route, no fixture chunk and no visible
+link. The fixture holds data in memory only. It writes no database rows
+and calls no core operation or engine. `@xyflow/react` 13.1.0 (MIT,
+peer React >= 18) is used for the canvas only. Layout, positions and
+viewport state stay in the desktop client. No product map route is added
+in this change.
+
+## Knowledge map inspectors in the fixture (T17)
+
+Card and connection inspectors, source opening, and return state are
+implemented only on the development fixture route. The fixture resolves
+synthetic sources in memory and shows a fixture source view instead of
+navigating to a real chat or reader. The map saves its selection, view,
+and viewport before the source view opens, and restores them on return.
+No production map route, database read, or engine call is added. The
+app-boundary props accept a source resolver and an open handler. A
+future product route wires those props to scoped core reads and to the
+existing chat and reader routes.
+
+## Knowledge notes reader in the fixture (T18)
+
+The notes reader is shown only through a development fixture
+route at `/knowledge-notes-fixture`. The route uses the same
+build-time gate as the map fixture. A normal build emits no
+notes fixture route, no fixture chunk and no visible link.
+The reusable reader accepts a `KnowledgeNote` DTO, a scope,
+freshness, and injected source and refresh actions. It reads
+no database and calls no engine. Citation keys resolve only
+inside the section that contains the link. The fixture holds
+project and card notes in memory, simulates refresh success
+and failure, and keeps the previous note visible on failure.
+No production notes route or generation change is added.
+
+## Project Knowledge integration (T19–T22)
+
+The fixture sections above describe the original fixture changes. The project routes now wire the same map and Notes views to scoped Core operations.
+
+- Connection feedback uses a versioned `knowledge_state` record. Its key uses the same endpoints, direction, normalized label, and origin as graph patch validation. It preserves the stored connection and its evidence. A new label or origin identifies a different connection.
+- Core stores material evidence for graph records, summaries, and Notes separately from user-visible citations. It conservatively withholds an affected graph record when any of its stored material evidence loses access. Reconciliation requeues current evidence from a removed card.
+- Chat source navigation focuses the stored message in its branch. The chat route shows the verified excerpt separately from the rendered message. Material source navigation verifies the source again and uses the reader's existing text highlight.
+- The mock browser uses a deterministic completion adapter for Knowledge. It exercises the real engine and publication operations. It cannot measure discovery quality or provider token usage.
+
 ## TeX fences
 
 Completed `tex` and `latex` blocks get a "Formulas / Source" switch. Only explicit `$…$`, `$$…$$`, `\(…\)`, and `\[…\]` regions are extracted; preamble and comments are not compiled. KaTeX runs with `trust:false`. The full source is kept for viewing and copying. LaTeX-to-PDF compilation, custom packages, and code execution are out of scope.

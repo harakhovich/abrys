@@ -1,5 +1,6 @@
+import { resolveEffectiveProject } from '../context/buildTurn';
 import type { CoreCtx } from '../ctx';
-import { iso } from '../ctx';
+import { iso, notifyKnowledge } from '../ctx';
 import { getMessage } from '../db/repos/messagesRepo';
 import { getSetting, setSetting } from '../db/repos/settingsRepo';
 import {
@@ -124,7 +125,8 @@ export async function deleteThread(ctx: CoreCtx, threadId: string): Promise<void
   const thread = await getThread(ctx.db, threadId);
   if (!thread) throw new Error('thread not found');
   if (thread.kind === 'main') throw new Error('main thread cannot be deleted');
-  return ctx.db.transaction(async (db) => {
+  const { projectId } = await resolveEffectiveProject(ctx.db, threadId);
+  await ctx.db.transaction(async (db) => {
     // Remove Merge summaries produced by this side thread and its descendants;
     // deleting the threads themselves cascades messages and nested threads.
     await db.execute(
@@ -139,6 +141,7 @@ export async function deleteThread(ctx: CoreCtx, threadId: string): Promise<void
     await db.execute('DELETE FROM threads WHERE id = $1', [threadId]);
     await db.execute('UPDATE threads SET context_revision = context_revision + 1 WHERE id = $1', [thread.parentThreadId]);
   });
+  if (projectId) await notifyKnowledge(ctx, { kind: 'revoked', projectId });
 }
 
 export async function markThreadRead(ctx: CoreCtx, threadId: string, messageId?: string): Promise<void> {

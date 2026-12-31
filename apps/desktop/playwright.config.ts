@@ -22,6 +22,6 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: false,
     timeout: 60_000,
-    env: { VITE_MOCK: '1' },
+    env: { VITE_MOCK: '1', VITE_KNOWLEDGE_MAP_FIXTURE: '1' },
   },
 });

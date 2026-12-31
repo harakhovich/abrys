@@ -1,3 +1,4 @@
+export type { KnowledgeActivity } from './ctx';
 export const version = '0.1.0';
 
 export type { SqlDriver, SqlValue } from './db/sqlDriver';
@@ -201,3 +202,136 @@ export { messageSources } from './search/citations';
 export { recoverPdfImports, resumeIndexQueue } from './materials/ingest';
 
 export { suggestChatTitle } from './chats/chatTitle';
+
+export type {
+  KnowledgeBatchSource,
+  KnowledgeBuildChatContextFunction,
+  KnowledgeBuildChatContextInput,
+  KnowledgeBuildMapInput,
+  KnowledgeCard,
+  KnowledgeCardMetadata,
+  KnowledgeChatContextOrigin,
+  KnowledgeChatOrigin,
+  KnowledgeChatOriginReadOptions,
+  KnowledgeChatOriginReadResult,
+  StartKnowledgeDiscussionInput,
+  StartKnowledgeDiscussionResult,
+  KnowledgeChatContextResult,
+  KnowledgeCompactConnection,
+  KnowledgeCompletionRequest,
+  KnowledgeConnection,
+  KnowledgeConnectionOrigin,
+  KnowledgeConnectionView,
+  KnowledgeCreateCard,
+  KnowledgeCreateConnection,
+  KnowledgeDiscussion,
+  KnowledgeDiscussionDraft,
+  KnowledgeDiscussionView,
+  KnowledgeEngine,
+  KnowledgeEngineBudgets,
+  KnowledgeEngineContext,
+  KnowledgeEngineReads,
+  KnowledgeError,
+  KnowledgeErrorCode,
+  KnowledgeGenerateNotesInput,
+  KnowledgeGenerateNotesResult,
+  KnowledgeGraphPatch,
+  KnowledgeMaterialSavedSelection,
+  KnowledgeMaterialScopeState,
+  KnowledgeMaterialSelectionKind,
+  KnowledgeModelCompletion,
+  KnowledgeNote,
+  KnowledgeNotesPlanItem,
+  KnowledgeNotesDocumentContext,
+  KnowledgeNotesSectionDraft,
+  KnowledgeNotesSectionInput,
+  KnowledgeNotesEngineContext,
+  KnowledgeOverviewCard,
+  KnowledgePage,
+  KnowledgePageRequest,
+  KnowledgePatchEndpoint,
+  KnowledgeScope,
+  KnowledgeSection,
+  KnowledgeSourceExcerpt,
+  KnowledgeSourceHandle,
+  KnowledgeSourceRef,
+  KnowledgeSourceSelection,
+  KnowledgeSpan,
+  KnowledgeUpdateCard,
+  KnowledgeUpdateConnection,
+} from './knowledge/types';
+export { parseKnowledgeGraphPatch } from './knowledge/validation';
+export {
+  updateKnowledgeMap,
+  type KnowledgeBuildMapFunction,
+  type KnowledgeMapUpdateInput,
+  type KnowledgeMapUpdateProgress,
+  type KnowledgeMapUpdateResult,
+} from './knowledge/updateKnowledgeMap';
+export {
+  buildKnowledgeMaterialReadPolicy,
+  getKnowledgeMaterialScope,
+  replaceKnowledgeMaterialSelections,
+  saveKnowledgeMaterialSelections,
+  setKnowledgeMaterialPageLimit,
+  type KnowledgeMaterialPageLimitResult,
+  type KnowledgeMaterialPolicyBuildResult,
+  type KnowledgeMaterialPolicyInput,
+  type KnowledgeMaterialScopeErrorReason,
+  type KnowledgeMaterialScopeOptions,
+  type KnowledgeMaterialScopeReadResult,
+  type KnowledgeMaterialSelectionInput,
+  type KnowledgeMaterialSelectionSourceInput,
+  type KnowledgeMaterialSelectionsSaveResult,
+} from './knowledge/materialScope';
+export {
+  checkKnowledgeScopedSourcesCurrent,
+  classifyKnowledgePassageRefs,
+  loadKnowledgeAuthorizedPassages,
+  loadKnowledgeMaterialPolicies,
+  resolveKnowledgeScopedSource,
+  type KnowledgeScopedMaterialPolicy,
+  type KnowledgeScopedSource,
+} from './knowledge/scopedSources';
+export {
+  reconcileKnowledgeProject,
+  type KnowledgeReconcileProjectInput,
+  type KnowledgeReconcileProjectResult,
+} from './knowledge/reconcileProject';
+export {
+  readSourceBasedProjectNotes,
+  refreshSourceBasedProjectNotes,
+  type KnowledgeGenerateNotesFunction,
+  type KnowledgeNotesReadResult,
+  type KnowledgeNotesRefreshInput,
+  type KnowledgeNotesRefreshResult,
+  type KnowledgeNoteStatus,
+} from './knowledge/projectNotes';
+export {
+  activateKnowledgeMap, getKnowledgeMapBackgroundConsent, getKnowledgeMapProviderBinding, listActivatedKnowledgeMaps,
+  ownsKnowledgeMap, releaseKnowledgeMap, reserveKnowledgeMap, setKnowledgeMapBackgroundConsent,
+} from './knowledge/mapActivation';
+export { hasBookConversations } from './knowledge/documentSources';
+export { getKnowledgeChatOrigin, startKnowledgeDiscussion } from './knowledge/chatOrigin';
+export {
+  loadKnowledgeChatContext,
+  type KnowledgeChatContextLoadInput,
+} from './knowledge/chatContext';
+export {
+  getKnowledgeCard,
+  getKnowledgeChildren,
+  getKnowledgeConnections,
+  getKnowledgeDiscussions,
+  getKnowledgeMapOverview,
+  getKnowledgeSourcePreview,
+  searchKnowledgeCards,
+  type KnowledgeNavigationCard,
+  type KnowledgeNavigationCardFreshness,
+  type KnowledgeNavigationConnection,
+  type KnowledgeNavigationConnectionDirection,
+  type KnowledgeNavigationOptions,
+  type KnowledgeSourcePreview,
+} from './knowledge/navigation';
+
+export { setKnowledgeConnectionSuppressed } from './knowledge/storage';
+export { loadVisibleGraph } from './knowledge/navigation';

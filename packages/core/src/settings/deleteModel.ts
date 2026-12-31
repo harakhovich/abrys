@@ -1,4 +1,4 @@
-import type { CoreCtx } from '../ctx';
+import { notifyKnowledge, type CoreCtx } from '../ctx';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { ModelRef } from '../llm/registry';
 import { projectOverrides } from '../llm/modelOverrides';
@@ -98,6 +98,7 @@ export async function deleteConfiguredModel(
     return cleanupId;
   });
   await ctx.providers.reload();
+  await notifyKnowledge(ctx, { kind: 'execution-changed', projectId: null });
   if (cleanupId) await retrySecretDeletions(ctx, deleteSecret, [cleanupId]);
 }
 
@@ -117,4 +118,5 @@ export async function deleteLocalModel(ctx: CoreCtx, modelId: string, options: D
   const ref: ModelRef = { providerId: options.localProviderId, modelId };
   await ctx.db.transaction((db) => reconcileReferences(db, ref, options));
   await ctx.providers.reload();
+  await notifyKnowledge(ctx, { kind: 'execution-changed', projectId: null });
 }
