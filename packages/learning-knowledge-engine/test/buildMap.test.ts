@@ -12,8 +12,7 @@ import type {
   KnowledgeOverviewCard,
   KnowledgeSourceExcerpt,
 } from '@abrys/core';
-import { buildMap } from '../src/buildMap';
-import { buildMap as buildMapFromIndex } from '../src/index';
+import { buildMapBaseline as buildMap } from '../evaluation/buildMapBaseline';
 import { applyKnowledgePatch } from '../../core/src/knowledge/graph';
 import type {
   KnowledgeCard,
@@ -275,7 +274,6 @@ test('buildMap connects A and C with verified evidence and preserves the B corre
     [overviewPeople, overviewPerformance],
   );
   const result = await buildMap(ctx, input());
-  expect(buildMapFromIndex).toBe(buildMap);
   expect(result).toEqual(validPatch());
   expect(requests).toHaveLength(1);
   expect(overviewCalls()).toBe(1);

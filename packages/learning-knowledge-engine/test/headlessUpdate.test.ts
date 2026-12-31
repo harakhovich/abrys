@@ -10,7 +10,8 @@ import type {
   SqlDriver,
 } from '@abrys/core';
 import { setKnowledgeConnectionSuppressed } from '../../core/src/knowledge/storage';
-import { buildMap, buildMapBaseline } from '../src/buildMap';
+import { buildMap } from '../src/buildMap';
+import { buildMapBaseline } from '../evaluation/buildMapBaseline';
 import { createChat } from '../../core/src/db/repos/chatsRepo';
 import { insertMessage } from '../../core/src/db/repos/messagesRepo';
 import { createProject } from '../../core/src/db/repos/projectsRepo';

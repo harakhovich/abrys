@@ -3,7 +3,8 @@ import { join, resolve } from 'node:path';
 import {
   OpenAICompatibleProvider, complete, estimateTokens, loadVisibleGraph, updateKnowledgeMap, type KnowledgeModelCompletion,
 } from '@abrys/core';
-import { buildMap, buildMapBaseline } from '../src/buildMap';
+import { buildMap } from '../src/buildMap';
+import { buildMapBaseline } from './buildMapBaseline';
 import { mapEvaluationReview, mapEvaluationTopics } from './mapCorpus';
 import { appendEvaluationTopics, seedNotesEvaluation } from './runNotesEvaluation';
 
