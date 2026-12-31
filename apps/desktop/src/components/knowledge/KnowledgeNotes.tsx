@@ -326,7 +326,7 @@ export function KnowledgeNotes({
               {t(scope.kind === 'card' && !onRefresh ? 'knowledgeNotes.emptyArchivedCard'
                 : scope.kind === 'card' ? 'knowledgeNotes.emptyCard' : 'knowledgeNotes.emptyDocument')}
             </p>}
-            {(showUpdate || refreshing) && <div className="knowledge-notes-status-row">
+            {(showUpdate || refreshing || freshness === 'stale') && <div className="knowledge-notes-status-row">
               {refreshing ? <>
                 <span role="status" className="knowledge-notes-status" data-testid="knowledge-notes-refreshing">
                   {t(note ? 'knowledgeNotes.refreshing' : 'knowledgeNotes.preparing')}
@@ -339,7 +339,7 @@ export function KnowledgeNotes({
                   {t(freshnessReason === 'new-discussions' ? 'knowledgeNotes.newDiscussions' : freshnessReason === 'updated-material'
                     ? 'knowledgeNotes.updatedMaterial' : 'knowledgeNotes.newMaterial')}
                 </span>}
-                {onRefresh && <Button variant="secondary" size="action" data-testid="knowledge-notes-refresh" onClick={onRefresh}>
+                {showUpdate && onRefresh && <Button variant="secondary" size="action" data-testid="knowledge-notes-refresh" onClick={onRefresh}>
                   {t(note ? 'knowledgeNotes.update' : 'knowledgeNotes.generate')}
                 </Button>}
               </>}
