@@ -11,7 +11,7 @@ import {
 import { KnowledgeMap, type KnowledgeMapSourceOpenRequest } from './KnowledgeMap';
 import { knowledgeMapPanOffset } from './knowledgeMapSelection';
 import { KnowledgeMapFixturePage } from './KnowledgeMapFixturePage';
-import { resetKnowledgeMapViewports } from './knowledgeMapViewState';
+import { resetKnowledgeMapViewports, saveKnowledgeMapReturnState } from './knowledgeMapViewState';
 
 vi.mock('../../session', () => ({
   useSession: () => ({
@@ -29,17 +29,16 @@ const connections = fixtureConnectionsForProject(KNOWLEDGE_MAP_FIXTURE_INTERVIEW
 
 async function openPalette(user: ReturnType<typeof userEvent.setup>) {
   const toggle = screen.getByTestId('knowledge-palette-toggle');
-  if (toggle.getAttribute('aria-expanded') === 'false') await user.click(toggle);
+  await user.click(toggle);
 }
 
 describe('KnowledgeMap', () => {
   it('shows every level of cards in overview', () => {
     render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.getByTestId('knowledge-node-people').getAttribute('data-kind')).toBe('root');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('data-kind')).toBe('child');
     expect(screen.getByTestId('knowledge-node-tenure')).toBeTruthy();
-    expect(screen.getByTestId('knowledge-list-item-tenure')).toBeTruthy();
+    expect(screen.queryByTestId('knowledge-search')).toBeNull();
     expect(screen.getByTestId('knowledge-fit-view')).toBeTruthy();
     expect(screen.getByTestId('knowledge-zoom-in')).toBeTruthy();
     expect(screen.getByTestId('knowledge-zoom-out')).toBeTruthy();
@@ -48,14 +47,11 @@ describe('KnowledgeMap', () => {
   it('keeps all cards visible when opening details and clearing selection', async () => {
     const user = userEvent.setup();
     render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-performance'));
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
+    fireEvent.doubleClick(screen.getByTestId('knowledge-node-performance'));
     expect(screen.getByTestId('knowledge-selected').textContent).toContain('Performance review');
     expect(screen.getByTestId('knowledge-selected').textContent).toContain('Connections (3)');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('data-selected')).toBe('true');
     expect(screen.getByTestId('knowledge-node-performance').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('knowledge-list-item-performance').getAttribute('data-selected')).toBe('true');
     expect(screen.getByTestId('knowledge-node-scheduling')).toBeTruthy();
     expect(screen.getByTestId('knowledge-node-tenure')).toBeTruthy();
     await user.click(screen.getByTestId('knowledge-inspector-close'));
@@ -63,7 +59,6 @@ describe('KnowledgeMap', () => {
     const pane = document.querySelector('.react-flow__pane');
     if (!pane) throw new Error('Expected the board pane.');
     fireEvent.click(pane);
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.queryByTestId('knowledge-selected')).toBeNull();
   });
 
@@ -75,25 +70,31 @@ describe('KnowledgeMap', () => {
     expect(screen.getByTestId('knowledge-node-scheduling').closest('.knowledge-map-node-dimmed')).not.toBeNull();
   });
 
-  it('filters the list with a native search input and clears it', async () => {
+  it('filters header results, dims unrelated cards, and selects without opening the inspector', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
-    const search = screen.getByTestId('knowledge-search');
-    expect(search.tagName).toBe('INPUT');
-    expect(search.getAttribute('type')).toBe('search');
+    render(<KnowledgeMapFixturePage />);
+    await user.keyboard('{Meta>}k{/Meta}');
+    const search = screen.getByRole('combobox', { name: 'Search cards…' });
+    expect(document.activeElement).toBe(search);
     await user.type(search, 'calendar');
     expect(screen.getByTestId('knowledge-list-item-scheduling')).toBeTruthy();
     expect(screen.getByTestId('knowledge-list-item-release')).toBeTruthy();
     expect(screen.queryByTestId('knowledge-list-item-performance')).toBeNull();
-    await user.click(screen.getByTestId('knowledge-search-clear'));
-    expect(screen.getByTestId('knowledge-list-item-performance')).toBeTruthy();
+    expect(screen.getByTestId('knowledge-node-tenure').closest('.knowledge-map-node-dimmed')).toBeTruthy();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(screen.getByTestId('knowledge-node-release').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('knowledge-selected')).toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('knowledge-search')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('knowledge-palette-toggle'));
   });
 
   it('shows a no-results state for an unmatched search', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeMap projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID} cards={cards} connections={connections} />);
+    render(<KnowledgeMapFixturePage />);
+    await openPalette(user);
     await user.type(screen.getByTestId('knowledge-search'), 'unmatched-word');
-    expect(screen.getByTestId('knowledge-map-no-results').textContent).toContain('No cards match the search.');
+    expect(screen.getByTestId('knowledge-map-no-results').textContent).toContain('No cards match “unmatched-word”.');
   });
 
   it('shows the empty state without a canvas', () => {
@@ -114,8 +115,7 @@ describe('KnowledgeMap inspectors', () => {
         resolveSource={resolveFixtureKnowledgeSource}
       />,
     );
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    fireEvent.doubleClick(screen.getByTestId('knowledge-node-performance'));
     const inspector = screen.getByTestId('knowledge-selected');
     expect(inspector.textContent).toContain('Tenure was corrected from twelve months to about nine months.');
     expect(inspector.textContent).toContain('What was the eventual outcome?');
@@ -141,8 +141,7 @@ describe('KnowledgeMap inspectors', () => {
         onOpenSource={onOpenSource}
       />,
     );
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    fireEvent.doubleClick(screen.getByTestId('knowledge-node-performance'));
     await user.click(screen.getByRole('tab', { name: /Sources/ }));
     await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
     expect(onOpenSource).toHaveBeenCalledTimes(1);
@@ -161,6 +160,9 @@ describe('KnowledgeMap inspectors', () => {
   });
 
   it('shows a connection inspector with origin, direction, explanation, and both endpoint sources', async () => {
+    saveKnowledgeMapReturnState(KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID, {
+      projectId: KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID, selection: { kind: 'connection', connectionId: 'connection-incident' }, viewport: null,
+    });
     const user = userEvent.setup();
     const onOpenSource = vi.fn<(request: KnowledgeMapSourceOpenRequest) => void>();
     render(
@@ -172,8 +174,6 @@ describe('KnowledgeMap inspectors', () => {
         onOpenSource={onOpenSource}
       />,
     );
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-connection-item-connection-incident'));
     const inspector = screen.getByTestId('knowledge-connection-inspector');
     expect(inspector.textContent).toContain('Inferred by the model');
     expect(inspector.textContent).toContain('Undirected');
@@ -193,8 +193,10 @@ describe('KnowledgeMap inspectors', () => {
     });
   });
 
-  it('shows only the verified from source when the to endpoint has none', async () => {
-    const user = userEvent.setup();
+  it('shows only the verified from source when the to endpoint has none', () => {
+    saveKnowledgeMapReturnState(KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID, {
+      projectId: KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID, selection: { kind: 'connection', connectionId: 'connection-release' }, viewport: null,
+    });
     render(
       <KnowledgeMap
         projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
@@ -203,15 +205,12 @@ describe('KnowledgeMap inspectors', () => {
         resolveSource={resolveFixtureKnowledgeSource}
       />,
     );
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-connection-item-connection-release'));
     expect(screen.getByTestId('knowledge-connection-inspector').textContent).toContain('From a discussion');
     expect(screen.getByTestId('knowledge-source-open-from-0')).toBeTruthy();
     expect(screen.queryByTestId('knowledge-source-open-to-0')).toBeNull();
   });
 
-  it('hides source text and navigation when a locator is unavailable', async () => {
-    const user = userEvent.setup();
+  it('hides source text and navigation when a locator is unavailable', () => {
     render(
       <KnowledgeMap
         projectId={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}
@@ -220,8 +219,7 @@ describe('KnowledgeMap inspectors', () => {
         resolveSource={resolveFixtureKnowledgeSource}
       />,
     );
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-tenure'));
+    fireEvent.doubleClick(screen.getByTestId('knowledge-node-tenure'));
     expect(screen.getByTestId('knowledge-selected').textContent).toContain('What tenure implied for expectations in the first interview answer.');
     expect(screen.queryByTestId('knowledge-source-discussion-0-0')).toBeNull();
     expect(screen.queryByTestId('knowledge-source-open-discussion-0-0')).toBeNull();
@@ -239,8 +237,7 @@ describe('KnowledgeMap inspectors', () => {
         onOpenSource={onOpenSource}
       />,
     );
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-release'));
+    fireEvent.doubleClick(screen.getByTestId('knowledge-node-release'));
     expect(screen.getByTestId('knowledge-selected').textContent).toContain(
       'When releases are planned. The same incident touched this calendar.',
     );
@@ -267,18 +264,19 @@ describe('KnowledgeMap inspectors', () => {
       />
     );
     const first = render(element);
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-list-item-performance'));
+    fireEvent.doubleClick(screen.getByTestId('knowledge-node-performance'));
     await user.click(screen.getByRole('tab', { name: /Sources/ }));
     await user.click(screen.getByTestId('knowledge-source-open-discussion-0-0'));
     first.unmount();
     render(element);
-    expect(screen.getByTestId('knowledge-map-status').textContent).toContain('Overview');
     expect(screen.getByTestId('knowledge-selected')).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Sources/ }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('restores connection selection and focus after a remount', async () => {
+    saveKnowledgeMapReturnState(KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID, {
+      projectId: KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID, selection: { kind: 'connection', connectionId: 'connection-incident' }, viewport: null,
+    });
     const user = userEvent.setup();
     const onOpenSource = vi.fn<(request: KnowledgeMapSourceOpenRequest) => void>();
     const element = (
@@ -291,13 +289,11 @@ describe('KnowledgeMap inspectors', () => {
       />
     );
     const first = render(element);
-    await openPalette(user);
-    await user.click(screen.getByTestId('knowledge-connection-item-connection-incident'));
     await user.click(screen.getByTestId('knowledge-source-open-from-0'));
     first.unmount();
     render(element);
     expect(screen.getByTestId('knowledge-connection-inspector')).toBeTruthy();
-    expect(screen.getByTestId('knowledge-palette-toggle').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('knowledge-search')).toBeNull();
   });
 
   it.each(['close button', 'Escape'])('closes with %s and focuses the selected canvas card', async (trigger) => {
@@ -314,7 +310,7 @@ describe('KnowledgeMap inspectors', () => {
     expect(screen.queryByTestId('knowledge-selected')).toBeNull();
     expect(card.getAttribute('aria-pressed')).toBe('true');
     expect(document.activeElement).toBe(card);
-    expect(screen.getByTestId('knowledge-palette-toggle').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('knowledge-search')).toBeNull();
   });
 
   it('selects on single click and opens with the toolbar or Enter', async () => {
@@ -359,6 +355,7 @@ describe('KnowledgeMapFixturePage', () => {
     const user = userEvent.setup();
     render(<KnowledgeMapFixturePage />);
     await user.click(screen.getByTestId('knowledge-map-fixture-add-node'));
+    await openPalette(user);
     expect(screen.getByTestId('knowledge-list-item-fixture-added-1')).toBeTruthy();
     await user.selectOptions(screen.getByTestId('knowledge-map-fixture-project'), 'fixture-empty');
     expect(screen.getByTestId('knowledge-map-empty')).toBeTruthy();

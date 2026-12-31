@@ -329,7 +329,11 @@ These choices apply to the first desktop renderer. The domain contract must rema
 - Leave 8 px below the tab row before the divider. Leave 32 px below the divider on Notes. Start the Map canvas at the divider.
 - Put the project options menu at the right edge of the tab row. Keep its position the same across all four tabs.
 - Put Context and Memory first in the menu. Add a divider before the remaining actions. Put Delete last.
-- Show a 32 px ghost Update button before the options menu on Map and Notes. Use a 16 px icon with a 6 px gap.
+- On Map and Notes, show Search, Update, and project options in that order. Use 32 px controls. Use a 16 px Update icon with a 6 px gap.
+- Click Search or press Command-K to expand and focus the search field. Keep Update and project options in place.
+- Show a scrollable results list below the field. Arrow keys move through results. Enter selects the active result. Escape closes search.
+- Map search finds cards and connections and dims unrelated cards. A result centers and selects its map item. Open the inspector separately.
+- Put Fit to view in the lower-left map controls. Notes search finds text in the document and scrolls to the result.
 - During an update, disable the button and show a spinner with “Updating…”. Mute the button and show “Up to date” when the current state is known.
 - Close the menu on outside click or Escape. Return focus to the options button. Give the closed menu no visible surface.
 

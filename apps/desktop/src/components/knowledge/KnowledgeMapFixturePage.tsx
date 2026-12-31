@@ -1,6 +1,9 @@
 import type { KnowledgeCard } from '@abrys/core';
 import { useState } from 'react';
 import { useSession } from '../../session';
+import { ProjectSearch } from '../projects/ProjectSearch';
+import { searchKnowledgeMap } from './knowledgeSearch';
+import type { KnowledgeMapSelection } from './knowledgeMapSelection';
 import { Button } from '../ui/button';
 import {
   fixtureCardsForProject,
@@ -30,6 +33,8 @@ export function KnowledgeMapFixturePage() {
   const [interviewCards, setInterviewCards] = useState<readonly KnowledgeCard[]>(() =>
     fixtureCardsForProject(KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID),
   );
+  const [query, setQuery] = useState('');
+  const [searchSelection, setSearchSelection] = useState<KnowledgeMapSelection | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [addedCount, setAddedCount] = useState(0);
   const [openedSource, setOpenedSource] = useState<KnowledgeMapSourceOpenRequest | null>(null);
@@ -87,6 +92,9 @@ export function KnowledgeMapFixturePage() {
     );
   }
 
+  const cards = projectId === KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID ? interviewCards : fixtureCardsForProject(projectId);
+  const connections = fixtureConnectionsForProject(projectId);
+  const search = searchKnowledgeMap(cards, connections, query);
   return (
     <main className="project-knowledge-board" data-testid="knowledge-map-fixture-page">
       <h1>{t('knowledgeMap.fixture.title')}</h1>
@@ -104,6 +112,8 @@ export function KnowledgeMapFixturePage() {
                   : KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID,
               );
               setSelectedCardId(null);
+              setSearchSelection(null);
+              setQuery('');
             }}
           >
             <option value={KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID}>{t('knowledgeMap.fixture.interview')}</option>
@@ -115,15 +125,19 @@ export function KnowledgeMapFixturePage() {
             {t('knowledgeMap.fixture.addNode')}
           </Button>
         ) : null}
+        <ProjectSearch key={projectId} query={query} onQuery={setQuery} results={search.results} onPick={setSearchSelection}
+          placeholder={t('knowledgeMap.searchPlaceholder')} emptyMessage={t('knowledgeMap.noResults', { query: query.trim() })} />
       </div>
       <KnowledgeMap
         key={projectId}
         projectId={projectId}
-        cards={projectId === KNOWLEDGE_MAP_FIXTURE_INTERVIEW_PROJECT_ID ? interviewCards : fixtureCardsForProject(projectId)}
-        connections={fixtureConnectionsForProject(projectId)}
+        cards={cards}
+        connections={connections}
+        searchMatchIds={search.cardIds}
+        searchSelection={searchSelection}
         onSelectCard={setSelectedCardId}
         resolveSource={resolveFixtureKnowledgeSource}
-        onOpenSource={setOpenedSource}
+        onOpenSource={(request) => { setSearchSelection(null); setQuery(''); setOpenedSource(request); }}
       />
     </main>
   );

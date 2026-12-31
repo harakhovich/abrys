@@ -13,11 +13,12 @@ type Props = Readonly<{
   current: NonNullable<Awaited<ReturnType<typeof getProject>>>;
   active: ProjectTab;
   heading?: Ref<HTMLHeadingElement>;
+  search?: ReactNode;
   update?: Readonly<{ run: () => void; busy: boolean; current: boolean; disabled?: boolean }>;
   children: ReactNode;
 }>;
 
-export function ProjectShell({ current, active, heading, update, children }: Props) {
+export function ProjectShell({ current, active, heading, update, search, children }: Props) {
   const { t } = useSession();
   const mainWindow = tauriConfig.app.windows.find(({ label }) => label === 'main');
   const overlay = isTauri() && iconPlatform() === 'macos' && mainWindow &&
@@ -29,6 +30,7 @@ export function ProjectShell({ current, active, heading, update, children }: Pro
         <div className="project-tab-row">
           <ProjectTabs projectId={current.id} title={current.title} active={active} />
           <div className="project-tab-actions">
+            {search}
             {update && <Button variant="ghost" className="project-update" data-testid="project-knowledge-update"
               data-current={update.current && !update.busy}
               disabled={update.busy || update.disabled} aria-busy={update.busy || undefined}

@@ -4,10 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { KnowledgeErrorCode, KnowledgeScope, KnowledgeSourceRef } from '@abrys/core';
 import { knowledgeFor } from '../../app';
 import { useSession } from '../../session';
+import { ProjectSearch } from '../projects/ProjectSearch';
 import { ProjectShell } from '../projects/ProjectShell';
 import { Button } from '../ui/button';
 import { KnowledgeMap } from './KnowledgeMap';
 import { KnowledgeNotes } from './KnowledgeNotes';
+import { searchKnowledgeMap, searchKnowledgeNotes, type NotesSearchMatch, type NotesSearchSection } from './knowledgeSearch';
+import type { KnowledgeMapSelection } from './knowledgeMapSelection';
 import type { KnowledgeSourceOpenRequest, KnowledgeSourceResolution } from './knowledgeMapSources';
 
 type Props = Readonly<{ projectId: string; scope?: KnowledgeScope; focusCardId?: string | undefined }>;
@@ -18,6 +21,10 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const key = ['knowledge', projectId];
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mapSearchSelection, setMapSearchSelection] = useState<KnowledgeMapSelection | null>(null);
+  const [notesSearchIndex, setNotesSearchIndex] = useState<readonly NotesSearchSection[]>([]);
+  const [notesSearchMatch, setNotesSearchMatch] = useState<NotesSearchMatch | null>(null);
   const [progress, setProgress] = useState(0);
   const [mapCurrent, setMapCurrent] = useState(false);
   const [error, setError] = useState<KnowledgeErrorCode | null>(null);
@@ -163,6 +170,14 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const graphData = graph.data;
   const resolveSource = (ref: KnowledgeSourceRef): KnowledgeSourceResolution =>
     sources.data?.get(sourceKey(ref)) ?? { status: 'unavailable' };
+  const mapSearch = scope ? null : searchKnowledgeMap(graphData.cards, graphData.connections, searchQuery);
+  const search = mapSearch ? (
+    <ProjectSearch query={searchQuery} onQuery={setSearchQuery} results={mapSearch.results} onPick={setMapSearchSelection}
+      placeholder={t('knowledgeMap.searchPlaceholder')} emptyMessage={t('knowledgeMap.noResults', { query: searchQuery.trim() })} />
+  ) : (
+    <ProjectSearch query={searchQuery} onQuery={setSearchQuery} results={searchKnowledgeNotes(note ? notesSearchIndex : [], searchQuery)} onPick={setNotesSearchMatch}
+      placeholder={t('knowledgeNotes.searchPlaceholder')} emptyMessage={t('knowledgeNotes.noSearchResults', { query: searchQuery.trim() })} />
+  );
   const title = scope?.kind === 'card' ? graphData.cardById.get(scope.cardId)?.title : undefined;
   const mapControls = !scope && (generation.isPending || graphData.suppressed.length > 0) && <div className="knowledge-map-maintenance">
     {graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
@@ -178,7 +193,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
       onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>}
   </div>;
   return (
-    <ProjectShell current={current} active={active} update={update}>
+    <ProjectShell current={current} active={active} update={update} search={search}>
       <div className="knowledge-project-panel" role="tabpanel"
         id={scope ? 'project-panel-notes' : 'project-panel-map'}
         aria-labelledby={scope ? 'project-tab-notes' : 'project-tab-map'}>
@@ -189,7 +204,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
           <div className="knowledge-project-notes-content">
             <KnowledgeNotes
               key={scope.kind === 'card' ? scope.cardId : projectId}
-              projectId={projectId} scope={scope} note={note}
+              projectId={projectId} scope={scope} note={note} searchMatch={notesSearchMatch} onSearchIndex={setNotesSearchIndex}
               freshness={notes.data?.status ?? 'missing'}
               scopeTitle={title} projectTitle={current.title}
               refreshing={generation.isPending} refreshErrorCode={error}
@@ -212,7 +227,8 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
             />
           </div>
         ) : (
-          <KnowledgeMap projectId={projectId} focusCardId={focusCardId} cards={graphData.cards} connections={graphData.connections}
+          <KnowledgeMap projectId={projectId} focusCardId={focusCardId}
+            searchMatchIds={mapSearch?.cardIds} searchSelection={mapSearchSelection} cards={graphData.cards} connections={graphData.connections}
             renderCardActions={(card, remember) => <>
               <Link className="ui-button btn secondary knowledge-map-notes-link" to="/projects/$projectId/notes/$cardId"
                 params={{ projectId, cardId: card.id }} onClick={remember}>{t('knowledgeMap.readNotes')}</Link>

@@ -14,11 +14,10 @@ import {
   type NodeTypes,
 } from '@xyflow/react';
 import '@xyflow/react/style.css';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useSession } from '../../session';
 import { Button } from '../ui/button';
 import {
-  filterKnowledgeCards,
   isRootKnowledgeCard,
   knowledgeChildCounts,
   knowledgeMapSections,
@@ -66,6 +65,8 @@ export type KnowledgeMapProps = Readonly<{
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
   renderSummaryAction?: (card: KnowledgeCard) => ReactNode;
+  searchMatchIds?: ReadonlySet<string> | undefined;
+  searchSelection?: KnowledgeMapSelection | null;
   focusCardId?: string | undefined;
   renderCardActions?: (card: KnowledgeCard, remember: () => void) => ReactNode;
   renderConnectionActions?: (connection: KnowledgeConnection, remember: () => void) => ReactNode;
@@ -137,7 +138,7 @@ function KnowledgeCardNode({ data, selected }: NodeProps<KnowledgeCardFlowNode>)
   );
 }
 
-type ViewportRequest = Readonly<{ cardId: string; center?: boolean }>;
+type ViewportRequest = Readonly<{ cardId: string; center?: boolean } | { point: KnowledgeMapPoint; center: true }>;
 
 function KnowledgeMapCanvasControls({ target, center, canvas, drawer, onHandled }: {
   target: KnowledgeMapPoint | null;
@@ -210,6 +211,8 @@ export function KnowledgeMap({
   onSelectCard,
   onSelectConnection,
   focusCardId,
+  searchMatchIds,
+  searchSelection,
   renderCardActions,
   renderSummaryAction,
   renderConnectionActions,
@@ -232,9 +235,6 @@ export function KnowledgeMap({
   const section = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState('');
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [target, setTarget] = useState<ViewportRequest | null>(() => !initialReturn && fallbackCard ? { cardId: fallbackCard, center: true } : null);
   const clearTarget = useCallback(() => setTarget(null), []);
   const [hoverCard, setHoverCard] = useState<string | null>(null);
@@ -246,18 +246,6 @@ export function KnowledgeMap({
   useEffect(() => {
     takeKnowledgeMapReturnState(projectId);
   }, [projectId]);
-
-  useEffect(() => {
-    function openSearch(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setPaletteOpen(true);
-        search.current?.focus();
-      }
-    }
-    window.addEventListener('keydown', openSearch);
-    return () => window.removeEventListener('keydown', openSearch);
-  }, []);
 
   useEffect(() => {
     setPositions((current) => layoutKnowledgeMap(cards, current));
@@ -294,7 +282,6 @@ export function KnowledgeMap({
     () => initialReturn?.viewport ?? readKnowledgeMapViewport(projectId),
     [initialReturn, projectId],
   );
-  const listed = useMemo(() => filterKnowledgeCards(cards, query), [cards, query]);
   const byId = useMemo(() => {
     const map = new Map<string, KnowledgeCard>();
     for (const card of cards) map.set(card.id, card);
@@ -333,7 +320,6 @@ export function KnowledgeMap({
   function applySelection(next: KnowledgeMapSelection, tab: KnowledgeMapInspectorTab = 'content') {
     setSelection(next);
     setActiveTab(tab);
-    setPaletteOpen(false);
     onSelectCard?.(next.kind === 'card' ? next.cardId : null);
     onSelectConnection?.(next.kind === 'connection' ? next.connectionId : null);
   }
@@ -368,15 +354,25 @@ export function KnowledgeMap({
     }
   }
 
-  function selectSearchCard(cardId: string) {
-    setPaletteOpen(false);
-    if (selectedCard?.id === cardId) {
-      setInspectorOpen(true);
-      setTarget({ cardId });
-      return;
+  const pickSearchResult = useEffectEvent((next: KnowledgeMapSelection) => {
+    const valid = restoreKnowledgeMapSelection(cards, connections, next);
+    if (!valid) return;
+    applySelection(valid);
+    setInspectorOpen(false);
+    setHistory([]);
+    if (valid.kind === 'card') {
+      setTarget({ cardId: valid.cardId, center: true });
+    } else {
+      const connection = connections.find(({ id }) => id === valid.connectionId);
+      const from = connection && positions.get(connection.fromId);
+      const to = connection && positions.get(connection.toId);
+      if (from && to) setTarget({ point: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, center: true });
     }
-    navigateToCard(cardId);
-  }
+  });
+
+  useEffect(() => {
+    if (searchSelection) pickSearchResult(searchSelection);
+  }, [searchSelection]);
 
   function selectConnection(connectionId: string) {
     if (!connections.some((connection) => connection.id === connectionId)) return;
@@ -389,7 +385,6 @@ export function KnowledgeMap({
     setSelection(null);
     setInspectorOpen(false);
     setHistory([]);
-    setPaletteOpen(false);
     onSelectCard?.(null);
     onSelectConnection?.(null);
   }
@@ -398,7 +393,6 @@ export function KnowledgeMap({
     setInspectorOpen(false);
     setHistory([]);
     setActiveTab('content');
-    setPaletteOpen(false);
     setPendingFocus(selection);
   }
 
@@ -416,7 +410,6 @@ export function KnowledgeMap({
     onOpenSource({ ...request, returnState: rememberView() });
   }
 
-  const matchingIds = new Set(listed.map(({ id }) => id));
   const cardNodes: KnowledgeCardFlowNode[] = cards.map((card) => ({
     id: card.id,
     type: 'knowledge',
@@ -436,7 +429,7 @@ export function KnowledgeMap({
       showActions: !inspectorOpen,
     },
     selected: selection?.kind === 'card' && selection.cardId === card.id,
-    className: (paletteOpen && query.trim() ? !matchingIds.has(card.id) : relatedIds && !relatedIds.has(card.id))
+    className: (searchMatchIds ? !searchMatchIds.has(card.id) : relatedIds && !relatedIds.has(card.id))
       ? 'knowledge-map-node-dimmed' : undefined,
     draggable: true,
     selectable: true,
@@ -522,58 +515,10 @@ export function KnowledgeMap({
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--border-strong)" />
           <KnowledgeMapCanvasControls
-            target={target ? positions.get(target.cardId) ?? null : null}
+            target={target ? ('point' in target ? target.point : positions.get(target.cardId) ?? null) : null}
             center={target?.center ?? false} canvas={canvas} drawer={drawer} onHandled={clearTarget}
           />
         </ReactFlow>
-      </div>
-      <div className="knowledge-map-toolbar" onKeyDown={(event) => {
-        if (event.key === 'Escape' && paletteOpen) {
-          event.stopPropagation();
-          setPaletteOpen(false);
-        }
-      }}>
-        <div className="knowledge-map-bar">
-          <span className="knowledge-map-status" data-testid="knowledge-map-status">
-            {t('knowledgeMap.overview')}
-          </span>
-          <input ref={search} type="search" className="knowledge-map-search" data-testid="knowledge-search"
-            aria-label={t('knowledgeMap.search')} aria-expanded={paletteOpen} aria-controls="knowledge-board-results"
-            placeholder={t('knowledgeMap.searchPlaceholder')} value={query} onFocus={() => setPaletteOpen(true)}
-            onChange={(event) => { setQuery(event.target.value); setPaletteOpen(true); }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && listed[0]) { event.preventDefault(); selectSearchCard(listed[0].id); }
-            }}
-          />
-          <Button variant="ghost" aria-label={t('knowledgeMap.list')} aria-expanded={paletteOpen}
-            data-testid="knowledge-palette-toggle" onClick={() => setPaletteOpen((open) => !open)}>⌘K</Button>
-          {query && <Button variant="ghost" data-testid="knowledge-search-clear" onClick={() => {
-            setQuery('');
-            search.current?.focus();
-          }}>{t('knowledgeMap.clearSearch')}</Button>}
-        </div>
-        <div id="knowledge-board-results" className="knowledge-map-palette" hidden={!paletteOpen}>
-          <div aria-label={t('knowledgeMap.list')}>
-            {!listed.length && <p data-testid="knowledge-map-no-results">{t('knowledgeMap.noResults')}</p>}
-            {listed.map((card) => <button key={card.id} type="button" className="knowledge-map-result"
-              data-testid={`knowledge-list-item-${card.id}`}
-              data-selected={selection?.kind === 'card' && selection.cardId === card.id}
-              aria-pressed={selection?.kind === 'card' && selection.cardId === card.id}
-              onClick={() => selectSearchCard(card.id)}>
-              <strong>{card.title}</strong><span>{card.description}</span>
-            </button>)}
-          </div>
-          {!query.trim() && connections.length > 0 && <div aria-label={t('knowledgeMap.connectionsList')}>
-            {connections.map((connection) => <button key={connection.id} type="button" className="knowledge-map-result"
-              data-testid={`knowledge-connection-item-${connection.id}`}
-              data-selected={selection?.kind === 'connection' && selection.connectionId === connection.id}
-              aria-pressed={selection?.kind === 'connection' && selection.connectionId === connection.id}
-              onClick={() => selectConnection(connection.id)}>
-              <strong>{connection.label}</strong>
-              <span>{byId.get(connection.fromId)?.title} · {byId.get(connection.toId)?.title}</span>
-            </button>)}
-          </div>}
-        </div>
       </div>
       {inspectorOpen && (selectedCard || selectedConnection) && <div ref={drawer} className="knowledge-map-details">
         {selectedCard && <CardInspector

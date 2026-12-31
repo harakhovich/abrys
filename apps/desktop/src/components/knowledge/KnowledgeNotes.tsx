@@ -1,5 +1,5 @@
 import type { KnowledgeNote, KnowledgeScope, KnowledgeSourceRef } from '@abrys/core';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useSession } from '../../session';
 import { AppIcon } from '../AppIcon';
 import { MarkdownRenderer } from '../Markdown';
@@ -11,6 +11,7 @@ import {
   restoreKnowledgeNotesReturnState, type KnowledgeErrorCode, type KnowledgeNoteStatus, type KnowledgeNotesSourceOpenRequest,
 } from './knowledgeNotesView';
 import { saveKnowledgeNotesReturnState, takeKnowledgeNotesReturnState } from './knowledgeNotesViewState';
+import type { NotesSearchMatch, NotesSearchSection } from './knowledgeSearch';
 import './knowledgeNotes.css';
 
 export type { KnowledgeNotesSourceOpenRequest } from './knowledgeNotesView';
@@ -20,6 +21,8 @@ export type KnowledgeNotesProps = Readonly<{
   scope: KnowledgeScope;
   note: KnowledgeNote | null;
   freshness: KnowledgeNoteStatus;
+  onSearchIndex?: (sections: readonly NotesSearchSection[]) => void;
+  searchMatch?: NotesSearchMatch | null;
   scopeTitle?: string | null;
   refreshing?: boolean;
   refreshErrorCode?: KnowledgeErrorCode | null;
@@ -32,6 +35,12 @@ export type KnowledgeNotesProps = Readonly<{
   onCancel?: () => void;
   returnLink?: ReactNode;
 }>;
+
+const notesSearchBlocks = ':is(p, li, pre, th, td, h3, h4, h5, h6)';
+
+function searchText(element: HTMLElement): string {
+  return (element.innerText ?? element.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
 
 type Heading = Readonly<{ id: string; title: string; level: number; sectionId: string }>;
 
@@ -109,7 +118,7 @@ function Citation({ number, source, load, onOpen }: Readonly<{
 }
 
 export function KnowledgeNotes({
-  projectId, scope, note, freshness, scopeTitle, projectTitle,
+  projectId, scope, note, freshness, searchMatch, onSearchIndex, scopeTitle, projectTitle,
   refreshing = false, refreshErrorCode = null, onRefresh, onCancel,
   resolveSource, loadSource, onOpenSource, onSelectSection, returnLink,
 }: KnowledgeNotesProps) {
@@ -130,7 +139,8 @@ export function KnowledgeNotes({
   useLayoutEffect(() => {
     const root = scroller.current;
     const article = document.current;
-    if (!root || !article || !note) return;
+    if (!root || !article) return;
+    const searchIndex: NotesSearchSection[] = [];
     const entries: Heading[] = [];
     let text = '';
     for (const section of article.querySelectorAll<HTMLElement>('[data-knowledge-section-id]')) {
@@ -138,8 +148,12 @@ export function KnowledgeNotes({
       if (!sectionId) continue;
       const title = section.querySelector<HTMLElement>(':scope > header > h2');
       if (title) entries.push({ id: section.id, title: title.textContent ?? '', level: 2, sectionId });
-      const markdown = section.querySelector('.reading');
-      text += ' ' + (markdown instanceof HTMLElement ? markdown.innerText : markdown?.textContent ?? '');
+      const markdown = section.querySelector<HTMLElement>('.reading');
+      if (onSearchIndex && markdown && title) {
+        const paragraphs = [...markdown.querySelectorAll<HTMLElement>(notesSearchBlocks)].map(searchText).filter(Boolean);
+        searchIndex.push({ id: sectionId, title: title.textContent ?? '', paragraphs: paragraphs.length ? paragraphs : [searchText(markdown)] });
+      }
+      if (markdown) text += ' ' + searchText(markdown);
       markdown?.querySelectorAll<HTMLElement>('h3,h4,h5,h6').forEach((heading, index) => {
         heading.id = `section-${sectionId}-heading-${index + 1}`;
         heading.dataset.notesHeading = '';
@@ -147,10 +161,11 @@ export function KnowledgeNotes({
         entries.push({ id: heading.id, title: heading.textContent ?? '', level: Number(heading.tagName.slice(1)), sectionId });
       });
     }
+    onSearchIndex?.(searchIndex);
     setHeadings(entries);
     setWordCount(text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0);
     setActiveId((previous) => entries.some((entry) => entry.id === previous) ? previous : entries[0]?.id ?? null);
-  }, [note, projectId, scope]);
+  }, [note, onSearchIndex, projectId, scope]);
 
   useLayoutEffect(() => {
     const root = scroller.current;
@@ -208,11 +223,13 @@ export function KnowledgeNotes({
     };
   }, [contentsOpen]);
 
-  function jump(id: string) {
+  function jump(id: string, query = '') {
     const root = scroller.current;
     const target = document.current?.ownerDocument.getElementById(id);
     if (!root || !target || !document.current?.contains(target)) return;
-    const top = Math.max(0, sectionTop(root, target) - 24);
+    const matchesText = (element: HTMLElement) => searchText(element).toLowerCase().includes(query.toLowerCase());
+    const passage = query ? [...target.querySelectorAll<HTMLElement>(`.reading ${notesSearchBlocks}`)].find(matchesText) : null;
+    const top = Math.max(0, sectionTop(root, passage ?? target) - 24);
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !root.scrollTo) root.scrollTop = top;
     else root.scrollTo({ top, behavior: 'smooth' });
     const hash = `#${id}`;
@@ -222,6 +239,11 @@ export function KnowledgeNotes({
     onSelectSection?.(target.closest<HTMLElement>('[data-knowledge-section-id]')?.dataset.knowledgeSectionId ?? null);
     target.focus({ preventScroll: true });
   }
+
+  const openSearchMatch = useEffectEvent((match: NotesSearchMatch) => jump(`section-${match.sectionId}`, match.query));
+  useEffect(() => {
+    if (searchMatch) openSearchMatch(searchMatch);
+  }, [searchMatch]);
 
   function crossReference(event: MouseEvent<HTMLElement>) {
     if (!(event.target instanceof Element)) return;
