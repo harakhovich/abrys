@@ -152,7 +152,7 @@ test('a moved source invalidates its discussion', () => {
     connections: [],
     classifiedRefs: [classified(movedRef, 'unavailable', 'missing')],
   });
-
+  expect(result.invalidatedDiscussions).toHaveLength(1);
 });
 
 test('ordinary append and unrelated streams invalidate nothing', () => {

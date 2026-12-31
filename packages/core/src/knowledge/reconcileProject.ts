@@ -21,7 +21,6 @@ import {
   writeKnowledgeCard,
   writeKnowledgeGraphState,
   writeKnowledgeStreamCheckpoint,
-  type KnowledgeEvidenceEntry,
 } from './storage';
 import type {
   KnowledgeCard,
