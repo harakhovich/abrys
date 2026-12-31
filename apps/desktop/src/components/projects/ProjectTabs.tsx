@@ -1,8 +1,9 @@
 import { Link } from '@tanstack/react-router';
+import { useKnowledgeFeatures } from '../../hooks/useKnowledgeFeatures';
 import { useSession } from '../../session';
 
-const tabs = ['chats', 'materials', 'map', 'notes'] as const;
-export type ProjectTab = (typeof tabs)[number];
+const projectTabs = ['chats', 'materials', 'map', 'notes'] as const;
+export type ProjectTab = (typeof projectTabs)[number];
 
 export function ProjectTabs({ projectId, title, active }: {
   projectId: string;
@@ -10,6 +11,8 @@ export function ProjectTabs({ projectId, title, active }: {
   active: ProjectTab;
 }) {
   const { t } = useSession();
+  const { data: features } = useKnowledgeFeatures();
+  const tabs = projectTabs.filter((tab) => tab === 'chats' || tab === 'materials' || features?.[tab]);
   return (
     <div className="project-tabs project-workspace-tabs" role="tablist" aria-label={title}>
       {tabs.map((name, index) => (

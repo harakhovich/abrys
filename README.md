@@ -141,6 +141,8 @@ Run `bun run dev` or `tauri:mlx dev` to open the desktop app as **Abrys-dev**.
 
 ### Project Knowledge Map and Notes
 
+Map and Notes are off by default. Enable either feature in **Settings → Profile**. Turning a feature off hides its tab and keeps its saved data.
+
 Open a project and select **Map** to activate its map. Select **Update** to check it immediately. Local background updates follow idle conversations. A remote model needs separate permission for background updates. Select **Notes** and use **Generate notes** or **Update notes** to publish a document from the available sources. Opening the document makes no model request.
 
 To use material excerpts, open a material and set its last allowed page under **Knowledge map access**. Select text in the reader, then select **Allow selected text**. A page limit alone gives Knowledge no access to the page text. You can lower the limit or clear the saved selections at any time.

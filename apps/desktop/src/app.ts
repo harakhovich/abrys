@@ -1,5 +1,7 @@
 import {
   complete,
+  getSetting,
+  setSetting,
   activateKnowledgeMap,
   getKnowledgeMapBackgroundConsent,
   getKnowledgeMapProviderBinding,
@@ -242,6 +244,29 @@ export function materialsFor(projectId: string) {
   });
 }
 
+const knowledgeFeatureKeys = { map: 'knowledge.map.enabled', notes: 'knowledge.notes.enabled' } as const;
+
+type KnowledgeFeature = keyof typeof knowledgeFeatureKeys;
+
+async function isKnowledgeEnabled(feature: KnowledgeFeature, db = ctx.db): Promise<boolean> {
+  return await getSetting<boolean>(db, knowledgeFeatureKeys[feature]) === true;
+}
+
+export async function readKnowledgeFeatures(): Promise<Readonly<Record<KnowledgeFeature, boolean>>> {
+  const [map, notes] = await Promise.all([isKnowledgeEnabled('map'), isKnowledgeEnabled('notes')]);
+  return { map, notes };
+}
+
+export async function saveKnowledgeFeature({ feature, enabled }: { feature: KnowledgeFeature; enabled: boolean }) {
+  await setSetting(ctx.db, knowledgeFeatureKeys[feature], enabled);
+  if (feature === 'map') await knowledgeScheduler?.activity({ kind: 'execution-changed', projectId: null });
+  return readKnowledgeFeatures();
+}
+
+async function requireKnowledgeFeature(feature: KnowledgeFeature) {
+  if (!(await isKnowledgeEnabled(feature))) throw new DOMException('Knowledge feature disabled.', 'AbortError');
+}
+
 async function knowledgeGeneration(projectId: string, signal: AbortSignal, background = false) {
   if (background && !isMockMode) await ctx.providers.reload();
   const { provider, model, caps } = await ctx.providers.resolve('chat', { projectId });
@@ -282,6 +307,7 @@ async function runMapUpdate(
   onProgress: KnowledgeMapUpdateInput['onProgress'],
   background = false,
 ): Promise<KnowledgeMapUpdateResult | null> {
+  if (!(await isKnowledgeEnabled('map'))) return null;
   const owner = ulid();
   const now = () => ctx.now().getTime();
   if (background && !(await getProject(ctx.db, projectId))) return null;
@@ -303,8 +329,11 @@ async function runMapUpdate(
     return await updateKnowledgeMap({
       db: ctx.db, projectId, engine: buildMap, signal: linked, budgets: generation.budgets,
       ...(background ? { execution: { maxCompletions: 20, maxElapsedMs: 300_000 } } : {}),
-      ownsRun: async (db) => await ownsKnowledgeMap(db, projectId, owner, now()) && await generation.canPublish(db),
-      complete: generation.complete,
+      ownsRun: async (db) => await ownsKnowledgeMap(db, projectId, owner, now()) && await isKnowledgeEnabled('map', db) && await generation.canPublish(db),
+      complete: async (request, requestSignal) => {
+        await requireKnowledgeFeature('map');
+        return generation.complete(request, requestSignal);
+      },
       ...(onProgress ? { onProgress } : {}),
     });
   } finally {
@@ -325,10 +354,13 @@ export function knowledgeFor(projectId: string) {
     sourceChats: () => projectChats(projectId),
     incompleteBookCoverage: () => hasBookConversations(ctx.db, projectId),
     sourceMaterials: () => materialsFor(projectId).list(),
-    graph: async (signal: AbortSignal) => ({
-      ...await loadVisibleGraph(ctx.db, projectId, signal, 'active'),
-      suppressed: (await loadVisibleGraph(ctx.db, projectId, signal, 'suppressed')).connections,
-    }),
+    graph: async (signal: AbortSignal) => {
+      await requireKnowledgeFeature('map');
+      return {
+        ...await loadVisibleGraph(ctx.db, projectId, signal, 'active'),
+        suppressed: (await loadVisibleGraph(ctx.db, projectId, signal, 'suppressed')).connections,
+      };
+    },
     source: (ref: KnowledgeSourceRef, signal?: AbortSignal) =>
       getKnowledgeSourcePreview(ctx.db, projectId, ref, signal ? { signal } : undefined),
     background: async () => {
@@ -349,6 +381,7 @@ export function knowledgeFor(projectId: string) {
       await knowledgeScheduler?.activity({ kind: 'execution-changed', projectId });
     },
     activate: async () => {
+      await requireKnowledgeFeature('map');
       await activateKnowledgeMap(ctx.db, projectId);
       knowledgeScheduler?.activate(projectId);
     },
@@ -356,18 +389,26 @@ export function knowledgeFor(projectId: string) {
     status: () => knowledgeScheduler?.status(projectId),
     update: async (signal: AbortSignal, onProgress: KnowledgeMapUpdateInput['onProgress']) =>
       knowledgeScheduler?.update(projectId, signal, onProgress) ?? runMapUpdate(projectId, signal, onProgress),
-    notes: (signal?: AbortSignal) => readSourceBasedProjectNotes(ctx.db, projectId, signal),
+    notes: async (signal?: AbortSignal) => {
+      await requireKnowledgeFeature('notes');
+      return readSourceBasedProjectNotes(ctx.db, projectId, signal);
+    },
     refreshNotes: (signal: AbortSignal) => {
       const refresh = async () => {
+        await requireKnowledgeFeature('notes');
         const generation = await knowledgeGeneration(projectId, signal);
         if (!generation) throw new Error('Notes model unavailable.');
         return refreshSourceBasedProjectNotes({
           db: ctx.db, projectId, engine: generateNotes, signal, now: ctx.now().toISOString(), ...generation,
+          canPublish: (db) => isKnowledgeEnabled('notes', db),
         });
       };
       return knowledgeScheduler?.foreground(refresh, signal) ?? refresh();
     },
-    discuss: (origin: KnowledgeChatOrigin) => startKnowledgeDiscussion(ctx, { projectId, origin }),
+    discuss: async (origin: KnowledgeChatOrigin) => {
+      await requireKnowledgeFeature('map');
+      return startKnowledgeDiscussion(ctx, { projectId, origin });
+    },
     suppress: (connectionId: string, suppressed: boolean) =>
       setKnowledgeConnectionSuppressed(ctx.db, projectId, connectionId, suppressed),
   };
@@ -462,6 +503,7 @@ async function openApp(): Promise<CoreCtx> {
   });
   ctx.onKnowledgeActivity = knowledgeScheduler.activity;
   ctx.buildKnowledgeChatContext = buildChatContext;
+  ctx.knowledgeChatContextEnabled = () => isKnowledgeEnabled('map');
   ctx.projectMemoryWritePrompt = PROJECT_MEMORY_WRITE_PROMPT;
   ctx.extractPdf = async (bytes, signal) => (await import('./platform/pdfReader')).extractPdf(bytes, signal);
   ctx.config = readContextConfig({ CHAT_RECENT_MESSAGES: import.meta.env.CHAT_RECENT_MESSAGES });

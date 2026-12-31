@@ -45,6 +45,7 @@ export type KnowledgeNotesRefreshInput = Readonly<{
   projectId: string;
   signal?: AbortSignal;
   now?: string;
+  canPublish?: (db: SqlDriver) => Promise<boolean>;
 }>;
 
 export type KnowledgeNotesRefreshResult =
@@ -214,7 +215,8 @@ export async function refreshSourceBasedProjectNotes(
         ...('createdAt' in source ? { createdAt: source.createdAt } : {}),
       };
     }));
-    const current = async (tx: SqlDriver) => (await readProjectObjective(tx, projectId)) === snapshot.objective &&
+    const current = async (tx: SqlDriver) => (!input.canPublish || await input.canPublish(tx)) &&
+      (await readProjectObjective(tx, projectId)) === snapshot.objective &&
       checkKnowledgeScopedSourcesCurrent(tx, projectId, refs, snapshot.policies, { signal });
     const context: KnowledgeNotesEngineContext = {
       budgets, ...(signal ? { signal } : {}),

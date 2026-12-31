@@ -1,8 +1,9 @@
 import { listChats } from '@abrys/core';
-import { createRootRoute, createRoute, createRouter, Outlet, useNavigate, useParams } from '@tanstack/react-router';
+import { createRootRoute, createRoute, createRouter, Navigate, Outlet, useNavigate, useParams } from '@tanstack/react-router';
 import { lazy, Suspense, useEffect } from 'react';
 import { ctx, sourceForChat } from './app';
 import { useQuery } from '@tanstack/react-query';
+import { useKnowledgeFeatures } from './hooks/useKnowledgeFeatures';
 import { useSession } from './session';
 import { ChatPage } from './components/ChatPage';
 import { Onboarding } from './components/Onboarding';
@@ -121,6 +122,9 @@ const mapRoute = createRoute({
     const { projectId } = mapRoute.useParams();
     const { card } = mapRoute.useSearch();
     const { t } = useSession();
+    const { data, isPending } = useKnowledgeFeatures();
+    if (isPending) return <p role="status">{t('project.loading')}</p>;
+    if (!data?.map) return <Navigate to="/projects/$projectId" params={{ projectId }} replace />;
     return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId} projectId={projectId} focusCardId={card} /></Suspense>;
   },
 });
@@ -131,6 +135,9 @@ const notesRoute = createRoute({
   component: function NotesRoute() {
     const { projectId } = notesRoute.useParams();
     const { t } = useSession();
+    const { data, isPending } = useKnowledgeFeatures();
+    if (isPending) return <p role="status">{t('project.loading')}</p>;
+    if (!data?.notes) return <Navigate to="/projects/$projectId" params={{ projectId }} replace />;
     return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId} projectId={projectId} scope={{ kind: 'project' }} /></Suspense>;
   },
 });

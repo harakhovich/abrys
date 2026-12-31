@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { resetLocalProfile, saveProfileName } from '../../app';
+import { resetLocalProfile, saveKnowledgeFeature, saveProfileName } from '../../app';
+import { knowledgeFeaturesQueryKey, useKnowledgeFeatures } from '../../hooks/useKnowledgeFeatures';
 import { useSession } from '../../session';
 import { Button } from '../ui/button';
 import { Field } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { Modal } from '../ui/Modal';
+import { Switch } from '../ui/Switch';
 
 export function ProfileSettings({ onBusyChange }: { onBusyChange: (busy: boolean) => void }) {
   const { t, profile, setProfile } = useSession();
@@ -13,6 +15,12 @@ export function ProfileSettings({ onBusyChange }: { onBusyChange: (busy: boolean
   const [editingName, setEditingName] = useState(false);
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState(false);
+
+  const knowledge = useKnowledgeFeatures();
+  const toggleKnowledge = useMutation({
+    mutationFn: saveKnowledgeFeature,
+    onSuccess: (features) => client.setQueryData(knowledgeFeaturesQueryKey, features),
+  });
 
   const rename = useMutation({
     mutationFn: saveProfileName,
@@ -56,6 +64,22 @@ export function ProfileSettings({ onBusyChange }: { onBusyChange: (busy: boolean
         <IconButton icon="edit" size="icon" label={t('settings.editName')} data-testid="edit-name" disabled={!profile || rename.isPending} onClick={startEditingName} />
       </div>
     </div>
+    {(['map', 'notes'] as const).map((feature) => {
+      const id = `profile-knowledge-${feature}`;
+      const hintId = `${id}-hint`;
+      return <div key={feature} className="settings-row ui-line">
+        <label className="ui-line-text" htmlFor={id}>
+          <span className="settings-row-title">{t(`settings.knowledge.${feature}`)}</span>
+          <span className="settings-row-hint" id={hintId}>{t(`settings.knowledge.${feature}Hint`)}</span>
+        </label>
+        <Switch id={id} className="ui-line-trailing" aria-describedby={hintId}
+          aria-label={t(`settings.knowledge.${feature}`)} data-testid={id}
+          checked={toggleKnowledge.isPending && toggleKnowledge.variables.feature === feature
+            ? toggleKnowledge.variables.enabled : knowledge.data?.[feature] ?? false} disabled={!knowledge.data || toggleKnowledge.isPending}
+          onChange={(event) => toggleKnowledge.mutate({ feature, enabled: event.currentTarget.checked })} />
+      </div>;
+    })}
+    {knowledge.isError || toggleKnowledge.isError ? <p role="alert" className="note">{t('error.generic')}</p> : null}
     <div className="settings-row ui-line">
       <div className="ui-line-text">
         <span className="settings-row-title">{t('settings.deleteAccount')}</span>
