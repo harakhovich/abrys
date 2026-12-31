@@ -1,6 +1,7 @@
 import type { KnowledgeNote, KnowledgeScope, KnowledgeSourceRef } from '@abrys/core';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useSession } from '../../session';
+import { AppIcon } from '../AppIcon';
 import { MarkdownRenderer } from '../Markdown';
 import { Button } from '../ui/button';
 import { structuralKnowledgeSourceResolution, type KnowledgeSourceResolution } from './knowledgeMapSources';
@@ -9,7 +10,7 @@ import {
   knowledgeNotesSourceOpenRequest, parseKnowledgeNotesAnchor, resolveKnowledgeNotesCitation,
   restoreKnowledgeNotesReturnState, type KnowledgeErrorCode, type KnowledgeNoteStatus, type KnowledgeNotesSourceOpenRequest,
 } from './knowledgeNotesView';
-import { saveKnowledgeNotesReturnState, takeKnowledgeNotesReturnState } from './knowledgeNotesViewState';
+import { readKnowledgeNotesOutline, saveKnowledgeNotesOutline, saveKnowledgeNotesReturnState, takeKnowledgeNotesReturnState } from './knowledgeNotesViewState';
 import './knowledgeNotes.css';
 
 export type { KnowledgeNotesSourceOpenRequest } from './knowledgeNotesView';
@@ -118,9 +119,8 @@ export function KnowledgeNotes({
   const scroller = useRef<HTMLDivElement>(null);
   const document = useRef<HTMLElement>(null);
   const start = useRef(true);
-  const outlineAnchor = useRef<{ id: string; offset: number } | null>(null);
   const scrollFrame = useRef(0);
-  const [outlineOpen, setOutlineOpen] = useState(() => !window.matchMedia?.('(max-width: 900px)').matches);
+  const [outlineOpen, setOutlineOpen] = useState(() => readKnowledgeNotesOutline(projectId) ?? !window.matchMedia?.('(max-width: 900px)').matches);
   const [headings, setHeadings] = useState<readonly Heading[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [wordCount, setWordCount] = useState(0);
@@ -149,7 +149,7 @@ export function KnowledgeNotes({
       if (title) entries.push({ id: section.id, title: title.textContent ?? '', level: 2, sectionId });
       const markdown = section.querySelector('.reading');
       text += ' ' + (markdown instanceof HTMLElement ? markdown.innerText : markdown?.textContent ?? '');
-      markdown?.querySelectorAll<HTMLElement>('h3,h4').forEach((heading, index) => {
+      markdown?.querySelectorAll<HTMLElement>('h3,h4,h5,h6').forEach((heading, index) => {
         heading.id = `section-${sectionId}-heading-${index + 1}`;
         heading.dataset.notesHeading = '';
         heading.tabIndex = -1;
@@ -177,21 +177,6 @@ export function KnowledgeNotes({
   }, [headings, note, projectId, scope]);
 
   useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
-
-  useLayoutEffect(() => {
-    const saved = outlineAnchor.current;
-    const root = scroller.current;
-    const anchor = saved ? document.current?.ownerDocument.getElementById(saved.id) : null;
-    if (root && saved && anchor) root.scrollTop = sectionTop(root, anchor) + saved.offset;
-    outlineAnchor.current = null;
-  }, [outlineOpen]);
-
-  function toggleOutline() {
-    const root = scroller.current;
-    const anchor = activeId ? document.current?.ownerDocument.getElementById(activeId) : null;
-    if (root && anchor) outlineAnchor.current = { id: anchor.id, offset: root.scrollTop - sectionTop(root, anchor) };
-    setOutlineOpen((open) => !open);
-  }
 
   function jump(id: string) {
     const root = scroller.current;
@@ -234,27 +219,33 @@ export function KnowledgeNotes({
     wordCount > 0 ? t('knowledgeNotes.minutes', { count: Math.max(1, Math.ceil(wordCount / 220)) }) : null,
     updated ? t('knowledgeNotes.updated', { time: updated }) : null,
   ].filter(Boolean).join(' · ');
-  const hasOutline = headings.length > 1;
+  const hasOutline = headings.length >= 4;
+  const outlineLabel = t(outlineOpen ? 'knowledgeNotes.hideContents' : 'knowledgeNotes.showContents');
   const showUpdate = !refreshing && (freshness === 'stale' || Boolean(refreshErrorCode) || !note);
 
   return <section className="knowledge-notes" data-testid="knowledge-notes" aria-label={t('knowledgeNotes.title')} data-scope={scopeKey}>
-    {hasOutline && <div className="knowledge-notes-navigation">
-      <Button variant="ghost" size="action" aria-expanded={outlineOpen} aria-controls={outlineId}
-        data-testid="knowledge-notes-outline-toggle" onClick={toggleOutline}>
-        {t('knowledgeNotes.outline')}
-      </Button>
-    </div>}
-    <div className="knowledge-notes-layout" data-has-outline={hasOutline} data-outline={hasOutline && outlineOpen}>
-      {hasOutline && <nav className="knowledge-notes-outline" aria-label={t('knowledgeNotes.outline')}
-        id={outlineId} data-testid="knowledge-notes-outline" hidden={!outlineOpen}>
-        <ul>{headings.map((heading) => <li key={heading.id} data-level={heading.level}>
-          <a href={`#${heading.id}`} className="knowledge-notes-outline-item"
-            data-testid={heading.level === 2 ? `knowledge-notes-outline-${heading.sectionId}` : `knowledge-notes-outline-${heading.id}`}
-            data-active={activeId === heading.id}
-            aria-current={activeId === heading.id ? 'location' : undefined}
-            onClick={(event) => { event.preventDefault(); jump(heading.id); }}>{heading.title}</a>
-        </li>)}</ul>
-      </nav>}
+    <div className="knowledge-notes-layout" data-has-outline={hasOutline}>
+      {hasOutline && <div className="knowledge-notes-rail">
+        <Button variant="ghost" size="action" className="knowledge-notes-outline-toggle"
+          aria-label={outlineLabel} title={outlineLabel} aria-expanded={outlineOpen} aria-controls={outlineId}
+          data-testid="knowledge-notes-outline-toggle" onClick={() => {
+            saveKnowledgeNotesOutline(projectId, !outlineOpen);
+            setOutlineOpen(!outlineOpen);
+          }}>
+          <AppIcon name="menu" size={16} />
+          <AppIcon name="chevronRight" size={12} />
+        </Button>
+        <nav className="knowledge-notes-outline" aria-label={t('knowledgeNotes.outline')}
+          id={outlineId} data-testid="knowledge-notes-outline" hidden={!outlineOpen}>
+          <ul>{headings.map((heading) => <li key={heading.id} data-level={heading.level}>
+            <a href={`#${heading.id}`} className="knowledge-notes-outline-item"
+              data-testid={heading.level === 2 ? `knowledge-notes-outline-${heading.sectionId}` : `knowledge-notes-outline-${heading.id}`}
+              data-active={activeId === heading.id}
+              aria-current={activeId === heading.id ? 'location' : undefined}
+              onClick={(event) => { event.preventDefault(); jump(heading.id); }}>{heading.title}</a>
+          </li>)}</ul>
+        </nav>
+      </div>}
       <div ref={scroller} className="knowledge-notes-reading" data-testid="knowledge-notes-reading" aria-label={t('knowledgeNotes.reading')}
         tabIndex={0} onScroll={() => {
           cancelAnimationFrame(scrollFrame.current);

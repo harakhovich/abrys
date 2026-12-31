@@ -26,6 +26,9 @@ export function useNativeRenameMenu(menuKey: string) {
       const created = await createChatMenu({
         ...options,
         onRename: active(options.onRename),
+        ...(options.leadingActions ? { leadingActions: options.leadingActions.map((action) => ({
+          ...action, run: active(action.run),
+        })) } : {}),
         ...(options.onDelete ? { onDelete: active(options.onDelete) } : {}),
       });
       if (request !== generation.current) {

@@ -2,12 +2,16 @@
 
 The [V1 plan](../../roadmap/Knowledge%20Map%20and%20Notes%20V1.md) records the product decisions and the implementation sequence.
 
-The project shows Chats, Materials, Map, and Notes in one tab row. The header shows the project title and configuration actions.
+The project shows Chats, Materials, Map, and Notes in one tab row. The header shows the project title and the project options menu.
+Use this menu to open Context or Memory, rename the project, or delete it.
 
 The four views share one full-width shell. The project title and the tab row stay in place when the user switches tabs. Each view owns only the content below the tab row. The Map and Notes views show an Update action in the tab row.
 
 Open project Notes from the Notes tab. To read Card Notes, select Read notes in the map inspector.
 Back to map restores the inspector and viewport when you opened Card Notes from the map.
+
+Map frames group two or more visible cards. The card titles identify the members of each group.
+Notes shows the contents control when the document has at least four headings. Each project keeps its outline setting.
 
 ## Operations
 

@@ -141,7 +141,7 @@ Run `bun run dev` or `tauri:mlx dev` to open the desktop app as **Abrys-dev**.
 
 ### Project Knowledge Map and Notes
 
-Open a project and select the **Map** tab next to **Chats** and **Materials**. Abrys processes new conversations when the map opens. Select **Update map** to check for more changes. Select a card to view evidence, refresh its summary, open its notes, or start a discussion. Select the **Notes** tab for the project notes and use **Update notes** when new material is available.
+Open a project and select the **Map** tab next to **Chats** and **Materials**. Abrys processes new conversations when the map opens. Select **Update map** to check for more changes. Select a card to view evidence, refresh its summary, open its notes, or start a discussion. Select the **Notes** tab for the project notes and use **Update notes** when new material is available. Open **Context** and **Memory** from the project options menu.
 
 To use material excerpts, open a material and set its last allowed page under **Knowledge map access**. Select text in the reader, then select **Allow selected text**. A page limit alone gives Knowledge no access to the page text. You can lower the limit or clear the saved selections at any time.
 

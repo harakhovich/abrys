@@ -7,7 +7,7 @@ test('fixture knowledge notes show outline, freshness, refresh failure, then suc
   await page.goto('/knowledge-notes-fixture');
   await expect(page.getByTestId('knowledge-notes-fixture-page')).toBeVisible();
   await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('New material available');
-  await expect(page.getByTestId('knowledge-notes-outline-sec-incident-primary')).toBeVisible();
+  await expect(page.getByTestId('knowledge-notes-outline')).toHaveCount(0);
   await expect(page.getByTestId('knowledge-notes-section-sec-intervention')).toContainText('The manager waited too long');
   await expect(page.getByTestId('knowledge-notes')).not.toContainText('Revision 1');
 
@@ -34,8 +34,8 @@ test('fixture card notes open a source and return to the same section and scroll
   await expect(page.getByTestId('knowledge-notes-section-sec-performance-detail')).toContainText('const tenureMonths = 9;');
   await expect(page.getByTestId('knowledge-notes-section-sec-performance-detail').locator('[data-testid="katex"]')).toHaveCount(1);
 
-  await page.getByTestId('knowledge-notes-outline-sec-performance-context').click();
-  await expect(page.getByTestId('knowledge-notes-section-sec-performance-context')).toBeFocused();
+  await page.setViewportSize({ width: 1000, height: 480 });
+  await expect(page.getByTestId('knowledge-notes-outline')).toHaveCount(0);
 
   await page.getByTestId('knowledge-notes-reading').evaluate((element) => {
     element.scrollTop = 60;
@@ -75,10 +75,15 @@ test('long Notes navigate to a Markdown subsection and keep repeated citations c
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const heading = page.getByRole('heading', { name: '2.1 Managing underperformance' });
   const before = await heading.boundingBox();
-  await page.getByTestId('knowledge-notes-outline-toggle').click();
+  const column = await reading.boundingBox();
+  await page.getByRole('button', { name: 'Hide contents', exact: true }).click();
   await expect(outline).toBeHidden();
   const after = await heading.boundingBox();
-  expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(3);
+  expect(after).toEqual(before);
+  expect(await reading.boundingBox()).toEqual(column);
+  await page.reload();
+  await expect(outline).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Show contents', exact: true })).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('short Notes centers a single section and shows one update action', async ({ page }) => {
@@ -89,7 +94,7 @@ test('short Notes centers a single section and shows one update action', async (
   await expect(page.getByTestId('knowledge-notes-outline-toggle')).toHaveCount(0);
   await expect(page.getByText('New material available', { exact: true })).toHaveCount(1);
   await expect(page.getByTestId('knowledge-notes-refresh')).toHaveText('Update notes');
-  await expect(page.locator('.knowledge-notes-layout')).toHaveAttribute('data-outline', 'false');
+  await expect(page.locator('.knowledge-notes-layout')).toHaveAttribute('data-has-outline', 'false');
   const frame = await page.getByTestId('knowledge-notes-reading').boundingBox();
   const document = await page.locator('.knowledge-notes-document').boundingBox();
   expect(frame && document && Math.abs(frame.x + frame.width / 2 - document.x - document.width / 2)).toBeLessThan(3);

@@ -73,6 +73,7 @@ test('cancel keeps the legacy map data and approval preserves the chat and proje
   })).toEqual([]);
 
   await page.goto(`/projects/${projectId}`);
+  await page.getByTestId('project-actions').click();
   await page.getByTestId('project-memory-action').click();
   await expect(page.getByTestId('project-memory-panel')).toBeVisible();
   await expect(page.getByTestId('memory-view')).toContainText(context);

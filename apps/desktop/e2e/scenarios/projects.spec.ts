@@ -89,7 +89,8 @@ test('rename and delete a project with confirmation while keeping outside chats'
   await expect(app.chat.assistants).toContainText('Echo:');
   await createProject(page, 'Old project');
   const actions = page.getByTestId('project-actions');
-  await actions.selectOption('rename');
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Rename project' }).click();
   await expect(page.getByRole('dialog', { name: 'Rename project' })).toBeVisible();
   await expect(page.getByTestId('project-name')).toHaveValue('Old project');
   await page.getByTestId('project-name').fill('Renamed project');
@@ -105,10 +106,12 @@ test('rename and delete a project with confirmation while keeping outside chats'
   await page.getByTestId('project-tab-materials').click();
   await page.getByTestId('material-file').setInputFiles(notes);
   await expect(page.getByTestId('material-status')).toHaveText('Ready');
-  await actions.selectOption('delete');
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Delete project' }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByTestId('project-link')).toHaveCount(1);
-  await actions.selectOption('delete');
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Delete project' }).click();
   await page.getByTestId('confirm-delete-project').click();
   await expect(page.getByTestId('project-link')).toHaveCount(0);
   await expect(page.getByTestId('sidebar').getByTestId('chat-link')).toHaveCount(1);
@@ -222,12 +225,25 @@ test('project context starts empty and only saved changes survive reopening', as
   const app = new AbrysApp(page);
   await app.startPractice();
   await createProject(page, 'Context project');
-  const action = page.getByTestId('project-context-action');
+  const action = page.getByRole('button', { name: 'Project options' });
+  const context = page.getByRole('menuitem', { name: 'Context…' });
+  await action.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(context).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: 'Memory…' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(action).toBeFocused();
+  await action.click();
+  await page.getByRole('heading', { name: 'Context project' }).click();
+  await expect(context).toBeHidden();
+  await expect(action).toBeFocused();
   const dialog = page.getByRole('dialog', { name: 'Project context' });
   const text = page.getByTestId('project-context-text');
   const enabled = page.getByTestId('project-context-enabled');
 
   await action.click();
+  await context.click();
   await expect(dialog).toBeVisible();
   await expect(text).toHaveValue('');
   await expect(enabled).not.toBeChecked();
@@ -237,6 +253,7 @@ test('project context starts empty and only saved changes survive reopening', as
   await expect(action).toBeFocused();
 
   await action.click();
+  await context.click();
   await expect(text).toHaveValue('');
   await enabled.focus();
   await page.keyboard.press('Space');
@@ -246,6 +263,7 @@ test('project context starts empty and only saved changes survive reopening', as
   await expect(dialog).toHaveCount(0);
 
   await action.click();
+  await context.click();
   await expect(text).toHaveValue('E2E PROJECT GOAL');
   await expect(enabled).toBeChecked();
   await text.fill('Changed draft');
@@ -254,6 +272,7 @@ test('project context starts empty and only saved changes survive reopening', as
   await expect(action).toBeFocused();
 
   await action.click();
+  await context.click();
   await expect(text).toHaveValue('E2E PROJECT GOAL');
   await expect(enabled).toBeChecked();
   await enabled.focus();
@@ -263,12 +282,14 @@ test('project context starts empty and only saved changes survive reopening', as
   await expect(dialog).toHaveCount(0);
 
   await action.click();
+  await context.click();
   await expect(text).toHaveValue('E2E PROJECT GOAL');
   await expect(enabled).not.toBeChecked();
   await text.clear();
   await page.getByTestId('project-context-save').click();
   await expect(dialog).toHaveCount(0);
   await action.click();
+  await context.click();
   await expect(text).toHaveValue('');
   await expect(enabled).not.toBeChecked();
   await page.keyboard.press('Escape');

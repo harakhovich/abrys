@@ -50,7 +50,7 @@ describe('KnowledgeNotes reader', () => {
     const [first, ...others] = projectNote.sections;
     if (!first) throw new Error('Expected a project section.');
     render(<KnowledgeNotes projectId="sample-project" scope={projectScope} scopeTitle="Engineering Manager Interview"
-      note={{ ...projectNote, sections: [{ ...first, markdown: first.markdown + '\n\n## Interview approach\n\n### Discuss evidence' }, ...others] }}
+      note={{ ...projectNote, sections: [{ ...first, markdown: first.markdown + '\n\n### Discuss evidence' }, ...others] }}
       freshness="fresh" />);
     expect(screen.getByRole('heading', { level: 1, name: 'Engineering Manager Interview' })).toBeTruthy();
     const outline = screen.getByTestId('knowledge-notes-outline');
@@ -81,7 +81,7 @@ describe('KnowledgeNotes reader', () => {
     expect(loadSource).toHaveBeenCalledTimes(1);
   });
 
-  it('renders the project scope with outline, freshness, formula, and section links', () => {
+  it('renders the project scope with freshness, formula, and section links', () => {
     render(
       <KnowledgeNotes
         projectId={KNOWLEDGE_NOTES_FIXTURE_PROJECT_ID}
@@ -94,7 +94,7 @@ describe('KnowledgeNotes reader', () => {
     expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('New material available');
     expect(screen.getAllByTestId('knowledge-notes-freshness')).toHaveLength(1);
     expect(screen.queryByTestId('knowledge-notes-section-stale-sec-intervention')).toBeNull();
-    expect(screen.getByTestId('knowledge-notes-outline-sec-incident-primary')).toBeTruthy();
+    expect(screen.queryByTestId('knowledge-notes-outline')).toBeNull();
     expect(screen.getByTestId('knowledge-notes-section-sec-intervention').textContent).toContain('The manager waited too long');
     expect(screen.getByTestId('knowledge-notes-section-sec-intervention').querySelector('a[href="#section-sec-incident-primary"]')).toBeTruthy();
   });
@@ -108,14 +108,6 @@ describe('KnowledgeNotes reader', () => {
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('.knowledge-notes-citation-mark')).toBeTruthy();
   });
 
-  it('moves active section and focus from the outline with the keyboard', async () => {
-    const user = userEvent.setup();
-    renderCardNotes();
-    await user.click(screen.getByTestId('knowledge-notes-outline-sec-performance-context'));
-    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-context').getAttribute('aria-current')).toBe('location');
-    expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-notes-section-sec-performance-context');
-  });
-
   it('follows a section anchor inside rendered Markdown', async () => {
     const user = userEvent.setup();
     renderCardNotes();
@@ -124,7 +116,6 @@ describe('KnowledgeNotes reader', () => {
       .querySelector('a[href="#section-sec-performance-detail"]');
     expect(link).toBeTruthy();
     if (link) await user.click(link);
-    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-detail').getAttribute('aria-current')).toBe('location');
     expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-notes-section-sec-performance-detail');
   });
 
@@ -246,7 +237,6 @@ describe('KnowledgeNotes reader', () => {
     if (link) await user.click(link);
     first.unmount();
     render(element);
-    expect(screen.getByTestId('knowledge-notes-outline-sec-performance-detail').getAttribute('aria-current')).toBe('location');
     expect(document.activeElement?.getAttribute('data-testid')).toBe('knowledge-notes-section-sec-performance-detail');
     expect(screen.getByTestId('knowledge-notes-reading').scrollTop).toBe(42);
   });
