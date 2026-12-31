@@ -1,8 +1,8 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
-  OpenAICompatibleProvider, complete, estimateTokens, getKnowledgeSourcePreview, migrate, refreshKnowledgeNotes, ulid,
-  type KnowledgeCard, type KnowledgeEngineBudgets, type KnowledgeModelCompletion, type KnowledgeNote, type KnowledgeScope, type SqlDriver,
+  OpenAICompatibleProvider, complete, estimateTokens, getKnowledgeSourcePreview, migrate, refreshSourceBasedProjectNotes, ulid,
+  type KnowledgeCard, type KnowledgeEngineBudgets, type KnowledgeModelCompletion, type KnowledgeNote, type SqlDriver,
 } from '@abrys/core';
 import { bunSqliteDriver } from '@abrys/core/bun-sqlite';
 import { createChat } from '../../core/src/db/repos/chatsRepo';
@@ -51,7 +51,7 @@ export async function appendEvaluationTopics(
   return idsByTopic;
 }
 
-export async function seedNotesEvaluation(dataset: NotesEvaluationDataset) {
+export async function seedNotesEvaluation(dataset: NotesEvaluationDataset, options: { withGraph?: boolean } = {}) {
   const db = bunSqliteDriver(':memory:');
   const dir = join(import.meta.dir, '../../core/migrations');
   const files = (await readdir(dir)).filter((name) => name.endsWith('.sql')).sort();
@@ -61,6 +61,7 @@ export async function seedNotesEvaluation(dataset: NotesEvaluationDataset) {
   const now = '2026-01-02T00:00:00.000Z';
   const project = await createProject(db, { title: dataset.title, now });
   const idsByTopic = await appendEvaluationTopics(db, project.id, dataset.topics, now);
+  if (options.withGraph === false) return { db, projectId: project.id };
   const sources = await listChatKnowledgeSources(db, project.id);
   const cards: KnowledgeCard[] = dataset.topics.filter((topic) => !topic.excludedFromMap).map((topic) => {
     const ids = new Set(idsByTopic.get(topic.id));
@@ -110,8 +111,8 @@ async function main() {
   };
   await mkdir(output, { recursive: true });
   for (const dataset of notesEvaluationDatasets) {
-    const { db, projectId } = await seedNotesEvaluation(dataset);
-    for (const scope of [{ kind: 'project' }, { kind: 'card', cardId: dataset.card }] satisfies KnowledgeScope[]) {
+    for (const withGraph of [false, true]) {
+      const { db, projectId } = await seedNotesEvaluation(dataset, { withGraph });
       const requests: EvaluationRequest[] = [];
       const signal = AbortSignal.timeout(180_000);
       const completion: KnowledgeModelCompletion = async (request) => {
@@ -120,7 +121,7 @@ async function main() {
           model, signal, maxOutputTokens: request.maxOutputTokens,
           messages: [{ role: 'system', content: request.system }, { role: 'user', content: request.input }],
         });
-        const phase = /"mode":\s*"(plan|section|complete)"/.exec(request.input)?.[1] ?? 'other';
+        const phase = /"mode":\s*"(plan|section)"/.exec(request.input)?.[1] ?? 'other';
         requests.push({ phase, estimatedInputTokens: estimateTokens(request.system + '\n' + request.input),
           promptTokens: response.usage?.promptTokens, completionTokens: response.usage?.completionTokens,
           durationMs: Math.round(performance.now() - start), finishReason: response.finishReason });
@@ -128,19 +129,24 @@ async function main() {
         return response.text;
       };
       const start = performance.now();
-      const result = await refreshKnowledgeNotes({ db, projectId, scope, engine: generateNotes, complete: completion, budgets, signal });
-      const stem = join(output, `${dataset.id}-${scope.kind}`);
+      const result = await refreshSourceBasedProjectNotes({ db, projectId, engine: generateNotes, complete: completion, budgets, signal });
+      const stem = join(output, `${dataset.id}-${withGraph ? 'with-graph' : 'without-graph'}`);
       const sections = result.status === 'refreshed' ? result.note.sections : [];
       const coverage = await Promise.all(sections.map(async (section) => ({
-        title: section.title, cardIds: Object.keys(section.cards), connectionIds: Object.keys(section.connections),
+        title: section.title,
         citations: await Promise.all(Object.entries(section.citations).map(async ([key, ref]) => ({
           key, kind: ref.kind, status: (await getKnowledgeSourcePreview(db, projectId, ref)).status,
         }))),
       })));
       if (result.status === 'refreshed') await writeFile(stem + '.md', asMarkdown(dataset.title, result.note));
+      const promptTokens = requests.every((request) => request.promptTokens !== undefined)
+        ? requests.reduce((total, request) => total + (request.promptTokens ?? 0), 0) : undefined;
+      const completionTokens = requests.every((request) => request.completionTokens !== undefined)
+        ? requests.reduce((total, request) => total + (request.completionTokens ?? 0), 0) : undefined;
       await writeFile(stem + '.json', JSON.stringify({
-        dataset: dataset.id, scope, status: result.status, error: result.status === 'error' ? result.error : undefined,
-        durationMs: Math.round(performance.now() - start), requests, coverage, review: dataset.review,
+        dataset: dataset.id, graphPresent: withGraph, graphUsedForPlanning: false, status: result.status, error: result.status === 'error' ? result.error : undefined,
+        durationMs: Math.round(performance.now() - start), requestCount: requests.length,
+        promptTokens, completionTokens, requests, coverage, review: dataset.review,
       }, null, 2));
     }
   }

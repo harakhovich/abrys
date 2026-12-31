@@ -9,8 +9,7 @@ Use this menu to open Context or Memory, rename the project, or delete it.
 
 The four views share one full-width shell. The project title and the tab row stay in place when the user switches tabs. Each view owns only the content below the tab row. The Map and Notes views show an Update action in the tab row.
 
-Open the project document from the Notes tab. Published Card Notes remain readable through their existing links.
-Back to map can restore the inspector and viewport.
+Open the project document from the Notes tab. Map cards show their description and original evidence in the inspector.
 
 Map frames group two or more visible cards. The card titles identify the members of each group.
 Notes shows contents when the document has at least two headings.
@@ -52,15 +51,15 @@ Paths below are relative to the repository root. Several rows combine focused te
 | A2 | Learning `headlessUpdate.test.ts` | The incremental A-to-C test links two chats. An unchanged reopen sends zero requests. The browser test opens a project with an existing chat. |
 | A3 | Core `navigation.test.ts` and browser `projectKnowledge.spec.ts` | Core verifies exact, versioned spans in the project. The browser opens the stored message and shows its verified excerpt. |
 | A4 | Learning `headlessUpdate.test.ts` and browser `knowledgeMapFixture.spec.ts` | The real engine stores both verified sides and the inference origin. The inspector fixture opens both sides. |
-| A5 | Learning `headlessUpdate.test.ts`, `generateSummary.test.ts`, and `generateNotes.test.ts` | Scripted responses preserve the correction. Live model behavior is unverified. |
+| A5 | Learning `headlessUpdate.test.ts`, `headlessNotes.test.ts`, and `generateNotes.test.ts` | Scripted responses preserve the correction. Live model behavior is unverified. |
 | A6 | Learning `generateNotes.test.ts` | Tests preserve the exact quote, leave the outcome open, and assign one primary section. |
-| A7 | Core `knowledgeNotes.test.ts` and browser `projectKnowledge.spec.ts` | Project Notes publish before summaries. Core separately tests card Notes. |
-| A8 | Core `knowledgeNotes.test.ts` and `cardSummary.test.ts` | A changed dependency marks the affected publication stale. Refreshes are independent. Retained sections preserve their text. |
+| A7 | Learning `headlessNotes.test.ts` and browser `projectKnowledge.spec.ts` | Project Notes publish without a map. |
+| A8 | Learning `headlessNotes.test.ts` | A new source marks Notes stale. A graph change alone does not change Notes freshness. |
 | A9 | Browser `projectKnowledge.spec.ts`, `knowledgeMapFixture.spec.ts`, and `knowledgeNotesFixture.spec.ts` | The real project route returns to the selected card. The fixtures also verify viewport and reading-position restoration. |
 | A10 | Desktop `knowledgeMapLayout.test.ts` and browser `knowledgeMapFixture.spec.ts` | Adding nodes keeps the saved positions of existing nodes. |
-| A11 | Core `materialMap.test.ts`, `materialVisibility.test.ts`, `materialSummary.test.ts`, `materialNotes.test.ts`, `materialChatContext.test.ts`, and `materialReconcile.test.ts` | Tests cover blocked reads, visible outputs, late responses, and loss of access after narrowing or replacing selections. The map withholds derived text even if its citation omits the withdrawn material. |
-| A12 | Core `knowledgeNotes.test.ts` and `updateKnowledgeMap.test.ts` | Final-section failure and cancellation keep the previous publication. Retry resumes from a committed checkpoint. |
+| A11 | Core `materialMap.test.ts`, `materialVisibility.test.ts`, `materialNotes.test.ts`, `materialChatContext.test.ts`, and `materialReconcile.test.ts` | Tests cover blocked reads, visible outputs, late responses, and loss of access after narrowing or replacing selections. The map withholds derived text even if its citation omits the withdrawn material. |
+| A12 | Learning `headlessNotes.test.ts` and Core `updateKnowledgeMap.test.ts` | Final-section failure and cancellation keep the previous publication. Retry resumes from a committed checkpoint. |
 
-The headless A-to-C case made two map requests. The engine estimated 1,302 and 1,432 input tokens. It made zero requests on an unchanged reopen. The deterministic provider test checks the expected link, correction, and evidence. Live-provider token counts, false merges, missing links, and unsupported claims need a separate model-quality run. Alternate chat order is deferred.
+The headless A-to-C case made two map requests. The engine estimated 1,302 and 1,432 input tokens. It made zero requests on an unchanged reopen. The deterministic provider test checks the expected link, correction, and evidence. Live-provider token counts, false merges, missing links, and unsupported claims need a separate model-quality run. The Map evaluator includes an alternate chat order.
 
 The browser upgrade tests preserve existing chat data and apply the Knowledge schema. The static build tests check Learning selection, an alternate vertical, and fixture exclusion.

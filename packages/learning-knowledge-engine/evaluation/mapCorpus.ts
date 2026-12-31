@@ -57,3 +57,40 @@ export const mapEvaluationReview = [
   'Relate variable vLLM request length and completion to live cache allocation.',
   'Record independently found valid relations apart from the expected examples.',
 ];
+
+export const independentMapTopics: readonly NotesEvaluationTopic[] = [
+  {
+    id: 'manager-feedback', title: 'Evidence in performance reviews', description: 'Distinguish observations from conclusions.',
+    turns: [
+      { role: 'user', text: 'I coach a junior engineer. Should I record a missed release step as evidence of underperformance?' },
+      { role: 'assistant', text: 'Record the specific incident. A pattern requires repeated observations and clear expectations.' },
+      { role: 'user', text: 'We agreed on a checklist and weekly check-ins. There is no measured outcome yet.' },
+    ],
+    excludedFromMap: true,
+  },
+  {
+    id: 'project-economics', title: 'Sunk costs and replacement decisions', description: 'Exclude irrecoverable spending from future decisions.',
+    turns: [
+      { role: 'user', text: 'We paid a deposit for a venue. If it is nonrefundable, should it affect whether to change venues?' },
+      { role: 'assistant', text: 'A nonrefundable deposit is sunk. Compare future costs and benefits from the options that remain.' },
+      { role: 'user', text: 'The competing venue is cheaper from today forward, but the original date works for more attendees.' },
+    ],
+    excludedFromMap: true,
+  },
+  {
+    id: 'schedule', title: 'Calendar logistics', description: 'A temporary scheduling exchange.',
+    turns: [
+      { role: 'user', text: 'Can we move Tuesday’s meeting to Thursday morning?' },
+      { role: 'assistant', text: 'Thursday morning works in this example. The agenda has not changed.' },
+    ],
+    excludedFromMap: true,
+  },
+  {
+    id: 'manager-repeat', title: 'Follow-up on coaching evidence', description: 'Amend the evidence in the existing coaching case.',
+    turns: [
+      { role: 'user', text: 'Correction about the junior engineer’s milestone: check-ins were every two weeks, not weekly. The checklist remained in use.' },
+      { role: 'assistant', text: 'Keep the same coaching case. Record biweekly check-ins and leave the outcome unknown.' },
+    ],
+    excludedFromMap: true,
+  },
+];

@@ -10,7 +10,6 @@ export type NotesEvaluationTopic = Readonly<{
 export type NotesEvaluationDataset = Readonly<{
   id: string;
   title: string;
-  card: string;
   topics: readonly NotesEvaluationTopic[];
   review: readonly string[];
 }>;
@@ -22,7 +21,7 @@ export const APPROVED_HANDOFF = 'I asked a colleague to take over the release.';
 
 export const notesEvaluationDatasets: readonly NotesEvaluationDataset[] = [
   {
-    id: 'manager-interview', title: 'Engineering Manager Interview', card: 'underperformance',
+    id: 'manager-interview', title: 'Engineering Manager Interview',
     topics: [
       { id: 'intro', title: 'Professional introduction', description: 'Introduce responsibilities and management approach.',
         turns: [user('I moved from backend engineering into engineering management. I want to lead with coaching and steady delivery, rather than a list of tools.'),
@@ -45,7 +44,7 @@ export const notesEvaluationDatasets: readonly NotesEvaluationDataset[] = [
     review: ['Keep approximately nine months despite the later question.', 'Preserve the exact approved sentence.', 'Keep one handover case and no invented improvement.', 'Keep the migration separate and omit room scheduling.'],
   },
   {
-    id: 'abstract-algebra', title: 'Abstract Algebra', card: 'proofs',
+    id: 'abstract-algebra', title: 'Abstract Algebra',
     topics: [
       { id: 'operations', title: 'Binary operations', description: 'Define closure and associativity.',
         turns: [user('A binary operation on S is a function from S × S to S. Subtraction is closed on integers but (5−3)−1 differs from 5−(3−1).')] },
@@ -64,7 +63,7 @@ export const notesEvaluationDatasets: readonly NotesEvaluationDataset[] = [
     review: ['Introduce binary operations and monoids before groups and proofs.', 'Preserve two-sided and associativity conditions.', 'Keep commutativity out of the general group axioms.', 'Reproduce both source proofs with readable notation.'],
   },
   {
-    id: 'local-inference', title: 'Local LLM Inference', card: 'kv',
+    id: 'local-inference', title: 'Local LLM Inference',
     topics: [
       { id: 'weights', title: 'Model weights', description: 'Distinguish weight memory from total working memory.',
         turns: [user('For a 7-billion-parameter model, ideal FP16 weight memory is about 14 GB in decimal units. This excludes the cache, runtime buffers, and model metadata.')] },

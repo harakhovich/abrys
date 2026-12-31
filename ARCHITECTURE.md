@@ -37,11 +37,13 @@ This distribution of responsibilities applies within existing modules. A simple 
 
 The desktop and browser hosts bind the selected engine in `apps/desktop/src/app.ts`. Views call project operations. Core selects sources, verifies their scope, validates engine output, and writes each publication in one transaction. The engine receives bounded reads and a completion function. It has no database or provider dependency.
 
-Core holds graph checkpoints and project Notes input versions separately. It validates citations and input versions before each publication. It checks access again when a view reads the result.
+Core holds graph checkpoints and project Notes input versions separately. A project can contain multiple independent topic trees. Cards have one optional parent. Semantic links can cross trees and do not change their hierarchy. It validates citations and input versions before each publication. It checks access again when a view reads the result.
 
-The Learning map builder uses compact run-local handles and a bounded JSON read loop. Core binds those handles to a verified project snapshot. The final patch can cite only inputs that appeared in the model request. Core commits graph changes and their stream checkpoint together. Connection feedback changes the graph revision.
+The Learning map builder uses compact run-local handles and a bounded JSON read loop. Core binds those handles to a verified project snapshot. The final patch can cite only inputs that appeared in the model request. Core commits graph changes and their stream checkpoint together. Connection feedback changes the graph revision. Chat-only batches receive no graph text derived from restricted materials. Batches that contain such materials track the restricted evidence they read.
 
-The host owns map timing and model consent. Chat operations signal after writes. An SQLite lease protects the active map executor across windows. The host checks consent for remote background work before each request. The project Notes writer runs only on an explicit request and receives original sources without a graph dependency.
+The host owns map timing and model consent. Chat operations signal after writes. An SQLite lease protects the active map executor across windows. The host checks consent for remote background work before each request. A background slice allows 20 completions or five minutes. Manual updates allow 120 completions or 15 minutes. A slice that reaches its limit after a checkpoint returns partial progress. The scheduler waits before continuing from the saved checkpoint. Retry one transient failure. Changes to sources or execution conditions can rearm exhausted work.
+
+Project Notes runs only on an explicit request. The planner processes authorized original sources in bounded portions and produces a temporary ordered outline. Writers use the outline and assigned original passages. Core publishes only after all sections and citations pass validation. An empty or unavailable map does not affect generation.
 
 Standalone book questions require an approved text anchor. Historical assistant answers without verified input scope stay outside Knowledge.
 

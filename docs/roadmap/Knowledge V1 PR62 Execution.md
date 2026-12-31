@@ -11,7 +11,17 @@ It supersedes earlier decisions on generation, freshness, and background updates
 - No local tag contained the baseline commit. Installed builds and the content of active profiles were not inspected.
 - Keep old Summary data, published Card Notes, and applied migrations. The project UI does not generate either legacy artifact.
 
-## Product rules
+## Final iteration
+
+The final iteration replaces the older compatibility decisions below. Main ends at migration 0016. Migration 0017 limits fresh Notes storage to one project publication. It removes the Card Notes route and the independent Summary generator. Existing development databases are not removed.
+
+- Map can maintain independent topic trees. Semantic links can cross trees without changing parent links.
+- A chat-only batch cannot read graph records with restricted lineage. A batch that uses an authorized material may read both topic areas and keeps conservative dependencies for restricted context it received.
+- Return partial progress after a committed checkpoint when a slice reaches its execution limit. Continue after a delay. A batch that cannot make progress within its limit reports an error.
+- Plan before writing for every Project Notes request. Reuse section keys across source portions. Split a large topic into bounded sections. Graph context is optional and is omitted in V1.
+- Review live model output and desktop concurrency before merge. See the evaluation commands in README.
+
+## Earlier product rules
 
 - Project Notes reads approved original sources. Do not send graph descriptions, AI links, or card summaries to the project writer.
 - The planner assigns original source handles to each section. The writer opens only the assigned material.
