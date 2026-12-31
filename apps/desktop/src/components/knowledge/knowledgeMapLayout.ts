@@ -116,13 +116,12 @@ export function knowledgeMapSections(
       const point = positions.get(id);
       return point ? [point] : [];
     });
-    const root = byId.get(rootId);
-    if (!root || points.length === 0) return [];
+    if (points.length < 2) return [];
     const x = Math.min(...points.map((point) => point.x)) - 24;
-    const y = Math.min(...points.map((point) => point.y)) - 52;
+    const y = Math.min(...points.map((point) => point.y)) - 24;
     const width = Math.max(...points.map((point) => point.x)) + KNOWLEDGE_MAP_NODE_WIDTH + 24 - x;
     const height = Math.max(...points.map((point) => point.y)) + KNOWLEDGE_MAP_NODE_HEIGHT + 24 - y;
-    return [{ rootId, title: root.title, position: { x, y }, width, height }];
+    return [{ rootId, position: { x, y }, width, height }];
   });
 }
 

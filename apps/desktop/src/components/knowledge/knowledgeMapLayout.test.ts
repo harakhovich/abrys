@@ -61,6 +61,33 @@ describe('layoutKnowledgeMap', () => {
     expectNoOverlaps(positions);
   });
 
+  it('leaves a lone root or a lone visible child without a frame', () => {
+    const positions = layoutKnowledgeMap(baseCards, new Map());
+    for (const id of ['people', 'performance']) {
+      const visible = baseCards.filter((entry) => entry.id === id);
+      expect(knowledgeMapSections(baseCards, visible, positions)).toEqual([]);
+    }
+  });
+
+  it('frames all visible members of a group even when the root is hidden', () => {
+    const positions = layoutKnowledgeMap(baseCards, new Map());
+    const held = baseCards.filter(({ id }) => ['performance', 'intervention'].includes(id));
+    for (const visible of [held, [...baseCards.slice(0, 1), ...held]]) {
+      const sections = knowledgeMapSections(baseCards, visible, positions);
+      expect(sections).toHaveLength(1);
+      const [section] = sections;
+      if (!section) throw new Error('Expected one section.');
+      for (const { id } of visible) {
+        const point = positions.get(id);
+        if (!point) throw new Error('Expected a visible card position.');
+        expect(section.position.x).toBeLessThanOrEqual(point.x);
+        expect(section.position.y).toBeLessThanOrEqual(point.y);
+        expect(section.position.x + section.width).toBeGreaterThanOrEqual(point.x + KNOWLEDGE_MAP_NODE_WIDTH);
+        expect(section.position.y + section.height).toBeGreaterThanOrEqual(point.y + KNOWLEDGE_MAP_NODE_HEIGHT);
+      }
+    }
+  });
+
   it('keeps saved positions and places a new child near its parent (A10)', () => {
     const before = layoutKnowledgeMap(baseCards, new Map());
     const added = card('follow-up', 'performance');

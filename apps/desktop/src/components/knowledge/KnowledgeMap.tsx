@@ -87,15 +87,15 @@ type KnowledgeMapNodeData = Readonly<{
 }>;
 
 type KnowledgeCardFlowNode = Node<KnowledgeMapNodeData, 'knowledge'>;
-type KnowledgeSectionFlowNode = Node<Readonly<{ title: string }>, 'section'>;
+type KnowledgeSectionFlowNode = Node<Record<string, never>, 'section'>;
 type BoardNode = KnowledgeCardFlowNode | KnowledgeSectionFlowNode;
 type KnowledgeConnectionFlowEdge = Edge<Readonly<{ origin: KnowledgeConnectionOrigin }>, 'smoothstep'>;
 
 const sides = [Position.Left, Position.Right, Position.Top, Position.Bottom] as const;
 const nodeTypes: NodeTypes = { knowledge: KnowledgeCardNode, section: KnowledgeSectionNode };
 
-function KnowledgeSectionNode({ data }: NodeProps<KnowledgeSectionFlowNode>) {
-  return <div className="knowledge-board-section" aria-hidden="true">{data.title}</div>;
+function KnowledgeSectionNode() {
+  return <div className="knowledge-board-section" aria-hidden="true" />;
 }
 
 function KnowledgeCardNode({ data, selected }: NodeProps<KnowledgeCardFlowNode>) {
@@ -442,8 +442,8 @@ export function KnowledgeMap({
     selectable: true,
   }));
 
-  const sections: KnowledgeSectionFlowNode[] = knowledgeMapSections(cards, cards, positions).map((section) => ({
-    id: `section/${section.rootId}`, type: 'section', data: { title: section.title },
+  const sections: KnowledgeSectionFlowNode[] = knowledgeMapSections(cards, cardNodes.flatMap((node) => node.hidden ? [] : [node.data.card]), positions).map((section) => ({
+    id: `section/${section.rootId}`, type: 'section', data: {},
     position: section.position, width: section.width, height: section.height,
     draggable: false, selectable: false, focusable: false, zIndex: -1,
     style: { pointerEvents: 'none' },
