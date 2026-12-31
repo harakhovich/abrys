@@ -45,7 +45,7 @@ function renderCardNotes(overrides: Partial<Parameters<typeof KnowledgeNotes>[0]
 }
 
 describe('KnowledgeNotes reader', () => {
-  it('uses the project name and navigates to nested Markdown headings', async () => {
+  it('uses the document title and navigates to nested Markdown headings', async () => {
     const user = userEvent.setup();
     const [first, ...others] = projectNote.sections;
     if (!first) throw new Error('Expected a project section.');
@@ -53,12 +53,10 @@ describe('KnowledgeNotes reader', () => {
       note={{ ...projectNote, sections: [{ ...first, markdown: first.markdown + '\n\n### Discuss evidence' }, ...others] }}
       freshness="fresh" />);
     expect(screen.getByRole('heading', { level: 1, name: 'Engineering Manager Interview' })).toBeTruthy();
-    const outline = screen.getByTestId('knowledge-notes-outline');
     await user.click(screen.getByRole('link', { name: 'Discuss evidence' }));
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Discuss evidence', level: 4 }));
     expect(screen.getByRole('link', { name: 'Discuss evidence' }).getAttribute('aria-current')).toBe('location');
-    await user.click(screen.getByTestId('knowledge-notes-outline-toggle'));
-    expect(outline.hidden).toBe(true);
+    expect(location.hash).toContain('-heading-1');
     expect(screen.queryByTestId('knowledge-notes-refresh')).toBeNull();
   });
 
@@ -94,7 +92,7 @@ describe('KnowledgeNotes reader', () => {
     expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('New material available');
     expect(screen.getAllByTestId('knowledge-notes-freshness')).toHaveLength(1);
     expect(screen.queryByTestId('knowledge-notes-section-stale-sec-intervention')).toBeNull();
-    expect(screen.queryByTestId('knowledge-notes-outline')).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'On this page' })).toBeTruthy();
     expect(screen.getByTestId('knowledge-notes-section-sec-intervention').textContent).toContain('The manager waited too long');
     expect(screen.getByTestId('knowledge-notes-section-sec-intervention').querySelector('a[href="#section-sec-incident-primary"]')).toBeTruthy();
   });

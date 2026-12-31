@@ -7,7 +7,7 @@ test('fixture knowledge notes show outline, freshness, refresh failure, then suc
   await page.goto('/knowledge-notes-fixture');
   await expect(page.getByTestId('knowledge-notes-fixture-page')).toBeVisible();
   await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('New material available');
-  await expect(page.getByTestId('knowledge-notes-outline')).toHaveCount(0);
+  await expect(page.getByTestId('knowledge-notes-outline')).toBeVisible();
   await expect(page.getByTestId('knowledge-notes-section-sec-intervention')).toContainText('The manager waited too long');
   await expect(page.getByTestId('knowledge-notes')).not.toContainText('Revision 1');
 
@@ -35,7 +35,8 @@ test('fixture card notes open a source and return to the same section and scroll
   await expect(page.getByTestId('knowledge-notes-section-sec-performance-detail').locator('[data-testid="katex"]')).toHaveCount(1);
 
   await page.setViewportSize({ width: 1000, height: 480 });
-  await expect(page.getByTestId('knowledge-notes-outline')).toHaveCount(0);
+  await expect(page.getByTestId('knowledge-notes-outline')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Contents', exact: true })).toBeVisible();
 
   await page.getByTestId('knowledge-notes-reading').evaluate((element) => {
     element.scrollTop = 60;
@@ -70,20 +71,35 @@ test('long Notes navigate to a Markdown subsection and keep repeated citations c
   await expect(page.getByRole('heading', { name: '2.1 Managing underperformance' })).toBeFocused();
   await expect(item).toHaveAttribute('aria-current', 'location');
   await expect(page.getByRole('button', { name: 'Source 2', exact: true })).toHaveCount(2);
-  const position = await reading.evaluate((element) => element.scrollTop);
-  expect(position).toBeGreaterThan(300);
+  await expect.poll(() => reading.evaluate((element) => element.scrollTop)).toBeGreaterThan(300);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  const heading = page.getByRole('heading', { name: '2.1 Managing underperformance' });
-  const before = await heading.boundingBox();
-  const column = await reading.boundingBox();
-  await page.getByRole('button', { name: 'Hide contents', exact: true }).click();
-  await expect(outline).toBeHidden();
-  const after = await heading.boundingBox();
-  expect(after).toEqual(before);
-  expect(await reading.boundingBox()).toEqual(column);
-  await page.reload();
-  await expect(outline).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Show contents', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page).toHaveURL(/#section-.*-heading-1$/);
+  await reading.evaluate((element) => { element.scrollTop = 0; });
+  await expect(outline.getByRole('link', { name: '1. Professional introduction', exact: true })).toHaveAttribute('aria-current', 'location');
+  const readingBox = await page.locator('.knowledge-notes-document').boundingBox();
+  const railBox = await outline.boundingBox();
+  expect(railBox && readingBox && railBox.x >= readingBox.x + readingBox.width).toBe(true);
+
+});
+
+test('narrow Notes opens Contents on the metadata line and closes it after navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.goto('/knowledge-notes-fixture?clean=1&document=interview');
+  await expect(page.getByTestId('knowledge-notes-outline')).toBeHidden();
+  const contents = page.getByRole('button', { name: 'Contents', exact: true });
+  const document = page.locator('.knowledge-notes-document');
+  const before = await document.boundingBox();
+  await contents.click();
+  const popover = page.getByRole('navigation', { name: 'Contents', exact: true });
+  await expect(popover).toBeVisible();
+  expect(await document.boundingBox()).toEqual(before);
+  await popover.getByRole('link', { name: '2.1 Managing underperformance' }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(contents).toHaveAttribute('aria-expanded', 'false');
+  await expect(page).toHaveURL(/#section-.*-heading-1$/);
+  await expect.poll(() => page.getByTestId('knowledge-notes-reading').evaluate((element) => element.scrollTop)).toBeGreaterThan(300);
 });
 
 test('short Notes centers a single section and shows one update action', async ({ page }) => {
@@ -91,7 +107,7 @@ test('short Notes centers a single section and shows one update action', async (
   await app.startPractice();
   await page.goto('/knowledge-notes-fixture?clean=1&short=1');
   await expect(page.getByRole('heading', { level: 2 })).toHaveCount(1);
-  await expect(page.getByTestId('knowledge-notes-outline-toggle')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Contents', exact: true })).toHaveCount(0);
   await expect(page.getByText('New material available', { exact: true })).toHaveCount(1);
   await expect(page.getByTestId('knowledge-notes-refresh')).toHaveText('Update notes');
   await expect(page.locator('.knowledge-notes-layout')).toHaveAttribute('data-has-outline', 'false');

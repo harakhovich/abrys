@@ -19,6 +19,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const navigate = useNavigate();
   const key = ['knowledge', projectId];
   const [progress, setProgress] = useState(0);
+  const [mapCurrent, setMapCurrent] = useState(false);
   const [error, setError] = useState<KnowledgeErrorCode | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
@@ -81,9 +82,13 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
             setProgress((count) => count + 1);
             return invalidate();
           });
+      if (!scope && !summaryCardId) setMapCurrent(result.status !== 'error');
       if (result.status === 'error') setError(result.error.code);
     },
-    onError: () => setError('unavailable'),
+    onError: () => {
+      setMapCurrent(false);
+      setError('unavailable');
+    },
     onSettled: invalidate,
   });
   const opened = useRef(false);
@@ -130,7 +135,11 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
     }
   };
   const active = scope ? 'notes' : 'map';
-  const updateLabel = scope ? t('knowledgeNotes.refresh') : t('knowledgeActions.update');
+  const update = {
+    run: () => generate(null),
+    busy: generation.isPending,
+    current: !error && (scope ? notes.data?.status === 'fresh' : mapCurrent),
+  };
   if (project.isPending) {
     return <main className="project-view">
       <p className="project-view-status" role="status">{t('project.loading')}</p>
@@ -144,7 +153,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const current = project.data;
   if (graph.isPending || !graph.data || (scope && (notes.isPending || notes.isError))) {
     return (
-      <ProjectShell current={current} active={active}>
+      <ProjectShell current={current} active={active} update={{ ...update, disabled: true }}>
         {graph.isError || (scope && notes.isError)
           ? <p className="project-view-status" role="alert">{t('error.generic')}</p>
           : <p className="project-view-status" role="status">{t('project.loading')}</p>}
@@ -155,8 +164,8 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const resolveSource = (ref: KnowledgeSourceRef): KnowledgeSourceResolution =>
     sources.data?.get(sourceKey(ref)) ?? { status: 'unavailable' };
   const title = scope?.kind === 'card' ? graphData.cardById.get(scope.cardId)?.title : undefined;
-  const actions = <>
-    {!scope && graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
+  const mapControls = !scope && (generation.isPending || graphData.suppressed.length > 0) && <div className="knowledge-map-maintenance">
+    {graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
       <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
       <div className="knowledge-board-hidden-content">
         {graphData.suppressed.map((edge) => <div key={edge.id}>
@@ -165,17 +174,15 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
         </div>)}
       </div>
     </details>}
-    {!scope && generation.isPending
-      ? <Button variant="ghost" size="action" data-testid="project-knowledge-cancel" onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>
-      : (!scope || notes.data?.status === 'fresh' && !generation.isPending && !error) && <Button variant={scope ? 'ghost' : 'secondary'} size="action" data-testid="project-knowledge-update" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
-        <span aria-hidden="true">↻</span> {t('knowledgeActions.updateShort')}
-      </Button>}
-  </>;
+    {generation.isPending && <Button variant="ghost" size="action" data-testid="project-knowledge-cancel"
+      onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>}
+  </div>;
   return (
-    <ProjectShell current={current} active={active} actions={actions}>
+    <ProjectShell current={current} active={active} update={update}>
       <div className="knowledge-project-panel" role="tabpanel"
         id={scope ? 'project-panel-notes' : 'project-panel-map'}
         aria-labelledby={scope ? 'project-tab-notes' : 'project-tab-map'}>
+        {mapControls}
         {!scope && generation.isPending && <span className="knowledge-project-progress" role="status">{t('knowledgeActions.progress', { count: progress })}</span>}
         {(!scope && error || feedback.isError || discussion.isError) && <p role="alert">{t('error.generic')}</p>}
         {scope ? (
@@ -184,7 +191,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
               key={scope.kind === 'card' ? scope.cardId : projectId}
               projectId={projectId} scope={scope} note={note}
               freshness={notes.data?.status ?? 'missing'}
-              scopeTitle={scope.kind === 'project' ? current.title : title} projectTitle={current.title}
+              scopeTitle={title} projectTitle={current.title}
               refreshing={generation.isPending} refreshErrorCode={error}
               onRefresh={() => generation.mutate(null)}
               onCancel={() => controller.current?.abort()}

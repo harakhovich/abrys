@@ -1,4 +1,3 @@
-import { APP_ID } from '../../brand';
 import type { KnowledgeScope } from '@abrys/core';
 import {
   createKnowledgeNotesReturnState,
@@ -58,25 +57,4 @@ export function takeKnowledgeNotesReturnState(
 
 export function resetKnowledgeNotesViewState(): void {
   returnStates.clear();
-}
-
-function outlineKey(projectId: string): string {
-  return `${APP_ID}.knowledge-notes-outline.${projectId}`;
-}
-
-export function readKnowledgeNotesOutline(projectId: string): boolean | null {
-  try {
-    const value = localStorage.getItem(outlineKey(projectId));
-    return value === 'open' ? true : value === 'closed' ? false : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveKnowledgeNotesOutline(projectId: string, open: boolean): void {
-  try {
-    localStorage.setItem(outlineKey(projectId), open ? 'open' : 'closed');
-  } catch {
-    // The current reader keeps its setting in memory.
-  }
 }
