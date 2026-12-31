@@ -115,10 +115,13 @@ const ProjectKnowledgePage = lazy(() =>
 const mapRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects/$projectId/map',
+  validateSearch: (search: Record<string, string | undefined>) =>
+    typeof search.card === 'string' && search.card ? { card: search.card } : {},
   component: function MapRoute() {
     const { projectId } = mapRoute.useParams();
+    const { card } = mapRoute.useSearch();
     const { t } = useSession();
-    return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId} projectId={projectId} /></Suspense>;
+    return <Suspense fallback={<p role="status">{t('project.loading')}</p>}><ProjectKnowledgePage key={projectId} projectId={projectId} focusCardId={card} /></Suspense>;
   },
 });
 

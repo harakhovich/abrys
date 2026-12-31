@@ -1,4 +1,4 @@
-import type { KnowledgeNote, KnowledgeScope, KnowledgeSection, KnowledgeSourceRef } from '@abrys/core';
+import type { KnowledgeNote, KnowledgeScope, KnowledgeSourceRef } from '@abrys/core';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useSession } from '../../session';
 import { MarkdownRenderer } from '../Markdown';
@@ -19,18 +19,16 @@ export type KnowledgeNotesProps = Readonly<{
   scope: KnowledgeScope;
   note: KnowledgeNote | null;
   freshness: KnowledgeNoteStatus;
-  staleSectionIds?: readonly string[];
   scopeTitle?: string | null;
   refreshing?: boolean;
   refreshErrorCode?: KnowledgeErrorCode | null;
   onRefresh?: () => void;
-  hideRefreshAction?: boolean;
-  showCurrentRefresh?: boolean;
   resolveSource?: (ref: KnowledgeSourceRef) => KnowledgeSourceResolution;
   loadSource?: (ref: KnowledgeSourceRef) => Promise<KnowledgeSourceResolution>;
   onOpenSource?: (request: KnowledgeNotesSourceOpenRequest) => void;
   onSelectSection?: (sectionId: string | null) => void;
-  renderSectionAction?: (section: KnowledgeSection) => ReactNode;
+  projectTitle?: string;
+  onCancel?: () => void;
   returnLink?: ReactNode;
 }>;
 
@@ -110,9 +108,9 @@ function Citation({ number, source, load, onOpen }: Readonly<{
 }
 
 export function KnowledgeNotes({
-  projectId, scope, note, freshness, staleSectionIds = [], scopeTitle,
-  refreshing = false, refreshErrorCode = null, onRefresh, hideRefreshAction = false, showCurrentRefresh = false,
-  resolveSource, loadSource, onOpenSource, onSelectSection, renderSectionAction, returnLink,
+  projectId, scope, note, freshness, scopeTitle, projectTitle,
+  refreshing = false, refreshErrorCode = null, onRefresh, onCancel,
+  resolveSource, loadSource, onOpenSource, onSelectSection, returnLink,
 }: KnowledgeNotesProps) {
   const { t, locale } = useSession();
   const outlineId = useId();
@@ -160,21 +158,23 @@ export function KnowledgeNotes({
     }
     setHeadings(entries);
     setWordCount(text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0);
-    if (start.current) {
-      start.current = false;
-      const saved = takeKnowledgeNotesReturnState(projectId, scope);
-      const restored = saved ? restoreKnowledgeNotesReturnState(projectId, scope, note, saved) : null;
-      if (restored) {
-        const heading = restored.sectionId ? article.ownerDocument.getElementById(`section-${restored.sectionId}`) : null;
-        root.scrollTop = heading && restored.sectionOffset !== undefined
-          ? sectionTop(root, heading) + restored.sectionOffset : restored.scrollOffset;
-        heading?.focus({ preventScroll: true });
-        setActiveId(heading?.id ?? entries[0]?.id ?? null);
-        return;
-      }
-    }
     setActiveId((previous) => entries.some((entry) => entry.id === previous) ? previous : entries[0]?.id ?? null);
   }, [note, projectId, scope]);
+
+  useLayoutEffect(() => {
+    const root = scroller.current;
+    const article = document.current;
+    if (!start.current || !root || !article || !note || headings.length === 0) return;
+    start.current = false;
+    const saved = takeKnowledgeNotesReturnState(projectId, scope);
+    const restored = saved ? restoreKnowledgeNotesReturnState(projectId, scope, note, saved) : null;
+    if (!restored) return;
+    const heading = restored.sectionId ? article.ownerDocument.getElementById(`section-${restored.sectionId}`) : null;
+    root.scrollTop = heading && restored.sectionOffset !== undefined
+      ? sectionTop(root, heading) + restored.sectionOffset : restored.scrollOffset;
+    heading?.focus({ preventScroll: true });
+    setActiveId(heading?.id ?? headings[0]?.id ?? null);
+  }, [headings, note, projectId, scope]);
 
   useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
 
@@ -228,19 +228,14 @@ export function KnowledgeNotes({
   }
 
   const title = scopeTitle || t(scope.kind === 'project' ? 'knowledgeNotes.projectTitle' : 'knowledgeNotes.cardScope');
-  const scopeLabel = t(scope.kind === 'project' ? 'knowledgeNotes.projectTitle' : 'knowledgeNotes.cardScope');
   const updated = relativeDate(note?.generatedAt, locale, Date.now());
   const metadata = [
-    scopeLabel,
+    scope.kind === 'card' ? projectTitle : null,
     wordCount > 0 ? t('knowledgeNotes.minutes', { count: Math.max(1, Math.ceil(wordCount / 220)) }) : null,
     updated ? t('knowledgeNotes.updated', { time: updated }) : null,
   ].filter(Boolean).join(' · ');
-  const status = freshness === 'stale'
-    ? staleSectionIds.length > 1 ? t('knowledgeNotes.staleSections', { count: staleSectionIds.length })
-      : staleSectionIds.length === 1 ? t('knowledgeNotes.staleOne') : t('knowledgeNotes.newMaterial')
-    : freshness === 'fresh' ? t('knowledgeNotes.fresh') : t('knowledgeNotes.missing');
   const hasOutline = headings.length > 1;
-  const refresh = (!hideRefreshAction && (showCurrentRefresh || freshness !== 'fresh' || refreshing || refreshErrorCode));
+  const showUpdate = !refreshing && (freshness === 'stale' || Boolean(refreshErrorCode) || !note);
 
   return <section className="knowledge-notes" data-testid="knowledge-notes" aria-label={t('knowledgeNotes.title')} data-scope={scopeKey}>
     {hasOutline && <div className="knowledge-notes-navigation">
@@ -249,7 +244,7 @@ export function KnowledgeNotes({
         {t('knowledgeNotes.outline')}
       </Button>
     </div>}
-    <div className="knowledge-notes-layout" data-outline={hasOutline && outlineOpen}>
+    <div className="knowledge-notes-layout" data-has-outline={hasOutline} data-outline={hasOutline && outlineOpen}>
       {hasOutline && <nav className="knowledge-notes-outline" aria-label={t('knowledgeNotes.outline')}
         id={outlineId} data-testid="knowledge-notes-outline" hidden={!outlineOpen}>
         <ul>{headings.map((heading) => <li key={heading.id} data-level={heading.level}>
@@ -267,30 +262,34 @@ export function KnowledgeNotes({
         }}>
         <article className="knowledge-notes-document" ref={document} onClick={crossReference}>
           <header className="knowledge-notes-document-header">
-            {returnLink}
+            {returnLink && <div className="knowledge-notes-return">{returnLink}</div>}
             <h1>{title}</h1>
-            <p className="knowledge-notes-meta">{metadata}</p>
-            <div className="knowledge-notes-status-row">
-              <p className="knowledge-notes-status" data-testid="knowledge-notes-freshness" data-freshness={freshness}>{status}</p>
-              {refresh && <Button variant="secondary" size="action" data-testid="knowledge-notes-refresh" disabled={refreshing} onClick={onRefresh}>
-                {t('knowledgeNotes.refresh')}
-              </Button>}
-            </div>
-            {refreshing && <p role="status" className="knowledge-notes-status" data-testid="knowledge-notes-refreshing">
-              {t(note ? 'knowledgeNotes.refreshing' : 'knowledgeNotes.preparing')}
+            {metadata && <p className="knowledge-notes-meta">{metadata}</p>}
+            {!note && !refreshing && <p className="knowledge-notes-empty" data-testid="knowledge-notes-empty">
+              {t(scope.kind === 'card' ? 'knowledgeNotes.emptyCard' : 'knowledgeNotes.emptyDocument')}
             </p>}
-            {refreshErrorCode && <p role="alert" className="knowledge-notes-error" data-testid="knowledge-notes-refresh-error">
-              {t(`knowledgeNotes.refreshError.${refreshErrorCode}`)}
-            </p>}
+            {(showUpdate || refreshing) && <div className="knowledge-notes-status-row">
+              {refreshing ? <>
+                <span role="status" className="knowledge-notes-status" data-testid="knowledge-notes-refreshing">
+                  {t(note ? 'knowledgeNotes.refreshing' : 'knowledgeNotes.preparing')}
+                </span>
+                {onCancel && <Button variant="ghost" size="action" onClick={onCancel}>{t('knowledgeActions.cancel')}</Button>}
+              </> : <>
+                {refreshErrorCode ? <span role="alert" className="knowledge-notes-status" data-testid="knowledge-notes-refresh-error">
+                  {t(`knowledgeNotes.refreshError.${refreshErrorCode}`)}
+                </span> : freshness === 'stale' && <span className="knowledge-notes-status" data-testid="knowledge-notes-freshness">
+                  {t('knowledgeNotes.newMaterial')}
+                </span>}
+                {onRefresh && <Button variant="secondary" size="action" data-testid="knowledge-notes-refresh" onClick={onRefresh}>
+                  {t(note ? 'knowledgeNotes.update' : 'knowledgeNotes.generate')}
+                </Button>}
+              </>}
+            </div>}
           </header>
-          {!note && !refreshing && <p className="knowledge-notes-empty" data-testid="knowledge-notes-empty">{t('knowledgeNotes.emptyDocument')}</p>}
           {note?.sections.map((section) => <section key={section.id} id={`section-${section.id}`} tabIndex={-1}
             className="knowledge-notes-section" data-notes-heading="" data-knowledge-section-id={section.id}
             data-testid={`knowledge-notes-section-${section.id}`} aria-label={section.title}>
-            <header><h2>{section.title}</h2>{renderSectionAction?.(section)}</header>
-            {staleSectionIds.includes(section.id) && <span className="knowledge-notes-stale" data-testid={`knowledge-notes-section-stale-${section.id}`}>
-              {t('knowledgeNotes.staleSection')}
-            </span>}
+            <header><h2>{section.title}</h2></header>
             <MarkdownRenderer text={section.markdown} locale={locale} failed={t('render.failed')} diagramLater={t('render.diagramLater')}
               documentSection renderLocalLink={(href) => {
                 const parsed = parseKnowledgeNotesAnchor(href);

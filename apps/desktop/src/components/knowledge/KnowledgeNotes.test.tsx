@@ -88,13 +88,12 @@ describe('KnowledgeNotes reader', () => {
         scope={projectScope}
         note={projectNote}
         freshness="stale"
-        staleSectionIds={['sec-intervention']}
         resolveSource={resolveFixtureKnowledgeSource}
       />,
     );
-    expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('Needs refresh: 1 section');
-    expect(screen.getByTestId('knowledge-notes-freshness').getAttribute('data-freshness')).toBe('stale');
-    expect(screen.getByTestId('knowledge-notes-section-stale-sec-intervention')).toBeTruthy();
+    expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('New material available');
+    expect(screen.getAllByTestId('knowledge-notes-freshness')).toHaveLength(1);
+    expect(screen.queryByTestId('knowledge-notes-section-stale-sec-intervention')).toBeNull();
     expect(screen.getByTestId('knowledge-notes-outline-sec-incident-primary')).toBeTruthy();
     expect(screen.getByTestId('knowledge-notes-section-sec-intervention').textContent).toContain('The manager waited too long');
     expect(screen.getByTestId('knowledge-notes-section-sec-intervention').querySelector('a[href="#section-sec-incident-primary"]')).toBeTruthy();
@@ -103,7 +102,7 @@ describe('KnowledgeNotes reader', () => {
   it('renders the card scope with Markdown, formula, and code from the shared renderer', () => {
     renderCardNotes();
     expect(screen.getByRole('heading', { name: 'Performance review' })).toBeTruthy();
-    expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('Up to date');
+    expect(screen.queryByTestId('knowledge-notes-freshness')).toBeNull();
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').textContent).toContain('const tenureMonths = 9;');
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('[data-testid="katex"]')).toBeTruthy();
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail').querySelector('.knowledge-notes-citation-mark')).toBeTruthy();
@@ -189,7 +188,7 @@ describe('KnowledgeNotes reader', () => {
   it('keeps the note visible during refresh and after a refresh failure', () => {
     const { rerender } = renderCardNotes({ refreshing: true });
     expect(screen.getByTestId('knowledge-notes-refreshing')).toBeTruthy();
-    expect(screen.getByTestId('knowledge-notes-refresh').hasAttribute('disabled')).toBe(true);
+    expect(screen.queryByTestId('knowledge-notes-refresh')).toBeNull();
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail')).toBeTruthy();
     rerender(
       <KnowledgeNotes
@@ -257,10 +256,10 @@ describe('KnowledgeNotesFixturePage', () => {
   it('switches scopes and refreshes with success', async () => {
     const user = userEvent.setup();
     render(<KnowledgeNotesFixturePage />);
-    expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('Needs refresh: 1 section');
+    expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('New material available');
     await user.click(screen.getByTestId('knowledge-notes-refresh'));
-    await waitFor(() => expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('Up to date'));
-    expect(screen.getByTestId('knowledge-notes').textContent).toContain('Weekly check-ins were agreed');
+    await waitFor(() => expect(screen.getByTestId('knowledge-notes').textContent).toContain('Weekly check-ins were agreed'));
+    expect(screen.queryByTestId('knowledge-notes-freshness')).toBeNull();
     await user.selectOptions(screen.getByTestId('knowledge-notes-fixture-scope'), `card:${KNOWLEDGE_NOTES_FIXTURE_CARD_ID}`);
     expect(screen.getByRole('heading', { name: 'Performance review' })).toBeTruthy();
     expect(screen.getByTestId('knowledge-notes-section-sec-performance-detail')).toBeTruthy();
@@ -272,7 +271,7 @@ describe('KnowledgeNotesFixturePage', () => {
     await user.selectOptions(screen.getByTestId('knowledge-notes-fixture-refresh-outcome'), 'failure');
     await user.click(screen.getByTestId('knowledge-notes-refresh'));
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
-    expect(screen.getByTestId('knowledge-notes-freshness').textContent).toContain('Needs refresh: 1 section');
+    expect(screen.getByTestId('knowledge-notes-refresh')).toBeTruthy();
     expect(screen.getByTestId('knowledge-notes').textContent).toContain('The tenure was corrected to about nine months.');
     expect(screen.getByTestId('knowledge-notes').textContent).not.toContain('Weekly check-ins were agreed');
   });

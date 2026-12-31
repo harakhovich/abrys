@@ -79,9 +79,17 @@ export function KnowledgeNotesFixturePage() {
   const variant = query.get('document');
   const example: NotesReadingExample | null = variant === 'interview' || variant === 'technical' ? variant : null;
   const current = states[knowledgeNotesScopeKey(scope)] ?? initialFixtureNoteState(scope);
-  const displayed = example ? notesReadingExample(example, scope, current.refreshed) : current.note;
-  const currentFreshness = example && query.get('state') !== 'stale' ? 'fresh' : current.freshness;
-  const staleIds = example && currentFreshness === 'stale' ? displayed.sections.slice(1, 3).map(({ id }) => id) : current.staleSectionIds;
+  const fullDocument = example ? notesReadingExample(example, scope, current.refreshed) : current.note;
+  const short = query.get('short') === '1';
+  const displayed = short ? {
+    ...fullDocument,
+    sections: fullDocument.sections.slice(0, 1).map((section) => ({
+      ...section,
+      markdown: section.markdown.replace(' The tenure was corrected', '\n\nThe tenure was corrected'),
+    })),
+  } : fullDocument;
+  const currentFreshness = query.get('state') === 'stale' && !current.refreshed ? 'stale'
+    : example ? 'fresh' : current.freshness;
   const demoTitle = example === 'interview' ? scope.kind === 'card' ? 'Managing Underperformance' : 'Engineering Manager Interview Preparation'
     : example === 'technical' ? 'KV-cache memory planning' : null;
 
@@ -208,9 +216,9 @@ export function KnowledgeNotesFixturePage() {
         scope={scope satisfies KnowledgeScope}
         note={displayed}
         freshness={currentFreshness}
-        staleSectionIds={staleIds}
-        scopeTitle={demoTitle ?? fixtureKnowledgeNoteScopeTitle(scope) ?? t('knowledgeNotes.fixture.title')}
-        showCurrentRefresh={!example}
+        scopeTitle={demoTitle ?? fixtureKnowledgeNoteScopeTitle(scope) ?? (short ? 'Release handoff' : t('knowledgeNotes.fixture.title'))}
+        projectTitle={example === 'interview' ? 'Engineering Manager Interview Preparation' : 'Release handoff'}
+        returnLink={scope.kind === 'card' ? <a href="/knowledge-map-fixture"><span aria-hidden="true">←</span> {t('knowledgeNotes.backToMap')}</a> : undefined}
         refreshing={refreshing}
         refreshErrorCode={refreshErrorCode}
         onRefresh={refreshCurrentNote}

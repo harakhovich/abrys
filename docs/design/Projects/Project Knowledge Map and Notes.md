@@ -6,6 +6,9 @@ The project shows Chats, Materials, Map, and Notes in one tab row. The header sh
 
 The four views share one full-width shell. The project title and the tab row stay in place when the user switches tabs. Each view owns only the content below the tab row. The Map and Notes views show an Update action in the tab row.
 
+Open project Notes from the Notes tab. To read Card Notes, select Read notes in the map inspector.
+Back to map restores the inspector and viewport when you opened Card Notes from the map.
+
 ## Operations
 
 - Open the project map to process new chat messages and approved material excerpts. Each batch commits its graph updates and checkpoint together. Each update checks source versions and material scope before it commits.

@@ -6,7 +6,7 @@ test('fixture knowledge notes show outline, freshness, refresh failure, then suc
   await app.startPractice();
   await page.goto('/knowledge-notes-fixture');
   await expect(page.getByTestId('knowledge-notes-fixture-page')).toBeVisible();
-  await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('Needs refresh: 1 section');
+  await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('New material available');
   await expect(page.getByTestId('knowledge-notes-outline-sec-incident-primary')).toBeVisible();
   await expect(page.getByTestId('knowledge-notes-section-sec-intervention')).toContainText('The manager waited too long');
   await expect(page.getByTestId('knowledge-notes')).not.toContainText('Revision 1');
@@ -14,13 +14,13 @@ test('fixture knowledge notes show outline, freshness, refresh failure, then suc
   await page.getByTestId('knowledge-notes-fixture-refresh-outcome').selectOption('failure');
   await page.getByTestId('knowledge-notes-refresh').click();
   await expect(page.getByRole('alert')).toContainText('Refresh failed. The previous notes are still shown.');
-  await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('Needs refresh: 1 section');
+  await expect(page.getByTestId('knowledge-notes-refresh')).toBeEnabled();
   await expect(page.getByTestId('knowledge-notes')).toContainText('The tenure was corrected to about nine months.');
   await expect(page.getByTestId('knowledge-notes')).not.toContainText('Weekly check-ins were agreed');
 
   await page.getByTestId('knowledge-notes-fixture-refresh-outcome').selectOption('success');
   await page.getByTestId('knowledge-notes-refresh').click();
-  await expect(page.getByTestId('knowledge-notes-freshness')).toHaveText('Up to date');
+  await expect(page.getByTestId('knowledge-notes-freshness')).toHaveCount(0);
   await expect(page.getByTestId('knowledge-notes')).toContainText('Weekly check-ins were agreed after the incident.');
   await expect(page.getByTestId('knowledge-notes')).not.toContainText('Revision 2');
 });
@@ -79,4 +79,19 @@ test('long Notes navigate to a Markdown subsection and keep repeated citations c
   await expect(outline).toBeHidden();
   const after = await heading.boundingBox();
   expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(3);
+});
+
+test('short Notes centers a single section and shows one update action', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await page.goto('/knowledge-notes-fixture?clean=1&short=1');
+  await expect(page.getByRole('heading', { level: 2 })).toHaveCount(1);
+  await expect(page.getByTestId('knowledge-notes-outline-toggle')).toHaveCount(0);
+  await expect(page.getByText('New material available', { exact: true })).toHaveCount(1);
+  await expect(page.getByTestId('knowledge-notes-refresh')).toHaveText('Update notes');
+  await expect(page.locator('.knowledge-notes-layout')).toHaveAttribute('data-outline', 'false');
+  const frame = await page.getByTestId('knowledge-notes-reading').boundingBox();
+  const document = await page.locator('.knowledge-notes-document').boundingBox();
+  expect(frame && document && Math.abs(frame.x + frame.width / 2 - document.x - document.width / 2)).toBeLessThan(3);
+  expect(document?.width).toBeLessThanOrEqual(780);
 });

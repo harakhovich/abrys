@@ -66,6 +66,7 @@ export type KnowledgeMapProps = Readonly<{
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
   renderSummaryAction?: (card: KnowledgeCard) => ReactNode;
+  focusCardId?: string | undefined;
   renderCardActions?: (card: KnowledgeCard, remember: () => void) => ReactNode;
   renderConnectionActions?: (connection: KnowledgeConnection, remember: () => void) => ReactNode;
   onSelectCard?: (cardId: string | null) => void;
@@ -208,6 +209,7 @@ export function KnowledgeMap({
   connections,
   onSelectCard,
   onSelectConnection,
+  focusCardId,
   renderCardActions,
   renderSummaryAction,
   renderConnectionActions,
@@ -217,10 +219,13 @@ export function KnowledgeMap({
   const { t } = useSession();
   const [initialReturn] = useState<KnowledgeMapReturnState | null>(() => {
     const saved = readKnowledgeMapReturnState(projectId);
-    return saved ? restoreKnowledgeMapReturnState(projectId, cards, connections, saved) : null;
+    const restored = saved ? restoreKnowledgeMapReturnState(projectId, cards, connections, saved) : null;
+    if (!focusCardId || restored?.selection?.kind === 'card' && restored.selection.cardId === focusCardId) return restored;
+    return null;
   });
-  const [selection, setSelection] = useState<KnowledgeMapSelection | null>(() => initialReturn?.selection ?? null);
-  const [inspectorOpen, setInspectorOpen] = useState(Boolean(initialReturn?.selection));
+  const fallbackCard = focusCardId && cards.some(({ id }) => id === focusCardId) ? focusCardId : null;
+  const [selection, setSelection] = useState<KnowledgeMapSelection | null>(() => initialReturn?.selection ?? (fallbackCard ? { kind: 'card', cardId: fallbackCard } : null));
+  const [inspectorOpen, setInspectorOpen] = useState(Boolean(selection));
   const [activeTab, setActiveTab] = useState<KnowledgeMapInspectorTab>(initialReturn?.activeTab ?? 'content');
   const [history, setHistory] = useState<readonly KnowledgeMapInspectorEntry[]>([]);
   const [pendingFocus, setPendingFocus] = useState<KnowledgeMapSelection | null>(null);
@@ -230,7 +235,7 @@ export function KnowledgeMap({
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [target, setTarget] = useState<ViewportRequest | null>(null);
+  const [target, setTarget] = useState<ViewportRequest | null>(() => !initialReturn && fallbackCard ? { cardId: fallbackCard, center: true } : null);
   const clearTarget = useCallback(() => setTarget(null), []);
   const [hoverCard, setHoverCard] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);

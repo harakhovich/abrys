@@ -10,9 +10,9 @@ import { KnowledgeMap } from './KnowledgeMap';
 import { KnowledgeNotes } from './KnowledgeNotes';
 import type { KnowledgeSourceOpenRequest, KnowledgeSourceResolution } from './knowledgeMapSources';
 
-type Props = Readonly<{ projectId: string; scope?: KnowledgeScope }>;
+type Props = Readonly<{ projectId: string; scope?: KnowledgeScope; focusCardId?: string | undefined }>;
 
-export function ProjectKnowledgePage({ projectId, scope }: Props) {
+export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const api = knowledgeFor(projectId);
   const { t } = useSession();
   const client = useQueryClient();
@@ -165,9 +165,9 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
         </div>)}
       </div>
     </details>}
-    {generation.isPending
+    {!scope && generation.isPending
       ? <Button variant="ghost" size="action" data-testid="project-knowledge-cancel" onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>
-      : <Button variant="secondary" size="action" data-testid="project-knowledge-update" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
+      : (!scope || notes.data?.status === 'fresh' && !generation.isPending && !error) && <Button variant={scope ? 'ghost' : 'secondary'} size="action" data-testid="project-knowledge-update" aria-label={updateLabel} title={updateLabel} onClick={() => generation.mutate(null)}>
         <span aria-hidden="true">↻</span> {t('knowledgeActions.updateShort')}
       </Button>}
   </>;
@@ -184,22 +184,12 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
               key={scope.kind === 'card' ? scope.cardId : projectId}
               projectId={projectId} scope={scope} note={note}
               freshness={notes.data?.status ?? 'missing'}
-              staleSectionIds={notes.data?.status === 'stale' ? notes.data.staleSectionIds : []}
-              scopeTitle={scope.kind === 'project' ? current.title : title} refreshing={generation.isPending} refreshErrorCode={error}
-              hideRefreshAction
+              scopeTitle={scope.kind === 'project' ? current.title : title} projectTitle={current.title}
+              refreshing={generation.isPending} refreshErrorCode={error}
               onRefresh={() => generation.mutate(null)}
-              returnLink={scope.kind === 'card' ? <Link to="/projects/$projectId/notes" params={{ projectId }}>{t('knowledgeNotes.backToProject')}</Link> : undefined}
-              renderSectionAction={scope.kind === 'project' ? (section) => {
-                const cards = Object.keys(section.cards).flatMap((cardId) => {
-                  const card = graphData.cardById.get(cardId);
-                  return card ? [card] : [];
-                });
-                return cards.length ? <details className="knowledge-notes-section-actions">
-                  <summary>{t('knowledgeNotes.relatedCards')}</summary>
-                  <ul>{cards.map((card) => <li key={card.id}><Link to="/projects/$projectId/notes/$cardId"
-                    params={{ projectId, cardId: card.id }}>{card.title}</Link></li>)}</ul>
-                </details> : null;
-              } : undefined}
+              onCancel={() => controller.current?.abort()}
+              returnLink={scope.kind === 'card' ? <Link to="/projects/$projectId/map" params={{ projectId }}
+                search={{ card: scope.cardId }}><span aria-hidden="true">←</span> {t('knowledgeNotes.backToMap')}</Link> : undefined}
               loadSource={(ref) => client.fetchQuery({
                 queryKey: [...key, 'note-citation', ref],
                 queryFn: async ({ signal }) => {
@@ -215,7 +205,7 @@ export function ProjectKnowledgePage({ projectId, scope }: Props) {
             />
           </div>
         ) : (
-          <KnowledgeMap projectId={projectId} cards={graphData.cards} connections={graphData.connections}
+          <KnowledgeMap projectId={projectId} focusCardId={focusCardId} cards={graphData.cards} connections={graphData.connections}
             renderCardActions={(card, remember) => <>
               <Link className="ui-button btn secondary knowledge-map-notes-link" to="/projects/$projectId/notes/$cardId"
                 params={{ projectId, cardId: card.id }} onClick={remember}>{t('knowledgeMap.readNotes')}</Link>

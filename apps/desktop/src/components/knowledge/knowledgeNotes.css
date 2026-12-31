@@ -88,7 +88,12 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 24px clamp(18px, 4vw, 48px) 25vh;
+  padding: 24px clamp(18px, 4vw, 48px) 48px;
+  scrollbar-gutter: stable both-edges;
+}
+
+.knowledge-notes-layout[data-has-outline='true'] .knowledge-notes-reading {
+  padding-bottom: max(48px, 25vh);
 }
 
 .knowledge-notes-document {
@@ -101,50 +106,47 @@
 }
 
 .knowledge-notes-document-header {
-  margin-bottom: 36px;
+  margin-bottom: 32px;
 }
 
 .knowledge-notes-document-header h1 {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-size: clamp(29px, 4vw, 36px);
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.18;
 }
 
+.knowledge-notes-return {
+  margin-bottom: 12px;
+  font-size: var(--text-sm);
+}
+
+.knowledge-notes-return a { color: var(--fg-secondary); }
+
 .knowledge-notes-meta,
-.knowledge-notes-status,
-.knowledge-notes-stale {
+.knowledge-notes-status {
   margin: 0;
   color: var(--fg-secondary);
   font-size: var(--text-sm);
 }
 
-.knowledge-notes-status-row,
-.knowledge-notes-section > header {
+.knowledge-notes-status-row {
   display: flex;
   gap: var(--space-2);
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
+  margin-top: 12px;
 }
 
-.knowledge-notes-status-row { margin-top: 8px; }
-.knowledge-notes-status[data-freshness="fresh"] { display: none; }
-
-.knowledge-notes-error {
+.knowledge-notes-empty {
+  margin: 16px 0 0;
   color: var(--fg-secondary);
-  border-inline-start: 2px solid var(--border-strong);
-  padding-inline-start: 12px;
 }
-
-.knowledge-notes-empty { color: var(--fg-secondary); }
 
 .knowledge-notes-section + .knowledge-notes-section { margin-top: 42px; }
 
-.knowledge-notes-section > header {
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
+.knowledge-notes-section > header { margin-bottom: 12px; }
 
 .knowledge-notes-section > header h2 {
   margin: 0;
@@ -171,12 +173,6 @@
 .knowledge-notes-section .reading :is(ul, ol) { margin-block: 0.65em 1em; }
 .knowledge-notes-section .reading li > p { margin-bottom: 0.35em; }
 .knowledge-notes-section .reading :is(.table-scroll, .math-display, pre) { max-width: 100%; overflow-x: auto; }
-
-.knowledge-notes-section-actions {
-  max-width: 100%;
-  font-size: var(--text-sm);
-  color: var(--fg-secondary);
-}
 
 .knowledge-notes-citation { position: relative; display: inline-block; }
 .knowledge-notes-citation-mark {
@@ -228,4 +224,8 @@
   }
   .knowledge-notes-outline { max-height: 25vh; }
   .knowledge-notes-reading { padding-top: 16px; }
+}
+
+@media (max-width: 800px) {
+  .knowledge-notes-demo { padding-top: var(--sidebar-toggle-clearance); }
 }
