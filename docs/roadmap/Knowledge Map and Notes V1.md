@@ -314,16 +314,41 @@ These choices apply to the first desktop renderer. The domain contract must rema
 
 | Surface | Components and behavior |
 |---|---|
-| Project | Keep Chats and Materials. Add Map and Notes in `ProjectPage.tsx`. Use TanStack Router for project, selected card or connection and note scope. Remove the global demo route. |
-| Map | `KnowledgeMapPage` owns loading and error states. `KnowledgeCanvas` projects DTOs into `@xyflow/react` nodes and edges. `MapToolbar` handles search, zoom, fit and progress. Disable editing, dragging connections and deletion. |
-| Card | `ConceptNode` shows title and short description. `CardInspector` shows the saved summary, questions, discussions, neighbors, Read notes, Discuss and Refresh. Opening the panel keeps the map visible. |
-| Connection | `KnowledgeEdge` has a readable label and usable hit area. `ConnectionInspector` shows direction, explanation, provenance, both source passages, Discuss and Report. Distinguish origin by text and line style as well as color. |
-| Notes | `NotesReader`, `NotesOutline`, `NotesSection` and `SourceReference` reuse the existing Markdown renderer, KaTeX, code and safe link handling. Use stable anchors and a readable central column. |
-| Return navigation | Reuse existing chat, thread and reader navigation. Resolve citations through core. Save viewport, selected ID, section anchor and local offset by project and view. Restore after data loads. |
+| Project | Show Chats, Materials, Map, and Notes in one tab row. Put the title in a separate row above the tabs. |
+| Map | Use React Flow to display cards and semantic connections. Keep all eligible cards visible in the overview. |
+| Card | Show a title and short description. Selection highlights neighbors. Double-click or select Open to open the inspector. |
+| Connection | The inspector shows the direction, explanation, origin, and verified sources. Use line style as well as color to indicate origin. |
+| Notes | Use the same reader for project and card Notes. Reuse Markdown, KaTeX, code, and safe links. |
+| Return navigation | Reuse existing chat, thread, and reader navigation. Resolve citations through core. Restore the saved view after data loads. |
+
+### Project header
+
+- Use 20 px top padding and 24 px horizontal padding. Apply the traffic-light safe area when the macOS title bar overlays the app.
+- Use a 20 px semibold title with a line height of 1.3. Leave 12 px between the title and the tabs.
+- Use a 36 px tab row and 32 px tabs. Use 12 px horizontal tab padding and 4 px gaps. Align the first tab label with the title.
+- Leave 8 px below the tab row before the divider. Leave 32 px below the divider on Notes. Start the Map canvas at the divider.
+- Put the project options menu at the right edge of the tab row. Keep its position the same across all four tabs.
+- Put Context and Memory first in the menu. Add a divider before the remaining actions. Put Delete last.
+- Show a 32 px ghost Update button before the options menu on Map and Notes. Use a 16 px icon with a 6 px gap.
+- During an update, disable the button and show a spinner with “Updating…”. Mute the button and show “Up to date” when the current state is known.
+- Close the menu on outside click or Escape. Return focus to the options button. Give the closed menu no visible surface.
+
+### Notes reader
+
+- Open project Notes from the Notes tab. Open Card Notes from Read notes in the map inspector. Keep both routes available by direct link.
+- Use the document title or “Notes” as the main heading. Do not repeat the project title from the header.
+- Show the parent project below the Card Notes title. Back to map restores the selected card, viewport, zoom, and inspector tab.
+- When no map view is saved, Back to map opens the corresponding card. Keep project reading sections free of Card Notes controls.
+- Show contents when the document has two or more headings. Keep the text column centered at the same position with or without contents.
+- At 1200 px and above, show a sticky right rail labeled “On this page”. Align it with the document title.
+- Keep the rail 24 px below the project header as the document scrolls. Indent nested headings. Mark the active link with a 2 px left indicator.
+- Below 1200 px, show a Contents button on the metadata line. Open a popover and close it after the user selects a heading.
+- Track the active heading during scroll. When a user selects a heading, scroll below the header and update the URL hash.
+- Keep the published document readable during an update or after an error. Show one document-level update indicator when new material is available.
 
 Suggested project routes are `/projects/$projectId/map` with optional validated `card` or `edge` search parameters, `/projects/$projectId/notes` and `/projects/$projectId/notes/$cardId`. Keep domain selection linkable. Use TanStack Query for persisted reads. Keep transient viewport state in client state. Reuse Button, IconButton, ActionMenu, existing panels and translations. Provide keyboard focus, a searchable list fallback and accessible link labels. Check English, Russian and Czech, light and dark themes.
 
-For overview, show roots and important cross-branch links. Expand local children on zoom or explicit focus. Keep cluster projection separate from the canonical tree. On selection, emphasize neighbors and dim unrelated nodes. Avoid creating a false semantic connection between parent cards when aggregating edges. A grouped line must let the reader inspect its actual endpoints.
+Keep the visual groups separate from the canonical tree. Show an unlabeled frame only when two or more cards in its group are visible. Search dims cards and keeps their frames. On selection, emphasize neighbors and dim unrelated nodes. Avoid creating a false semantic connection between parent cards when aggregating edges. A grouped line must let the reader inspect its actual endpoints.
 
 Start with stable deterministic placement and saved client coordinates. Place additions near visible relatives. If necessary use `d3-force` in a worker, pin unaffected nodes, resolve rectangular overlaps and stop the simulation. Avoid a full relayout on every React render. Keep React Flow and layout imports out of core. Add Fuse.js or a panel package only if existing search or resizing is inadequate.
 
