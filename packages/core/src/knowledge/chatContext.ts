@@ -1,8 +1,6 @@
 import type { CoreCtx } from '../ctx';
-import type { SqlDriver } from '../db/sqlDriver';
 import { getChat } from '../db/repos/chatsRepo';
 import type { ModelCapabilities } from '../llm/types';
-import { getKnowledgeSummary } from './cardSummary';
 import { getKnowledgeChatOrigin } from './chatOrigin';
 import {
   buildKnowledgeModelReads,
@@ -18,7 +16,6 @@ import type {
   KnowledgeBuildChatContextInput,
   KnowledgeChatContextOrigin,
   KnowledgeChatContextResult,
-  KnowledgeConnection,
   KnowledgeEngineBudgets,
   KnowledgeEngineContext,
   KnowledgeModelCompletion,
@@ -33,15 +30,13 @@ import type {
  * checks it against the current project, reads one
  * project snapshot, and gives the engine scoped reads
  * over that snapshot. Reads expose source handles only.
- * Fresh summaries come from getKnowledgeSummary. A
- * missing, stale, foreign, moved, or deleted origin
+ * A missing, stale, foreign, moved, or deleted origin
  * returns null. The caller adds no synthetic message.
  * The result is synthetic context only. It is not a
  * user message. It writes no memory.
  *
  * Immediately before the loader returns, it rechecks
- * the chat project, the stored origin, the fresh
- * summaries, and every source the engine opened
+ * the chat project, the stored origin, and every source the engine opened
  * against the snapshot material policies. A narrowed
  * or replaced policy returns null.
  */
@@ -52,11 +47,6 @@ export type KnowledgeChatContextLoadInput = Readonly<{
   userText: string;
   caps: ModelCapabilities;
   signal?: AbortSignal;
-}>;
-
-type FreshSummary = Readonly<{
-  cardId: string;
-  markdown: string;
 }>;
 
 const noCompletion: KnowledgeModelCompletion = async () => {
@@ -72,41 +62,6 @@ function sameOrigin(left: KnowledgeChatContextOrigin, right: KnowledgeChatContex
   return left.kind === 'card'
     ? left.cardId === (right.kind === 'card' ? right.cardId : '')
     : left.connectionId === (right.kind === 'connection' ? right.connectionId : '');
-}
-
-function originCardIds(origin: KnowledgeChatContextOrigin, connections: readonly KnowledgeConnection[]): string[] {
-  if (origin.kind === 'card') return [origin.cardId];
-  const connection = connections.find((candidate) => candidate.id === origin.connectionId);
-  if (!connection) return [];
-  return connection.fromId === connection.toId ? [connection.fromId] : [connection.fromId, connection.toId];
-}
-
-async function collectFreshSummaries(
-  db: SqlDriver,
-  projectId: string,
-  cardIds: readonly string[],
-  signal: AbortSignal | undefined,
-): Promise<FreshSummary[]> {
-  const summaries: FreshSummary[] = [];
-  for (const cardId of cardIds) {
-    try {
-      const result = await getKnowledgeSummary(db, projectId, cardId, { signal });
-      if (result.status === 'fresh') {
-        summaries.push({ cardId: result.cardId, markdown: result.summary.markdown });
-      }
-    } catch {
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    }
-  }
-  return summaries;
-}
-
-function sameFreshSummaries(left: readonly FreshSummary[], right: readonly FreshSummary[]): boolean {
-  return left.length === right.length
-    && left.every((summary, index) => {
-      const other = right[index];
-      return other !== undefined && other.cardId === summary.cardId && other.markdown === summary.markdown;
-    });
 }
 
 function budgetsFor(caps: ModelCapabilities): KnowledgeEngineBudgets {
@@ -149,12 +104,6 @@ export async function loadKnowledgeChatContext(
     throwIfAborted(signal);
     const materialPolicies = await loadKnowledgeMaterialPolicies(ctx.db, projectId, { signal });
     throwIfAborted(signal);
-    const freshSummaries = await collectFreshSummaries(
-      ctx.db,
-      projectId,
-      originCardIds(origin, snapshot.connections),
-      signal,
-    );
     const budgets = budgetsFor(input.caps);
     const run = createKnowledgeModelRun();
     const engineContext: KnowledgeEngineContext = {
@@ -173,7 +122,6 @@ export async function loadKnowledgeChatContext(
     const engineInput: KnowledgeBuildChatContextInput = {
       origin,
       question: input.userText,
-      ...(freshSummaries.length > 0 ? { freshSummaries } : {}),
     };
     const result = await buildChatContext(engineContext, engineInput);
     if (!isUsableResult(result)) return null;
@@ -184,13 +132,6 @@ export async function loadKnowledgeChatContext(
     if (!currentChat || currentChat.projectId !== projectId) return null;
     const current = await getKnowledgeChatOrigin(ctx.db, chatId, { signal });
     if (current.status !== 'available' || !sameOrigin(current.origin, origin)) return null;
-    const currentSummaries = await collectFreshSummaries(
-      ctx.db,
-      projectId,
-      originCardIds(origin, snapshot.connections),
-      signal,
-    );
-    if (!sameFreshSummaries(freshSummaries, currentSummaries)) return null;
     if (run.usedRefs.size > 0
       && !(await checkKnowledgeScopedSourcesCurrent(
         ctx.db, projectId, run.usedRefs.values(), materialPolicies, { signal },

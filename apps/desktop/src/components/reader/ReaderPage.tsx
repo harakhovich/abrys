@@ -293,6 +293,7 @@ function Reader({
         panel && (
           <BookPanel
             key={panel.id}
+            focusMessageId={route.discussion === panel.id ? route.messageId : undefined}
             draft={panel}
             missing={!book}
             saved={threads.some((d) => d.id === panel.id)}

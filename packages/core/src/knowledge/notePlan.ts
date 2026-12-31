@@ -35,6 +35,7 @@ export type KnowledgeNotePlanInput = Readonly<{
   connections: Readonly<Record<string, number>>;
   previous?: KnowledgeNote | null;
   refreshSectionIds?: readonly string[];
+  sourceBased?: boolean;
   items: readonly KnowledgeNotesPlanItem[];
   newSectionIds: readonly string[];
 }>;
@@ -76,6 +77,7 @@ export type KnowledgeNotePublicationInput = Readonly<{
   connections: Readonly<Record<string, number>>;
   previous?: KnowledgeNote | null;
   refreshSectionIds?: readonly string[];
+  sourceBased?: boolean;
   items: readonly KnowledgeNotesPlanItem[];
   drafts: readonly KnowledgeNotesSectionDraft[];
   newSectionIds: readonly string[];
@@ -122,6 +124,7 @@ const sourceRefSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('message'),
       chatId: z.string().min(1).nullable(),
+      documentMaterialId: z.string().min(1).optional(),
       threadId: nonBlank(160),
       messageId: nonBlank(160),
       version: nonBlank(160),
@@ -199,6 +202,7 @@ const planInputSchema = z
     connections: revisionMapSchema,
     previous: previousNoteSchema.nullable().optional(),
     refreshSectionIds: z.array(nonBlank(160)).optional(),
+    sourceBased: z.boolean().optional(),
     items: z.array(planItemSchema),
     newSectionIds: z.array(nonBlank(160)),
   })
@@ -211,6 +215,7 @@ const publicationInputSchema = z
     connections: revisionMapSchema,
     previous: previousNoteSchema.nullable().optional(),
     refreshSectionIds: z.array(nonBlank(160)).optional(),
+    sourceBased: z.boolean().optional(),
     items: z.array(planItemSchema),
     drafts: z.array(draftSchema),
     newSectionIds: z.array(nonBlank(160)),
@@ -327,8 +332,11 @@ function checkRetainedAnchors(section: KnowledgeSection, sectionIds: ReadonlySet
 export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): KnowledgeNotePlanResult {
   const parsed = planInputSchema.safeParse(input);
   if (!parsed.success) return invalidPlan('Invalid knowledge note plan.');
-  const { scope, cards, connections, items, newSectionIds, refreshSectionIds } = parsed.data;
+  const { scope, cards, connections, items, newSectionIds, refreshSectionIds, sourceBased } = parsed.data;
   const refresh = new Set(refreshSectionIds);
+  if (sourceBased && (scope.kind !== 'project' || Object.keys(cards).length || Object.keys(connections).length)) {
+    return invalidPlan('Invalid source-based note plan.');
+  }
 
   const checkedItems: KnowledgeNotesPlanItem[] = [];
   const seenKeys = new Set<string>();
@@ -340,7 +348,7 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
     if (hasDuplicates(item.cardIds) || hasDuplicates(item.connectionIds)) {
       return invalidPlan('Invalid knowledge note plan.');
     }
-    if (item.cardIds.length === 0 && item.connectionIds.length === 0) {
+    if (!sourceBased && item.cardIds.length === 0 && item.connectionIds.length === 0) {
       return invalidPlan('Invalid knowledge note plan.');
     }
     for (const cardId of item.cardIds) {
@@ -386,7 +394,16 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
 
   type Match = { item: KnowledgeNotesPlanItem; matched: KnowledgeSection | null };
   const matches: Match[] = [];
+  const matchedIds = new Set<string>();
   for (const item of checkedItems) {
+    if (sourceBased) {
+      const byTitle = previousSections.filter((section) => section.title === item.title);
+      const match = byTitle.length === 1 ? byTitle[0] : undefined;
+      const matched = match && !matchedIds.has(match.id) ? match : null;
+      if (matched) matchedIds.add(matched.id);
+      matches.push({ item, matched });
+      continue;
+    }
     const candidates = previousSections.filter((section) => (
       dependencySetKey(Object.keys(section.cards), Object.keys(section.connections))
       === dependencySetKey(item.cardIds, item.connectionIds)
@@ -442,7 +459,7 @@ export function planKnowledgeNotePublication(input: KnowledgeNotePlanInput): Kno
     }
     const fresh = item.cardIds.every((id) => matched.cards[id] === cards[id])
       && item.connectionIds.every((id) => matched.connections[id] === connections[id]);
-    const retained = fresh && !refresh.has(matched.id)
+    const retained = !sourceBased && fresh && !refresh.has(matched.id)
       && matched.title === item.title
       && checkRetainedAnchors(matched, sectionIds);
     entries.push({
@@ -493,6 +510,7 @@ export function publishKnowledgeNote(input: KnowledgeNotePublicationInput): Know
     connections,
     previous: input.previous ?? null,
     refreshSectionIds: input.refreshSectionIds,
+    sourceBased: input.sourceBased,
     items,
     newSectionIds,
   });

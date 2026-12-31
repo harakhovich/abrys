@@ -9,7 +9,8 @@ import type {
   KnowledgeModelCompletion,
   SqlDriver,
 } from '@abrys/core';
-import { buildMap } from '../src/buildMap';
+import { setKnowledgeConnectionSuppressed } from '../../core/src/knowledge/storage';
+import { buildMap, buildMapBaseline } from '../src/buildMap';
 import { createChat } from '../../core/src/db/repos/chatsRepo';
 import { insertMessage } from '../../core/src/db/repos/messagesRepo';
 import { createProject } from '../../core/src/db/repos/projectsRepo';
@@ -175,7 +176,7 @@ test('headless updateKnowledgeMap stores an A to C inference through the learnin
   };
 
   const first = await updateKnowledgeMap({
-    db, engine: buildMap, complete, budgets: BUDGETS, projectId: project.id,
+    db, engine: buildMapBaseline, complete, budgets: BUDGETS, projectId: project.id,
   });
   expect(first).toEqual({ status: 'committed', batches: 1, graphRevision: 1 });
   expect(requests).toHaveLength(1);
@@ -200,7 +201,7 @@ test('headless updateKnowledgeMap stores an A to C inference through the learnin
   });
 
   const second = await updateKnowledgeMap({
-    db, engine: buildMap, complete, budgets: BUDGETS, projectId: project.id,
+    db, engine: buildMapBaseline, complete, budgets: BUDGETS, projectId: project.id,
   });
   expect(second).toEqual({ status: 'committed', batches: 1, graphRevision: 2 });
   expect(requests).toHaveLength(2);
@@ -239,7 +240,7 @@ test('headless updateKnowledgeMap stores an A to C inference through the learnin
 
   const completedCount = requests.length;
   expect(await updateKnowledgeMap({
-    db, engine: buildMap, complete, budgets: BUDGETS, projectId: project.id,
+    db, engine: buildMapBaseline, complete, budgets: BUDGETS, projectId: project.id,
   })).toEqual({ status: 'up-to-date' });
   expect(requests).toHaveLength(completedCount);
 });
@@ -299,7 +300,7 @@ test('headless update finds a card outside the first 32 through search and updat
   };
   const first = await updateKnowledgeMap({
     db,
-    engine: buildMap,
+    engine: buildMapBaseline,
     complete: async () => JSON.stringify(emptyPatch),
     budgets,
     projectId: project.id,
@@ -358,7 +359,7 @@ test('headless update finds a card outside the first 32 through search and updat
   };
   const second = await updateKnowledgeMap({
     db,
-    engine: buildMap,
+    engine: buildMapBaseline,
     complete,
     budgets,
     projectId: project.id,
@@ -377,4 +378,110 @@ test('headless update finds a card outside the first 32 through search and updat
   expect(zebraCard.id).toBe('target-card');
   expect(zebraCard.revision).toBe(2);
   expect(zebraCard.discussions.some((discussion) => discussion.summary === zebraText)).toBe(true);
+});
+
+
+test('explore reads a distant card before applying a two-sided inference', async () => {
+  const db = await testDb();
+  const project = await createProject(db, { title: 'Local memory', now: NOW });
+  const first = await createChat(db, { projectId: project.id, now: NOW });
+  if (!first.mainThreadId) throw new Error('Expected main thread.');
+  await insertMessage(db, { id: 'old-cuda', threadId: first.mainThreadId, parentId: null, role: 'user',
+    content: 'Shared memory lets CUDA threads reuse tile data after synchronization.', now: NOW });
+  const empty = { createCards: [], updateCards: [], createConnections: [], updateConnections: [] };
+  const publish = await updateKnowledgeMap({ db, projectId: project.id, engine: buildMap, budgets: BUDGETS,
+    complete: async () => JSON.stringify({ action: 'apply', patch: empty }) });
+  expect(publish.status).toBe('committed');
+  const source = (await listChatKnowledgeSources(db, project.id))[0];
+  if (!source) throw new Error('Expected saved evidence.');
+  await db.transaction(async (tx) => {
+    for (let index = 1; index <= 80; index += 1) {
+      const target = index === 74;
+      await writeKnowledgeCard(tx, project.id, {
+        id: `topic-${String(index).padStart(2, '0')}`, parentId: null, revision: 1, aliases: [],
+        title: target ? 'CUDA shared memory' : `Topic ${index}`,
+        description: target ? 'Threads reuse tile data in local memory.' : 'An existing study topic.',
+        discussions: [{ summary: 'An earlier discussion.', sources: [source.ref] }],
+      });
+    }
+  });
+  const next = await createChat(db, { projectId: project.id, now: NOW });
+  if (!next.mainThreadId) throw new Error('Expected next main thread.');
+  await insertMessage(db, { id: 'new-tensix', threadId: next.mainThreadId, parentId: null, role: 'user',
+    content: 'On Tensix, the programmer controls movement into local memory.', now: NOW });
+  let calls = 0;
+  const complete: KnowledgeModelCompletion = async ({ input }) => {
+    calls += 1;
+    const payload: {
+      coverage: { cards: string }; graphOverview: { id: string; title: string }[];
+      details: { kind: string; handle?: string; text?: string }[]; sources: { text: string; handle: string }[];
+    } = JSON.parse(input);
+    const target = payload.graphOverview.find(({ title }) => title === 'CUDA shared memory');
+    const fresh = payload.sources.find(({ text }) => text.includes('Tensix'));
+    if (!target || !fresh) throw new Error('The model payload did not expose both catalogue and new input.');
+    expect(payload.coverage.cards).toBe('full');
+    expect(payload.graphOverview).toHaveLength(80);
+    expect(target.id).toBe('c74');
+    if (calls === 1) return JSON.stringify({ action: 'explore', requests: [{ op: 'inspect', cards: [target.id], include: ['discussions', 'excerpts'] }] });
+    const earlier = payload.details.find(({ kind, text }) => kind === 'source' && text?.includes('CUDA'));
+    if (!earlier?.handle) throw new Error('Expected original CUDA evidence.');
+    return JSON.stringify({ action: 'apply', patch: {
+      ...empty,
+      createCards: [{ tempId: 'tensix', parent: null, title: 'Tensix memory', description: fresh.text, aliases: [],
+        discussion: { summary: fresh.text, sources: [{ handle: fresh.handle }] } }],
+      createConnections: [{ from: { kind: 'existing', id: target.id }, to: { kind: 'temporary', id: 'tensix' },
+        origin: 'inference', directed: false, label: 'Local data reuse', explanation: 'Both use local data. Check synchronization before transferring the technique.',
+        fromSources: [{ handle: earlier.handle }], toSources: [{ handle: fresh.handle }] }],
+    } });
+  };
+  const result = await updateKnowledgeMap({ db, projectId: project.id, engine: buildMap, budgets: BUDGETS, complete });
+  expect(result).toMatchObject({ status: 'committed', batches: 1 });
+  expect(calls).toBe(2);
+  expect(await listKnowledgeConnections(db, project.id)).toMatchObject([{
+    fromId: 'topic-74', origin: 'inference', fromSources: [{ messageId: 'old-cuda' }], toSources: [{ messageId: 'new-tensix' }],
+  }]);
+  const [stored] = await listKnowledgeConnections(db, project.id);
+  if (!stored) throw new Error('Expected the inferred connection.');
+  await setKnowledgeConnectionSuppressed(db, project.id, stored.id, true);
+  await insertMessage(db, { id: 'later-more', threadId: next.mainThreadId, parentId: 'new-tensix', role: 'user',
+    content: 'Keep investigating the transfer conditions.', now: NOW });
+  let rounds = 0;
+  const duplicate = await updateKnowledgeMap({
+    db, projectId: project.id, engine: buildMap, budgets: { ...BUDGETS, maxReadCalls: 20 },
+    complete: async ({ input }) => {
+      const payload: { graphOverview: { id: string; title: string }[]; details: { kind: string; handle?: string; text?: string }[] } = JSON.parse(input);
+      const old = payload.graphOverview.find(({ title }) => title === 'CUDA shared memory')?.id;
+      const newer = payload.graphOverview.find(({ title }) => title === 'Tensix memory')?.id;
+      if (!old || !newer) throw new Error('Expected both endpoint cards.');
+      expect(input).not.toContain('Local data reuse');
+      rounds += 1;
+      if (rounds === 1) return JSON.stringify({ action: 'explore', requests: [{ op: 'inspect', cards: [old, newer], include: ['discussions', 'excerpts'] }] });
+      const oldRef = payload.details.find(({ kind, text }) => kind === 'source' && text?.includes('CUDA'))?.handle;
+      const newRef = payload.details.find(({ kind, text }) => kind === 'source' && text?.includes('Tensix'))?.handle;
+      if (!oldRef || !newRef) throw new Error('Expected both source handles.');
+      return JSON.stringify({ action: 'apply', patch: { ...empty, createConnections: [{
+        from: { kind: 'existing', id: newer }, to: { kind: 'existing', id: old }, directed: true, origin: 'inference',
+        label: 'Reuse of local data', explanation: 'A new label for the hidden relationship.',
+        fromSources: [{ handle: newRef }], toSources: [{ handle: oldRef }],
+      }] } });
+    },
+  });
+  expect(duplicate.status).toBe('committed');
+  expect(await listKnowledgeConnections(db, project.id)).toEqual([stored]);
+  await setKnowledgeConnectionSuppressed(db, project.id, stored.id, false);
+  await insertMessage(db, { id: 'later-correction', threadId: next.mainThreadId, parentId: 'later-more', role: 'user',
+    content: 'Correction: this comparison used different workloads. Withdraw it.', now: NOW });
+  const corrected = await updateKnowledgeMap({
+    db, projectId: project.id, engine: buildMap, budgets: BUDGETS,
+    complete: async ({ input }) => {
+      const payload: { connections: { id: string; label: string }[]; sources: { text: string; handle: string }[] } = JSON.parse(input);
+      const id = payload.connections.find(({ label }) => label === stored.label)?.id;
+      const source = payload.sources.find(({ text }) => text.startsWith('Correction:'));
+      if (!id || !source) throw new Error('Expected presented edge and correction.');
+      return JSON.stringify({ action: 'apply', patch: { ...empty, retireConnections: [{ id, sources: [{ handle: source.handle }] }] } });
+    },
+  });
+  expect(corrected.status).toBe('committed');
+  expect(await listKnowledgeConnections(db, project.id)).toEqual([]);
+
 });

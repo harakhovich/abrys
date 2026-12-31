@@ -37,7 +37,13 @@ This distribution of responsibilities applies within existing modules. A simple 
 
 The desktop and browser hosts bind the selected engine in `apps/desktop/src/app.ts`. Views call project operations. Core selects sources, verifies their scope, validates engine output, and writes each publication in one transaction. The engine receives bounded reads and a completion function. It has no database or provider dependency.
 
-Core stores material evidence used to produce graph records, summaries, and note sections. It verifies the evidence before publication and checks its visibility on read. Connection feedback changes the graph revision so a completion started before the change cannot overwrite it.
+Core holds graph checkpoints and project Notes input versions separately. It validates citations and input versions before each publication. It checks access again when a view reads the result.
+
+The Learning map builder uses compact run-local handles and a bounded JSON read loop. Core binds those handles to a verified project snapshot. The final patch can cite only inputs that appeared in the model request. Core commits graph changes and their stream checkpoint together. Connection feedback changes the graph revision.
+
+The host owns map timing and model consent. Chat operations signal after writes. An SQLite lease protects the active map executor across windows. The host checks consent for remote background work before each request. The project Notes writer runs only on an explicit request and receives original sources without a graph dependency.
+
+Standalone book questions require an approved text anchor. Historical assistant answers without verified input scope stay outside Knowledge.
 
 ## Change Verification
 

@@ -11,23 +11,27 @@ function records(value: Json | undefined) {
 export function mockKnowledgeCompletion({ input }: KnowledgeCompletionRequest): string {
   const value: Json = JSON.parse(input);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid mock request.');
-  if (Array.isArray(value.sources)) {
+  if (Array.isArray(value.sources) && value.mode === undefined) {
     const source = records(value.sources).find((item) =>
       item.usage === 'new' && (item.role === 'user' || item.role === 'material') &&
       typeof item.handle === 'string' && typeof item.text === 'string',
     );
     const patch: KnowledgeGraphPatch = { createCards: [], updateCards: [], createConnections: [], updateConnections: [] };
-    if (!source || typeof source.handle !== 'string' || typeof source.text !== 'string') return JSON.stringify(patch);
+    const encode = (result: KnowledgeGraphPatch) =>
+      JSON.stringify(value.protocol === 'map-explore/v1' ? { action: 'apply', patch: result } : result);
+    if (!source || typeof source.handle !== 'string' || typeof source.text !== 'string') return encode(patch);
     const title = source.text.trim().split(/\s+/).slice(0, 7).join(' ').slice(0, 100);
-    if (!title) return JSON.stringify(patch);
+    if (!title) return encode(patch);
     const discussion = { summary: source.text.slice(0, 600), sources: [{ handle: source.handle }] };
     const existing = records(value.graphOverview).find((card) => card.title === title)?.id;
-    return JSON.stringify(typeof existing === 'string'
+    return encode(typeof existing === 'string'
       ? { ...patch, updateCards: [{ id: existing, discussion }] }
       : { ...patch, createCards: [{ tempId: 'topic', parent: null, title, description: title, aliases: [], discussion }] });
   }
 
-  const evidence = records(value.evidence).find((item) => typeof item.handle === 'string' && typeof item.text === 'string');
+  const passages = records(value.sources ?? value.evidence);
+  const evidence = passages.find((item) => item.role === 'user' && typeof item.handle === 'string' && typeof item.text === 'string')
+    ?? passages.find((item) => typeof item.handle === 'string' && typeof item.text === 'string');
   if (value.mode === 'plan') {
     const cardIds = records(value.cards).map((card) => card.id).filter((id) => typeof id === 'string');
     const connectionIds = records(value.connections).map((connection) => connection.id).filter((id) => typeof id === 'string');

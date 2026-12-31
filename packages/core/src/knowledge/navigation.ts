@@ -1,10 +1,10 @@
 import { getKnowledgeSummary } from './cardSummary';
-import { getKnowledgeGraphEvidenceVisibility } from './scopedSources';
 import type { SqlDriver } from '../db/sqlDriver';
 import type { MessageRole } from '../domain/types';
-import { classifyKnowledgeMessageRef, classifyKnowledgeMessageRefs } from './sourceState';
-import { classifyKnowledgePassageRefs, resolveKnowledgeScopedSource } from './scopedSources';
-import { resolveKnowledgeMessage } from './sources';
+import { classifyKnowledgeMessageRef } from './sourceState';
+import {
+  classifyKnowledgePassageRefs, classifyKnowledgeScopedMessageRefs, getKnowledgeGraphEvidenceVisibility, resolveKnowledgeScopedSource,
+} from './scopedSources';
 import { listKnowledgeCards, listKnowledgeConnections, listKnowledgeConnectionFeedback, knowledgeConnectionFeedbackKey } from './storage';
 import {
   collectKnowledgeVisibilityRefs,
@@ -240,6 +240,7 @@ function copySourceRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
     return {
       kind: 'message',
       chatId: ref.chatId,
+      ...(ref.documentMaterialId ? { documentMaterialId: ref.documentMaterialId } : {}),
       threadId: ref.threadId,
       messageId: ref.messageId,
       version: ref.version,
@@ -273,6 +274,7 @@ export async function loadVisibleGraph(
   projectId: string,
   signal: AbortSignal | undefined,
   connectionFilter: 'active' | 'suppressed' = 'active',
+  includeSummaries = true,
 ): Promise<KnowledgeVisibleGraph> {
   throwIfAborted(signal);
   const cards = await listKnowledgeCards(db, projectId);
@@ -283,7 +285,7 @@ export async function loadVisibleGraph(
   throwIfAborted(signal);
   const allRefs = collectKnowledgeVisibilityRefs(cards, connections);
   const classified = [
-    ...await classifyKnowledgeMessageRefs(
+    ...await classifyKnowledgeScopedMessageRefs(
       db,
       projectId,
       allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
@@ -301,8 +303,10 @@ export async function loadVisibleGraph(
   const projected = projectKnowledgeVisibility(cards, connections, knowledgeVisibilityStatusByKey(classified), withheld);
   const visibleCards = await Promise.all(projected.cards.map(async (card) => {
     if (!card.summary) return card;
-    const summary = await getKnowledgeSummary(db, projectId, card.id, signal ? { signal } : undefined);
-    if ('summary' in summary && summary.summary) return { ...card, summary: summary.summary };
+    if (includeSummaries) {
+      const summary = await getKnowledgeSummary(db, projectId, card.id, signal ? { signal } : undefined);
+      if ('summary' in summary && summary.summary) return { ...card, summary: summary.summary };
+    }
     const { summary: _summary, ...withoutSummary } = card;
     return withoutSummary;
   }));
@@ -497,9 +501,9 @@ export async function getKnowledgeSourcePreview(
   if (ref.kind !== 'message') {
     return { status: 'unavailable' };
   }
-  const resolved = await resolveKnowledgeMessage(db, projectId, ref, { signal });
+  const resolved = await resolveKnowledgeScopedSource(db, projectId, ref, { signal });
   throwIfAborted(signal);
-  if (resolved) {
+  if (resolved && resolved.ref.kind === 'message') {
     return {
       status: 'available',
       ref: copySourceRef(resolved.ref),
@@ -507,6 +511,7 @@ export async function getKnowledgeSourcePreview(
       role: resolved.role,
     };
   }
+  if (ref.documentMaterialId) return { status: 'unavailable' };
   const classified = await classifyKnowledgeMessageRef(db, projectId, ref, { signal });
   throwIfAborted(signal);
   return classified.status === 'superseded' ? { status: 'superseded' } : { status: 'unavailable' };

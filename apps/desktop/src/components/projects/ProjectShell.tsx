@@ -14,7 +14,7 @@ type Props = Readonly<{
   active: ProjectTab;
   heading?: Ref<HTMLHeadingElement>;
   search?: ReactNode;
-  update?: Readonly<{ run: () => void; busy: boolean; current: boolean; disabled?: boolean }>;
+  update?: Readonly<{ run: () => void; busy: boolean; current: boolean; retry?: boolean; disabled?: boolean }>;
   children: ReactNode;
 }>;
 
@@ -37,7 +37,7 @@ export function ProjectShell({ current, active, heading, update, search, childre
               title={update.current && !update.busy ? t('knowledgeActions.upToDate') : undefined}
               onClick={update.run}>
               <AppIcon name="refresh" size={16} className={update.busy ? 'project-update-spinning' : ''} />
-              {t(update.busy ? 'knowledgeActions.updating' : 'knowledgeActions.updateShort')}
+              {t(update.busy ? 'knowledgeActions.updating' : update.retry ? 'knowledgeActions.retry' : 'knowledgeActions.updateShort')}
             </Button>}
             <ProjectOptions current={current} />
           </div>

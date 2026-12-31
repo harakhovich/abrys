@@ -7,6 +7,7 @@ import {
   type KnowledgeModelRun,
 } from './modelReads';
 import {
+  classifyKnowledgeScopedMessageRefs,
   checkKnowledgeScopedSourcesCurrent,
   classifyKnowledgePassageRefs,
   dedupeKnowledgeSourceRefs,
@@ -14,7 +15,7 @@ import {
   knowledgePolicyRevisions,
   loadKnowledgeMaterialPolicies,
 } from './scopedSources';
-import { classifyKnowledgeMessageRefs, knowledgeSourceRefKey } from './sourceState';
+import { knowledgeSourceRefKey } from './sourceState';
 import {
   getKnowledgeCard,
   getKnowledgeSummaryEvidence,
@@ -188,7 +189,7 @@ export async function getKnowledgeSummary(
     ...summary.sources,
   ]);
   const classified = [
-    ...await classifyKnowledgeMessageRefs(
+    ...await classifyKnowledgeScopedMessageRefs(
       db, projectId,
       allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
       { signal },
@@ -208,7 +209,7 @@ export async function getKnowledgeSummary(
       .filter((ref) => !byKey.has(knowledgeSourceRefKey(ref)));
     if (extraRefs.length > 0) {
       const extraClassified = [
-        ...await classifyKnowledgeMessageRefs(
+        ...await classifyKnowledgeScopedMessageRefs(
           db, projectId,
           extraRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
           { signal },

@@ -9,6 +9,7 @@ import {
 } from './modelReads';
 import { planKnowledgeNotePublication, publishKnowledgeNote } from './notePlan';
 import {
+  classifyKnowledgeScopedMessageRefs,
   checkKnowledgeScopedSourcesCurrent,
   classifyKnowledgePassageRefs,
   dedupeKnowledgeSourceRefs,
@@ -17,7 +18,6 @@ import {
   loadKnowledgeMaterialPolicies,
 } from './scopedSources';
 import {
-  classifyKnowledgeMessageRefs,
   knowledgeSourceRefKey,
   type KnowledgeClassifiedSourceRef,
 } from './sourceState';
@@ -102,6 +102,7 @@ export type KnowledgeNotesReadResult =
       scope: KnowledgeScope;
       note?: KnowledgeNote;
       staleSectionIds: readonly string[];
+      reason?: 'new-discussions' | 'updated-material';
     }>
   | Readonly<{ status: 'fresh'; scope: KnowledgeScope; note: KnowledgeNote }>;
 
@@ -346,7 +347,7 @@ async function classifyNoteInputs(
   signal: AbortSignal | undefined,
 ): Promise<readonly KnowledgeClassifiedSourceRef[]> {
   return [
-    ...await classifyKnowledgeMessageRefs(
+    ...await classifyKnowledgeScopedMessageRefs(
       db, projectId,
       refs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
       { signal },
@@ -534,7 +535,7 @@ export async function getKnowledgeNotes(
       }
     }
     const classified = [
-      ...await classifyKnowledgeMessageRefs(
+      ...await classifyKnowledgeScopedMessageRefs(
         tx, projectId,
         allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
         { signal },

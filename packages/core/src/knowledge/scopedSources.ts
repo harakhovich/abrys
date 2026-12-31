@@ -9,8 +9,9 @@ import {
   type KnowledgeMaterialReadPolicy,
   type KnowledgePassageSource,
 } from './materialSources';
-import { resolveKnowledgeMessage, type KnowledgeSource, type KnowledgeSourceOptions } from './sources';
-import { knowledgeSourceRefKey, type KnowledgeClassifiedSourceRef } from './sourceState';
+import { listChatKnowledgeSources, resolveKnowledgeMessage, type KnowledgeSource, type KnowledgeSourceOptions } from './sources';
+import { hasBookConversations, listAuthorizedDocumentMessages, resolveAuthorizedDocumentMessage } from './documentSources';
+import { classifyKnowledgeMessageRefs, knowledgeSourceRefKey, type KnowledgeClassifiedSourceRef } from './sourceState';
 import { listKnowledgeMaterialScopeStates } from './storage';
 import type { KnowledgeSourceRef } from './types';
 
@@ -127,6 +128,44 @@ export async function loadKnowledgeAuthorizedPassages(
   return { policies, passages };
 }
 
+/** Read the eligible project sources without consulting the graph. */
+export async function loadKnowledgeProjectSources(
+  db: SqlDriver,
+  projectId: string,
+  options?: KnowledgeSourceOptions,
+): Promise<Readonly<{
+  sources: readonly KnowledgeScopedSource[];
+  policies: readonly KnowledgeScopedMaterialPolicy[];
+  incompleteBookCoverage: boolean;
+}>> {
+  const chat = await listChatKnowledgeSources(db, projectId, options);
+  const { passages, policies } = await loadKnowledgeAuthorizedPassages(db, projectId, options);
+  const document = await listAuthorizedDocumentMessages(db, projectId, options);
+  const distinct = new Map<string, KnowledgeScopedSource>();
+  for (const source of [...chat, ...document, ...passages]) {
+    const key = knowledgeSourceRefKey(source.ref);
+    if (!distinct.has(key)) distinct.set(key, source);
+  }
+  return { sources: [...distinct.values()], policies, incompleteBookCoverage: await hasBookConversations(db, projectId) };
+}
+
+export async function classifyKnowledgeScopedMessageRefs(
+  db: SqlDriver,
+  projectId: string,
+  refs: readonly KnowledgeSourceRef[],
+  options?: KnowledgeSourceOptions,
+): Promise<readonly KnowledgeClassifiedSourceRef[]> {
+  const messages = dedupeKnowledgeSourceRefs(refs).filter((ref) => ref.kind === 'message');
+  const regular = await classifyKnowledgeMessageRefs(db, projectId, messages.filter((ref) => !ref.documentMaterialId), options);
+  const documents: KnowledgeClassifiedSourceRef[] = [];
+  for (const ref of messages) {
+    if (!ref.documentMaterialId) continue;
+    const resolved = await resolveAuthorizedDocumentMessage(db, projectId, ref, options);
+    documents.push(resolved ? { ref, status: 'current', reason: 'current' } : { ref, status: 'unavailable', reason: 'missing' });
+  }
+  return [...regular, ...documents];
+}
+
 /**
  * Classify distinct passage locators in one project.
  * A passage is current only when the typed scoped
@@ -184,7 +223,9 @@ export async function resolveKnowledgeScopedSource(
   options?: KnowledgeSourceOptions,
 ): Promise<KnowledgeScopedSource | null> {
   options?.signal?.throwIfAborted();
-  if (ref.kind === 'message') return resolveKnowledgeMessage(db, projectId, ref, options);
+  if (ref.kind === 'message') return ref.documentMaterialId
+    ? resolveAuthorizedDocumentMessage(db, projectId, ref, options)
+    : resolveKnowledgeMessage(db, projectId, ref, options);
   const built = await buildKnowledgeMaterialReadPolicy(
     db, projectId, ref.materialId, { kind: 'stored' }, options,
   );
@@ -232,7 +273,7 @@ export async function checkKnowledgeScopedSourcesCurrent(
   for (const ref of refs) {
     throwIfAborted(signal);
     if (ref.kind === 'message') {
-      if (!(await resolveKnowledgeMessage(db, projectId, ref, { signal }))) return false;
+      if (!(await resolveKnowledgeScopedSource(db, projectId, ref, { signal }))) return false;
       continue;
     }
     const current = await currentPolicy(ref.materialId);

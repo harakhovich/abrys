@@ -27,6 +27,7 @@ export type KnowledgeSourceRef =
       kind: 'message';
       /** Null for a standalone reader discussion. */
       chatId: string | null;
+      documentMaterialId?: string;
       threadId: string;
       messageId: string;
       version: string;
@@ -273,6 +274,7 @@ export type KnowledgeEngineContext = Readonly<{
   complete: KnowledgeModelCompletion;
   budgets: KnowledgeEngineBudgets;
   signal?: AbortSignal;
+  presentMapEvidence?: (presentation: Readonly<{ graphIds: readonly string[]; sourceHandles: readonly string[] }>) => void;
 }>;
 
 /** A patch endpoint. It names an existing card or a temporary card. */
@@ -335,11 +337,17 @@ export type KnowledgeGraphPatch = Readonly<{
   updateCards: readonly KnowledgeUpdateCard[];
   createConnections: readonly KnowledgeCreateConnection[];
   updateConnections: readonly KnowledgeUpdateConnection[];
+  retireConnections?: readonly Readonly<{ id: string; sources: readonly KnowledgeSourceSelection[] }>[] | undefined;
 }>;
 
 export type KnowledgeBuildMapInput = Readonly<{
+  catalogue?: Readonly<{
+    cards: readonly KnowledgeOverviewCard[];
+    connections: readonly Pick<KnowledgeCompactConnection, 'id' | 'fromId' | 'toId' | 'label' | 'directed' | 'origin'>[];
+  }>;
   projectContext: string;
   batch: readonly KnowledgeBatchSource[];
+  contextAnchor?: Omit<KnowledgeBatchSource, 'handle'>;
   overview: readonly KnowledgeOverviewCard[];
 }>;
 
@@ -376,6 +384,7 @@ export type KnowledgeGenerateNotesInput =
       mode: 'complete';
       scope: KnowledgeScope;
       document?: KnowledgeNotesDocumentContext;
+      sources?: readonly KnowledgeBatchSource[];
       cardIds: readonly string[];
       connectionIds: readonly string[];
     }>
@@ -383,6 +392,7 @@ export type KnowledgeGenerateNotesInput =
       mode: 'plan';
       scope: KnowledgeScope;
       document?: KnowledgeNotesDocumentContext;
+      sources?: readonly KnowledgeBatchSource[];
       cardIds: readonly string[];
       connectionIds: readonly string[];
     }>
@@ -390,6 +400,7 @@ export type KnowledgeGenerateNotesInput =
       mode: 'section';
       scope: KnowledgeScope;
       document?: KnowledgeNotesDocumentContext;
+      sources?: readonly KnowledgeBatchSource[];
       cardIds: readonly string[];
       connectionIds: readonly string[];
       item: KnowledgeNotesPlanItem;

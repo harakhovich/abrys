@@ -6,6 +6,7 @@ import type {
 } from './types';
 import type { KnowledgeSource } from './sources';
 import { selectKnowledgeQuote } from './sources';
+import { knowledgeSourceRefKey } from './sourceState';
 import type { KnowledgePassageSource } from './materialSources';
 
 /**
@@ -40,6 +41,7 @@ function copyRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
     return {
       kind: 'message',
       chatId: ref.chatId,
+      ...(ref.documentMaterialId ? { documentMaterialId: ref.documentMaterialId } : {}),
       threadId: ref.threadId,
       messageId: ref.messageId,
       version: ref.version,
@@ -53,26 +55,6 @@ function copyRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
     page: ref.page,
     span: { start: ref.span.start, end: ref.span.end },
   };
-}
-
-function locatorKey(ref: KnowledgeSourceRef): string {
-  if (ref.kind === 'message') {
-    return JSON.stringify([
-      'message',
-      ref.chatId,
-      ref.threadId,
-      ref.messageId,
-      ref.version,
-      ref.span ? [ref.span.start, ref.span.end] : null,
-    ]);
-  }
-  return JSON.stringify([
-    'passage',
-    ref.materialId,
-    ref.version,
-    ref.page,
-    [ref.span.start, ref.span.end],
-  ]);
 }
 
 export function createKnowledgeSourceCatalog(runId: string): KnowledgeSourceCatalog {
@@ -89,7 +71,7 @@ export function createKnowledgeSourceCatalog(runId: string): KnowledgeSourceCata
     },
 
     register(source: KnowledgeCatalogSource): KnowledgeSourceHandle {
-      const key = locatorKey(source.ref);
+      const key = knowledgeSourceRefKey(source.ref);
       const existing = byLocator.get(key);
       if (existing !== undefined) return existing;
       next += 1;
@@ -121,6 +103,7 @@ export function createKnowledgeSourceCatalog(runId: string): KnowledgeSourceCata
         return {
           kind: 'message',
           chatId: entry.ref.chatId,
+          ...(entry.ref.documentMaterialId ? { documentMaterialId: entry.ref.documentMaterialId } : {}),
           threadId: entry.ref.threadId,
           messageId: entry.ref.messageId,
           version: entry.ref.version,

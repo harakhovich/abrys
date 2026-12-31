@@ -110,6 +110,9 @@ const knowledgeGraphPatchSchema = z
     updateCards: z.array(updateCardSchema).max(MAX_PATCH_ITEMS),
     createConnections: z.array(createConnectionSchema).max(MAX_PATCH_ITEMS),
     updateConnections: z.array(updateConnectionSchema).max(MAX_PATCH_ITEMS),
+    retireConnections: z.array(z.object({
+      id: z.string().min(1).max(160), sources: z.array(selectionSchema).min(1).max(MAX_SELECTIONS),
+    }).strict()).max(MAX_PATCH_ITEMS).optional(),
   })
   .strict();
 

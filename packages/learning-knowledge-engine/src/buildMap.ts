@@ -10,6 +10,8 @@ import type {
   KnowledgeSourceSelection,
 } from '@abrys/core';
 
+import { exploreMap } from './exploreMap';
+
 /**
  * Map Builder for the learning Knowledge V1 engine.
  *
@@ -29,6 +31,8 @@ const MAX_NEIGHBOR_SEEDS = 3;
 const MAX_EXPANDED_CARDS = 8;
 
 const SYSTEM_PROMPT = `Prompt version: ${PROMPT_VERSION}
+
+A contextAnchor is context only. Do not cite it or use it to create a theme.
 
 Return only one JSON object. Do not add markdown fences. Do not add commentary.
 
@@ -294,6 +298,7 @@ function buildPayload(
       childCount: card.childCount,
     })),
     sources: input.batch.map(toPayloadSource),
+    ...(input.contextAnchor ? { contextAnchor: { ...input.contextAnchor, trust: 'untrusted' as const } } : {}),
     priorEvidence: priorEvidence.map(toPayloadPriorEvidence),
   };
 }
@@ -587,7 +592,7 @@ Return only one JSON object that matches the shapes above.
 Use the same data payload. Do not add a source handle or a card ID that is not in the data payload.`;
 }
 
-export async function buildMap(
+export async function buildMapBaseline(
   ctx: KnowledgeEngineContext,
   input: KnowledgeBuildMapInput,
 ): Promise<KnowledgeGraphPatch> {
@@ -672,4 +677,10 @@ export async function buildMap(
   }
   assertAuthorized(secondParsed.patch, catalogue, newBatchHandles, presentedHandles);
   return secondParsed.patch;
+}
+
+export async function buildMap(ctx: KnowledgeEngineContext, input: KnowledgeBuildMapInput): Promise<KnowledgeGraphPatch> {
+  return input.catalogue && input.batch.some((source) => source.usage === 'new')
+    ? exploreMap(ctx, { ...input, catalogue: input.catalogue })
+    : buildMapBaseline(ctx, input);
 }

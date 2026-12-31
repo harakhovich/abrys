@@ -92,7 +92,7 @@ test('fixture inspectors open both connection sources and return to selection an
   await page.getByTestId('knowledge-search').press('Escape');
   await edge.dispatchEvent('click');
   const inspector = page.getByTestId('knowledge-connection-inspector');
-  await expect(inspector).toContainText('Inferred by the model');
+  await expect(inspector).toContainText('AI-discovered');
   await expect(inspector).toContainText('Undirected');
   await expect(inspector).toContainText('The junior engineer had twelve months of tenure and missed the feature flag.');
   await expect(inspector).toContainText('I waited too long to intervene in that same feature flag incident.');

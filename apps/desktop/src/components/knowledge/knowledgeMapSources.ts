@@ -19,6 +19,12 @@ export type KnowledgeSourceLocator =
       span?: KnowledgeSpan;
     }>
   | Readonly<{
+      kind: 'document-message';
+      materialId: string;
+      threadId: string;
+      messageId: string;
+    }>
+  | Readonly<{
       kind: 'passage';
       materialId: string;
       page: number;
@@ -68,6 +74,10 @@ function isNonEmptyString(value: string | null): value is string {
  */
 export function knowledgeSourceLocator(ref: KnowledgeSourceRef): KnowledgeSourceLocator | null {
   if (ref.kind === 'message') {
+    if (ref.chatId === null && ref.documentMaterialId && ref.threadId && ref.messageId && ref.version &&
+      (!ref.span || isKnowledgeSpan(ref.span))) {
+      return { kind: 'document-message', materialId: ref.documentMaterialId, threadId: ref.threadId, messageId: ref.messageId };
+    }
     if (
       !isNonEmptyString(ref.chatId) ||
       !isNonEmptyString(ref.threadId) ||
@@ -129,6 +139,7 @@ export function sameKnowledgeSourceRef(left: KnowledgeSourceRef, right: Knowledg
   if (left.kind === 'message' && right.kind === 'message') {
     return (
       left.chatId === right.chatId &&
+      left.documentMaterialId === right.documentMaterialId &&
       left.threadId === right.threadId &&
       left.messageId === right.messageId &&
       left.version === right.version &&

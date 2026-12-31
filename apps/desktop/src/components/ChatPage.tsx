@@ -1,7 +1,8 @@
 import type { Chat } from '@abrys/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { renameConversation } from '../app';
+import { useEffect } from 'react';
+import { leaveKnowledgeChat, renameConversation } from '../app';
 import { useSession } from '../session';
 import { TitleMenu } from './TitleMenu';
 import { ChatExperience } from './chat/ChatExperience';
@@ -26,6 +27,11 @@ export function ChatPage({
   const { t } = useSession();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!chatId || isDraft || !visible) return;
+    return () => { void leaveKnowledgeChat(chatId).catch(() => undefined); };
+  }, [chatId, isDraft, visible]);
 
   async function finishDraft(id: string) {
     if (onDraftCreated) return onDraftCreated(id);

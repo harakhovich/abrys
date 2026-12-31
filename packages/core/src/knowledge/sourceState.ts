@@ -51,7 +51,7 @@ export function knowledgeSourceRefKey(ref: KnowledgeSourceRef): string {
   if (ref.kind === 'message') {
     return JSON.stringify([
       'message',
-      ref.chatId,
+      ref.chatId ?? ref.documentMaterialId ?? null,
       ref.threadId,
       ref.messageId,
       ref.version,
@@ -72,6 +72,7 @@ function copyRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
     return {
       kind: 'message',
       chatId: ref.chatId,
+      ...(ref.documentMaterialId ? { documentMaterialId: ref.documentMaterialId } : {}),
       threadId: ref.threadId,
       messageId: ref.messageId,
       version: ref.version,

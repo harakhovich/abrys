@@ -1,10 +1,10 @@
+import { classifyKnowledgeScopedMessageRefs } from './scopedSources';
 import { getKnowledgeGraphEvidenceVisibility } from './scopedSources';
 import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
 import { classifyKnowledgePassageRefs, resolveKnowledgeScopedSource } from './scopedSources';
 import { createKnowledgeSourceCatalog, type KnowledgeSourceCatalog, type KnowledgeCatalogSource } from './sourceCatalog';
 import {
-  classifyKnowledgeMessageRefs,
   knowledgeSourceRefKey,
 } from './sourceState';
 import {
@@ -95,6 +95,7 @@ function copySourceRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
     return {
       kind: 'message',
       chatId: ref.chatId,
+      ...(ref.documentMaterialId ? { documentMaterialId: ref.documentMaterialId } : {}),
       threadId: ref.threadId,
       messageId: ref.messageId,
       version: ref.version,
@@ -251,7 +252,7 @@ export async function checkKnowledgeModelSourcesCurrent(
   return true;
 }
 
-export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): KnowledgeEngineReads {
+export function createKnowledgeModelAccess(input: KnowledgeModelReadsInput) {
   const { db, projectId, signal, budgets, snapshot, run } = input;
   const overviewText = (card: KnowledgeOverviewCard): number => card.title.length + card.description.length;
   let visibleGraphPromise: Promise<KnowledgeVisibleGraph> | null = null;
@@ -262,7 +263,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
         throwIfAborted(signal);
         const allRefs = collectKnowledgeVisibilityRefs(snapshot.cards, snapshot.connections);
         const classified = [
-          ...await classifyKnowledgeMessageRefs(
+          ...await classifyKnowledgeScopedMessageRefs(
             db,
             projectId,
             allRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
@@ -287,7 +288,7 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
     return visibleGraphPromise;
   }
 
-  return {
+  const reads: KnowledgeEngineReads = {
     async overview(request) {
       const graph = await visibleGraph();
       const page = paginate(run, budgets, signal, request, overviewCards(graph.cards), overviewText);
@@ -439,4 +440,20 @@ export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): Knowl
       return excerpt;
     },
   };
+  return {
+    reads,
+    async catalogue() {
+      const graph = await visibleGraph();
+      return {
+        cards: overviewCards(graph.cards),
+        connections: graph.connections.map(({ id, fromId, toId, label, directed, origin }) => ({
+          id, fromId, toId, label, directed, origin,
+        })),
+      };
+    },
+  };
+}
+
+export function buildKnowledgeModelReads(input: KnowledgeModelReadsInput): KnowledgeEngineReads {
+  return createKnowledgeModelAccess(input).reads;
 }

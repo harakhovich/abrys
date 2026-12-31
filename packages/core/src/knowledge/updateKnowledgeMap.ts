@@ -1,19 +1,21 @@
 import { knowledgeSourceRefKey } from './sourceState';
 import type { SqlDriver } from '../db/sqlDriver';
 import { ulid } from '../domain/ulid';
+import { getMessage } from '../db/repos/messagesRepo';
+import { getThread } from '../db/repos/threadsRepo';
 import { getProjectContext } from '../db/repos/projectsRepo';
 import { selectNextKnowledgeBatch, type KnowledgeBatch } from './batching';
 import { applyKnowledgePatch } from './graph';
-import { listChatKnowledgeSources, type KnowledgeSource } from './sources';
+import type { KnowledgeSource } from './sources';
 import {
   checkKnowledgeScopedSourcesCurrent,
-  loadKnowledgeAuthorizedPassages,
+  loadKnowledgeProjectSources,
   type KnowledgeScopedMaterialPolicy,
 } from './scopedSources';
 import type { KnowledgeBatchableSource } from './batching';
 import { reconcileKnowledgeProject } from './reconcileProject';
 import {
-  buildKnowledgeModelReads,
+  createKnowledgeModelAccess,
   createKnowledgeModelRun,
   markKnowledgeModelSourceUsed,
   registerKnowledgeModelSource,
@@ -26,6 +28,8 @@ import {
   listKnowledgeConnections,
   listKnowledgeConnectionFeedback,
   listKnowledgeGraphEvidence,
+  listKnowledgeSuppressedRelations,
+  type KnowledgeSuppressedRelation,
   knowledgeConnectionFeedbackKey,
 } from './storage';
 import type {
@@ -39,6 +43,7 @@ import type {
   KnowledgeError,
   KnowledgeGraphPatch,
   KnowledgeModelCompletion,
+  KnowledgeSourceRef,
 } from './types';
 
 /**
@@ -75,6 +80,7 @@ export type KnowledgeMapUpdateInput = Readonly<{
   budgets: KnowledgeEngineBudgets;
   projectId: string;
   signal?: AbortSignal;
+  ownsRun?: (db: SqlDriver) => Promise<boolean>;
   onProgress?: (progress: KnowledgeMapUpdateProgress) => void | Promise<void>;
 }>;
 
@@ -90,6 +96,9 @@ export type KnowledgeMapUpdateResult =
   | Readonly<{ status: 'error'; error: KnowledgeError }>;
 
 const MAX_CONFLICT_RETRIES = 2;
+const MAX_COMPLETIONS_PER_UPDATE = 120;
+const MAX_COMPLETIONS_WITH_CONFLICTS = 8;
+const completionBudgetExceeded = 'Knowledge map completion budget was exhausted.';
 const PATCH_ID_POOL_SIZE = 32;
 
 type Snapshot = Readonly<{
@@ -97,6 +106,7 @@ type Snapshot = Readonly<{
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
   feedback: ReadonlySet<string>;
+  suppressed: readonly KnowledgeSuppressedRelation[];
   graphRevision: number;
   streamRevisions: ReadonlyMap<string, number>;
   batch: KnowledgeBatch;
@@ -156,6 +166,62 @@ function textBudgetTokens(budgets: KnowledgeEngineBudgets): number {
   return Math.max(1, Math.floor(budgets.inputTokens / 3));
 }
 
+async function filterSuppressedRelations(
+  db: SqlDriver,
+  connections: readonly KnowledgeConnection[],
+  suppressed: readonly KnowledgeSuppressedRelation[],
+): Promise<readonly KnowledgeConnection[]> {
+  if (!suppressed.length) return connections;
+  const messageRoots = new Map<string, string>();
+  async function root(id: string): Promise<string> {
+    const known = messageRoots.get(id);
+    if (known) return known;
+    const visited = new Set([id]);
+    let cursor = id;
+    for (let depth = 0; depth < 16; depth += 1) {
+      const row = await getMessage(db, cursor);
+      const next = row?.versionOf ?? row?.editOf;
+      if (!next || visited.has(next)) break;
+      cursor = next;
+      visited.add(cursor);
+    }
+    for (const visitedId of visited) messageRoots.set(visitedId, cursor);
+    return cursor;
+  }
+  async function identity(ref: KnowledgeSourceRef) {
+    return ref.kind === 'message'
+      ? JSON.stringify(['message', ref.chatId, ref.threadId, await root(ref.messageId)])
+      : JSON.stringify(['passage', ref.materialId, ref.page]);
+  }
+  async function overlaps(left: readonly KnowledgeSourceRef[], right: readonly KnowledgeSourceRef[]) {
+    for (const first of left) {
+      const key = await identity(first);
+      for (const second of right) {
+        if (key !== await identity(second)) continue;
+        if (!first.span || !second.span || first.span.start < second.span.end && second.span.start < first.span.end) return true;
+      }
+    }
+    return false;
+  }
+  const visible: KnowledgeConnection[] = [];
+  for (const connection of connections) {
+    let hidden = false;
+    for (const relation of suppressed) {
+      const aligned = connection.fromId === relation.fromId && connection.toId === relation.toId;
+      const reversed = connection.fromId === relation.toId && connection.toId === relation.fromId;
+      if (!aligned && !reversed) continue;
+      const from = aligned ? relation.fromSources : relation.toSources;
+      const to = aligned ? relation.toSources : relation.fromSources;
+      if (await overlaps(connection.fromSources, from) && await overlaps(connection.toSources, to)) {
+        hidden = true;
+        break;
+      }
+    }
+    if (!hidden) visible.push(connection);
+  }
+  return visible;
+}
+
 async function loadSnapshot(
   db: SqlDriver,
   projectId: string,
@@ -165,9 +231,7 @@ async function loadSnapshot(
   throwIfAborted(signal);
   // Source versions are rechecked in the final commit, so
   // enumeration stays outside the snapshot transaction.
-  const chatSources = await listChatKnowledgeSources(db, projectId, { signal });
-  const material = await loadKnowledgeAuthorizedPassages(db, projectId, { signal });
-  const sources: readonly KnowledgeBatchableSource[] = [...chatSources, ...material.passages];
+  const { sources, policies } = await loadKnowledgeProjectSources(db, projectId, { signal });
   if (sources.length === 0) return null;
   throwIfAborted(signal);
   const streamKeys = [...new Set(sources.map((source) => source.streamKey))];
@@ -182,6 +246,10 @@ async function loadSnapshot(
     const cards = await listKnowledgeCards(tx, projectId);
     const connections = await listKnowledgeConnections(tx, projectId);
     const feedback = await listKnowledgeConnectionFeedback(tx, projectId);
+    const suppressed = [
+      ...connections.filter((connection) => feedback.has(knowledgeConnectionFeedbackKey(connection))),
+      ...await listKnowledgeSuppressedRelations(tx, projectId),
+    ];
     const checkpoints: Record<string, Readonly<Record<string, string>>> = {};
     const streamRevisions = new Map<string, number>();
     for (const streamKey of streamKeys) {
@@ -195,6 +263,7 @@ async function loadSnapshot(
       cards,
       connections,
       feedback,
+      suppressed,
       checkpoints,
       streamRevisions,
       projectContext: context && context.contextEnabled ? context.instructions : '',
@@ -208,11 +277,12 @@ async function loadSnapshot(
     cards: state.cards,
     connections: state.connections,
     feedback: state.feedback,
+    suppressed: state.suppressed,
     graphRevision: state.graphRevision,
     streamRevisions: state.streamRevisions,
     batch,
     projectContext: state.projectContext,
-    materialPolicies: material.policies,
+    materialPolicies: policies,
   };
 }
 
@@ -243,9 +313,11 @@ async function attemptOnce(
   projectId: string,
   signal: AbortSignal | undefined,
   onProgress: KnowledgeMapUpdateInput['onProgress'],
+  ownsRun: KnowledgeMapUpdateInput['ownsRun'],
 ): Promise<AttemptOutcome> {
   // Reconcile stored work before every model snapshot, even
   // when no eligible source remains. A clean run writes nothing.
+  if (ownsRun && !(await ownsRun(db))) return { kind: 'error', error: { code: 'conflict', message: 'Another executor owns the map.', retryable: true } };
   await reconcileKnowledgeProject({ db, projectId, signal });
   const snapshot = await loadSnapshot(db, projectId, signal, textBudgetTokens(budgets));
   if (!snapshot) return { kind: 'no-batch' };
@@ -293,23 +365,63 @@ async function attemptOnce(
     });
   }
 
+  const message = snapshot.batch.items.find((item) => item.ref.kind === 'message');
+  const thread = message ? await getThread(db, message.streamKey) : null;
+  const anchorKey = thread?.anchorType === 'message' || thread?.anchorType === 'fragment' ? thread.anchorMessageId : null;
+  const sourceAnchor = anchorKey && !snapshot.batch.items.some(({ sourceKey }) => sourceKey === anchorKey)
+    ? sourceByKey.get(anchorKey) : undefined;
+  const anchor = sourceAnchor?.ref.kind === 'message' && sourceAnchor.ref.threadId === thread?.parentThreadId
+    ? sourceAnchor as KnowledgeSource : undefined;
+  const anchorLength = Math.min(800, Math.floor(budgets.inputTokens / 10));
+  if (anchor) markKnowledgeModelSourceUsed(run, anchor.ref);
+
+  const access = createKnowledgeModelAccess({
+    db, projectId, signal, budgets,
+    snapshot: { cards: snapshot.cards, connections: snapshot.connections.filter((connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection))) },
+    run,
+  });
+  const catalogue = await access.catalogue();
+  const allowedGraphIds = new Set([...catalogue.cards, ...catalogue.connections].map(({ id }) => id));
+  const graphById = new Map([...snapshot.cards, ...snapshot.connections].map((item) => [item.id, item]));
+  let presented: { graphIds: ReadonlySet<string>; sourceHandles: ReadonlySet<string> } | undefined;
   const engineContext: KnowledgeEngineContext = {
-    reads: buildKnowledgeModelReads({
-      db,
-      projectId,
-      signal,
-      budgets,
-      snapshot: { cards: snapshot.cards, connections: snapshot.connections.filter((connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection))) },
-      run,
-    }),
-    complete,
+    reads: access.reads,
+    complete: async (request) => {
+      const stillCurrent = await db.transaction(async (tx) => {
+        const graph = await getKnowledgeGraphState(tx, projectId);
+        if (graph.revision !== snapshot.graphRevision || (ownsRun && !(await ownsRun(tx)))) return false;
+        const inherited = presented ? await listKnowledgeGraphEvidence(tx, projectId) : undefined;
+        const refs = [...run.usedRefs.values()];
+        for (const id of presented?.graphIds ?? []) {
+          const item = graphById.get(id);
+          if (!item) return false;
+          if ('fromSources' in item) refs.push(...item.fromSources, ...item.toSources);
+          else refs.push(...item.discussions.flatMap(({ sources }) => sources));
+          refs.push(...(inherited?.get(`card/${id}`)?.refs ?? []), ...(inherited?.get(`connection/${id}`)?.refs ?? []));
+        }
+        const unique = new Map(refs.map((ref) => [knowledgeSourceRefKey(ref), ref]));
+        return checkKnowledgeScopedSourcesCurrent(tx, projectId, unique.values(), snapshot.materialPolicies, { signal });
+      });
+      if (!stillCurrent) throw new Error('Knowledge map inputs changed before completion.');
+      return complete(request);
+    },
+    presentMapEvidence: ({ graphIds, sourceHandles }) => {
+      if (graphIds.some((id) => !allowedGraphIds.has(id) || !graphById.has(id)) ||
+        sourceHandles.some((handle) => !run.handleRef.has(handle))) throw new Error('Invalid knowledge graph patch.');
+      presented = { graphIds: new Set(graphIds), sourceHandles: new Set(sourceHandles) };
+    },
     budgets,
     ...(signal ? { signal } : {}),
   };
   const engineInput: KnowledgeBuildMapInput = {
     projectContext: snapshot.projectContext,
     batch: batchSources,
+    ...(anchor ? { contextAnchor: {
+      text: anchor.text.slice(0, anchorLength), role: anchor.role, usage: 'context',
+      streamKey: anchor.streamKey, createdAt: anchor.createdAt,
+    } } : {}),
     overview: [],
+    catalogue,
   };
 
   let patch: KnowledgeGraphPatch;
@@ -318,6 +430,10 @@ async function attemptOnce(
   } catch (error) {
     if (isAbortError(error) || signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
+    }
+    if (error instanceof Error && error.message === 'Knowledge map inputs changed before completion.') return { kind: 'conflict' };
+    if (error instanceof Error && [completionBudgetExceeded, 'Knowledge map input exceeds token budget.'].includes(error.message)) {
+      return { kind: 'error', error: { code: 'unavailable', message: error.message, retryable: false } };
     }
     if (error instanceof Error && error.message === 'Invalid knowledge graph patch.') {
       return {
@@ -332,15 +448,20 @@ async function attemptOnce(
   }
   throwIfAborted(signal);
 
+  const newHandles = new Set(batchSources.filter(({ usage }) => usage === 'new').map(({ handle }) => handle));
+  if (patch.retireConnections?.some(({ sources }) => !sources.some(({ handle }) => newHandles.has(handle)))) {
+    return { kind: 'error', error: { code: 'invalid-output', message: 'A retired connection requires new correction evidence.', retryable: true } };
+  }
   const { newCardIds, newConnectionIds } = allocateIds(snapshot);
   const applied = applyKnowledgePatch({
     patch,
     currentCards: snapshot.cards,
     currentConnections: snapshot.connections,
-    presentedGraphIds: run.presentedGraphIds,
+    presentedGraphIds: presented?.graphIds ?? run.presentedGraphIds,
     newCardIds,
     newConnectionIds,
     resolveSource: (selection) => {
+      if (presented && !presented.sourceHandles.has(selection.handle)) return null;
       const ref = run.catalog.resolve(selection);
       if (ref) markKnowledgeModelSourceUsed(run, ref);
       return ref;
@@ -356,9 +477,9 @@ async function attemptOnce(
 
   const storedEvidence = await listKnowledgeGraphEvidence(db, projectId);
   const evidenceRefs = new Map(
-    [...run.usedRefs].filter(([, ref]) => ref.kind === 'passage'),
+    [...run.usedRefs].filter(([, ref]) => ref.kind === 'passage' || ref.documentMaterialId || ref.messageId === anchor?.ref.messageId),
   );
-  for (const id of run.presentedGraphIds) {
+  for (const id of presented?.graphIds ?? run.presentedGraphIds) {
     for (const kind of ['card', 'connection']) {
       const entry = storedEvidence.get(`${kind}/${id}`);
       for (const ref of entry?.refs ?? []) evidenceRefs.set(knowledgeSourceRefKey(ref), ref);
@@ -369,6 +490,10 @@ async function attemptOnce(
       evidenceRefs.set(knowledgeSourceRefKey(ref), ref);
     }
   }
+  const publishConnections = await filterSuppressedRelations(
+    db, applied.changedConnections.filter((connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection))),
+    snapshot.suppressed,
+  );
   const streamKey = snapshot.batch.streamKey;
   const commit = await commitKnowledgeBatch(
     db,
@@ -380,12 +505,12 @@ async function attemptOnce(
       nextSourceVersions: snapshot.batch.nextSourceVersions,
       evidence: { refs: [...evidenceRefs.values()], policyRevisions: {} },
       changedCards: applied.changedCards,
-      changedConnections: applied.changedConnections.filter(
-        (connection) => !snapshot.feedback.has(knowledgeConnectionFeedbackKey(connection)),
-      ),
+      changedConnections: publishConnections,
+      retiredConnectionIds: applied.retiredConnectionIds,
     },
     async (tx) => {
       throwIfAborted(signal);
+      if (ownsRun && !(await ownsRun(tx))) return { status: 'changed' as const };
       const current = await checkKnowledgeScopedSourcesCurrent(
         tx, projectId, [...run.usedRefs.values(), ...evidenceRefs.values()], snapshot.materialPolicies, { signal },
       );
@@ -413,17 +538,28 @@ async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUp
   try {
     let batches = 0;
     let graphRevision = 0;
+    let totalCompletions = 0;
     while (true) {
       let conflicts = 0;
+      let batchCompletions = 0;
+      const complete: KnowledgeModelCompletion = (request) => {
+        if (totalCompletions >= MAX_COMPLETIONS_PER_UPDATE || batchCompletions >= MAX_COMPLETIONS_WITH_CONFLICTS) {
+          throw new Error(completionBudgetExceeded);
+        }
+        totalCompletions += 1;
+        batchCompletions += 1;
+        return input.complete(request);
+      };
       while (true) {
         const outcome = await attemptOnce(
           input.db,
           buildMap,
-          input.complete,
+          complete,
           input.budgets,
           input.projectId,
           input.signal,
           input.onProgress,
+          input.ownsRun,
         );
         if (outcome.kind === 'no-batch') {
           return batches === 0

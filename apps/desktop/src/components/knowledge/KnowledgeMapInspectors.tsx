@@ -47,7 +47,7 @@ function verifiedSources(
     if (resolved.status !== 'available') continue;
     sources.push({
       ref, key, locator, title: resolved.title, text: resolved.text,
-      group: resolved.group ?? (locator?.kind === 'passage' ? 'books' : locator ? 'chats' : 'other'),
+      group: resolved.group ?? (locator?.kind === 'passage' || locator?.kind === 'document-message' ? 'books' : locator ? 'chats' : 'other'),
     });
   }
   return sources;
@@ -102,12 +102,11 @@ const groups: readonly KnowledgeSourceGroup[] = ['chats', 'branches', 'books', '
 
 export function CardInspector({
   card, projectId, connections, byId, resolveSource, onOpenSource, onSelectCard, onClose, onBack,
-  actions, summaryAction, activeTab, onTabChange,
+  actions, activeTab, onTabChange,
 }: KnowledgeMapInspectorProps & Readonly<{
   card: KnowledgeCard;
   projectId: string;
   connections: readonly KnowledgeConnection[];
-  summaryAction?: ReactNode;
   activeTab: KnowledgeMapInspectorTab;
   onTabChange: (tab: KnowledgeMapInspectorTab) => void;
 }>) {
@@ -120,12 +119,8 @@ export function CardInspector({
   });
   const sources = verifiedSources([
     ...card.discussions.flatMap((discussion, index) => discussion.sources.map((ref, source) => ({ ref, key: `discussion-${index}-${source}` }))),
-    ...card.summary?.sources.map((ref, index) => ({ ref, key: `summary-${index}` })) ?? [],
   ], resolveSource);
-  const content = card.summary ? card.summary.markdown : card.description;
-  const summaryStale = Boolean(card.summary && card.summary.generatedFromRevision < card.revision);
-  const canRefresh = Boolean(summaryAction && sources.length > 0 && (!card.summary || summaryStale));
-  const citationRefs = card.summary?.sources ?? card.discussions[0]?.sources ?? [];
+  const citationRefs = card.discussions.flatMap(({ sources }) => sources);
   const citations = sources.flatMap((source) =>
     source.locator && citationRefs.some((ref) => sameKnowledgeSourceRef(source.ref, ref))
       ? [{ ...source, locator: source.locator }] : [],
@@ -172,10 +167,8 @@ export function CardInspector({
       id={names(activeTab).body} aria-labelledby={names(activeTab).id}>
       {activeTab === 'content' && <>
         <div className="knowledge-map-inspector-lead">
-          {card.summary
-            ? <MarkdownRenderer text={content} locale={locale} failed={t('render.failed')} diagramLater={t('render.diagramLater')} />
-            : content && <p>{content}</p>}
-          {(canRefresh || summaryStale || (onOpenSource && citations.length > 0)) && (
+          {card.description && <MarkdownRenderer text={card.description} locale={locale} failed={t('render.failed')} diagramLater={t('render.diagramLater')} />}
+          {onOpenSource && citations.length > 0 && (
             <div className="knowledge-map-lead-meta">
               {onOpenSource && citations.length > 0 && <div className="knowledge-map-inline-citations" aria-label={t('knowledgeMap.sources')}>
                 <span>{t('knowledgeMap.sources')}</span>
@@ -184,15 +177,9 @@ export function CardInspector({
                   aria-label={t('knowledgeMap.citation', { index: index + 1, title: sourceTitle(t, source) })}
                   onClick={() => onOpenSource({ projectId, ref: source.ref, locator: source.locator })}>[{index + 1}]</button>)}
               </div>}
-              {summaryStale && <span className="knowledge-map-origin" role="status">{t('knowledgeMap.summaryStale')}</span>}
-              {canRefresh && summaryAction}
             </div>
           )}
         </div>
-        {!!card.summary?.openQuestions.length && <section className="knowledge-map-inspector-block knowledge-map-inspector-secondary">
-          <h4>{t('knowledgeMap.openQuestions')}</h4>
-          <ul className="knowledge-map-open-questions">{card.summary.openQuestions.map((question) => <li key={question}>{question}</li>)}</ul>
-        </section>}
         {touching.length > 0 && <section className="knowledge-map-inspector-block knowledge-map-inspector-secondary">
           <h4>{t('knowledgeMap.relatedConcepts')}</h4>
           {renderConnections(3)}
@@ -241,10 +228,12 @@ export function ConnectionInspector({
         <span className="knowledge-map-origin">{connection.origin === 'inference' && '✦ '}
           {knowledgeMapOriginLabel(t, connection.origin)} · {connection.directed ? t('knowledgeMap.directed') : t('knowledgeMap.undirected')}
         </span>
+        {connection.origin === 'inference' && <h4>{t('knowledgeMap.modelExplanation')}</h4>}
         <p>{connection.explanation}</p>
       </section>
       {endpoints.map(({ side, card, refs }) => <section key={side} className="knowledge-map-inspector-block">
-        <h4>{t(`knowledgeMap.${side}`)}</h4>
+        <h4>{connection.origin === 'inference' && card
+          ? t('knowledgeMap.endpointDiscussion', { title: card.title }) : t(`knowledgeMap.${side}`)}</h4>
         {card && <button type="button" className="knowledge-map-inspector-row"
           data-testid={`knowledge-connection-${side}`} onClick={() => onSelectCard(card.id)}>{card.title}</button>}
         <SourceRows projectId={projectId} onOpenSource={onOpenSource}

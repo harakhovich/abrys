@@ -105,7 +105,7 @@ describe('KnowledgeMap', () => {
 });
 
 describe('KnowledgeMap inspectors', () => {
-  it('shows a card summary, discussions, and verified sources', async () => {
+  it('shows the saved description and verified sources', async () => {
     const user = userEvent.setup();
     render(
       <KnowledgeMap
@@ -117,10 +117,9 @@ describe('KnowledgeMap inspectors', () => {
     );
     fireEvent.doubleClick(screen.getByTestId('knowledge-node-performance'));
     const inspector = screen.getByTestId('knowledge-selected');
-    expect(inspector.textContent).toContain('Tenure was corrected from twelve months to about nine months.');
-    expect(inspector.textContent).toContain('What was the eventual outcome?');
+    expect(inspector.textContent).not.toContain('What was the eventual outcome?');
     expect(inspector.textContent).toContain('Related concepts');
-    expect(inspector.textContent).not.toContain('A junior engineer missed a feature flag.');
+    expect(inspector.textContent).toContain('A junior engineer missed a feature flag.');
     expect(screen.queryByRole('button', { name: /View all/ })).toBeNull();
     await user.click(screen.getByRole('tab', { name: /Sources/ }));
     expect(inspector.textContent).toContain('The junior engineer had twelve months of tenure and missed the feature flag.');
@@ -175,7 +174,7 @@ describe('KnowledgeMap inspectors', () => {
       />,
     );
     const inspector = screen.getByTestId('knowledge-connection-inspector');
-    expect(inspector.textContent).toContain('Inferred by the model');
+    expect(inspector.textContent).toContain('AI-discovered');
     expect(inspector.textContent).toContain('Undirected');
     expect(inspector.textContent).toContain('One incident raises two interview questions.');
     expect(inspector.textContent).toContain('The junior engineer had twelve months of tenure and missed the feature flag.');

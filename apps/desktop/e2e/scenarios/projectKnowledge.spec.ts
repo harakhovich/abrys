@@ -52,23 +52,7 @@ test('build a project map and publish notes from a saved conversation', async ({
   await expect(page.getByTestId('knowledge-chat-source')).toHaveText('I asked a colleague to take over the release.');
   await page.goBack();
   await expect(source).toBeVisible();
-  await page.getByTestId('knowledge-zoom-out').click();
-  const viewport = page.locator('.react-flow__viewport');
-  const transform = await viewport.evaluate((view) => view.style.transform);
-  await page.getByRole('link', { name: 'Read notes' }).click();
-  await expect(page.getByTestId('knowledge-notes').getByRole('heading', { level: 1 })).toHaveText('I asked a colleague to take over');
-  await expect(page.locator('.knowledge-notes-meta')).toContainText('Interview');
-  await expect(page.getByTestId('knowledge-notes-refresh')).toHaveText('Generate notes');
-  const cardNotesUrl = page.url();
-  await page.getByRole('link', { name: 'Back to map' }).click();
-  await expect(source).toBeVisible();
-  await expect(page.getByRole('tab', { name: /Sources/ })).toHaveAttribute('aria-selected', 'true');
-  await expect(node).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => viewport.evaluate((view) => view.style.transform)).toBe(transform);
-  await page.goto(cardNotesUrl);
-  await page.getByRole('link', { name: 'Back to map' }).click();
-  await expect(node).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('link', { name: 'Read notes' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Read notes' })).toHaveCount(0);
   const tabs = page.getByRole('tablist', { name: 'Interview' });
   await expect(tabs.getByRole('tab')).toHaveText(['Chats', 'Materials', 'Map', 'Notes']);
   await tabs.getByRole('tab', { name: 'Notes', exact: true }).click();
@@ -92,4 +76,31 @@ test('build a project map and publish notes from a saved conversation', async ({
   await expect(page.getByTestId('knowledge-chat-source')).toHaveText('I asked a colleague to take over the release.');
   await page.goBack();
   await expect(note.getByRole('button', { name: 'Source 1', exact: true })).toBeVisible();
+});
+
+
+test('Project Notes generate from sources even when the map cannot load', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await app.createProject('Independent Notes');
+  const projectId = new URL(page.url()).pathname.split('/').at(-1);
+  if (!projectId) throw new Error('Expected the project route.');
+  await page.getByTestId('composer').fill('The exact approved answer is to check the release checklist.');
+  await page.getByTestId('project-chat').click();
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await page.getByTestId('project-link').click();
+  await page.evaluate(async (id) => {
+    const { ctx } = await import('/src/app.ts') as typeof import('../../src/app');
+    await ctx.db.execute(
+      "INSERT INTO knowledge_cards (project_id, id, revision, payload_json) VALUES ($1, 'bad-map-row', 1, '{}')",
+      [id],
+    );
+  }, projectId);
+  await page.getByRole('tab', { name: 'Notes', exact: true }).click();
+  const notes = page.getByTestId('knowledge-notes');
+  await expect(notes.getByRole('button', { name: 'Generate notes' })).toBeVisible();
+  await expect(notes).not.toContainText('release checklist');
+  await notes.getByRole('button', { name: 'Generate notes' }).click();
+  await expect(notes).toContainText('The exact approved answer is to check the release checklist.');
+  await expect(page.getByTestId('knowledge-notes-refresh')).toHaveCount(0);
 });

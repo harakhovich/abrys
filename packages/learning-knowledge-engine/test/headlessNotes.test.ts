@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bunSqliteDriver } from '@abrys/core/bun-sqlite';
-import { getKnowledgeNotes, migrate, refreshKnowledgeNotes } from '@abrys/core';
+import { getKnowledgeNotes, migrate, readSourceBasedProjectNotes, refreshKnowledgeNotes, refreshSourceBasedProjectNotes } from '@abrys/core';
 import type {
   KnowledgeCompletionRequest,
   KnowledgeEngineBudgets,
@@ -277,4 +277,56 @@ test('notes refresh re-reads the same card and connection in plan and section ph
   expect(await getKnowledgeNotes(db, project.id, { kind: 'project' })).toEqual({
     status: 'fresh', scope: { kind: 'project' }, note: result.note,
   });
+});
+
+
+test('source-based project notes publish without a map and track sources without model calls', async () => {
+  const db = await testDb();
+  const project = await createProject(db, { title: 'Source-first interview', now: NOW });
+  const unrelated = await createProject(db, { title: 'Unrelated', now: NOW });
+  const chat = await createChat(db, { projectId: project.id, now: NOW });
+  const other = await createChat(db, { projectId: unrelated.id, now: NOW });
+  if (!chat.mainThreadId || !other.mainThreadId) throw new Error('Expected main threads.');
+  const threadId = chat.mainThreadId;
+  const approved = 'I asked a colleague to take over the release.';
+  await insertMessage(db, { id: 'initial', threadId, parentId: null, role: 'user', content: 'It was twelve months.', now: NOW });
+  await insertMessage(db, { id: 'correction', threadId, parentId: 'initial', role: 'user', content: `About nine months. Approved answer: ${approved}`, now: NOW });
+  await insertMessage(db, { id: 'other', threadId: other.mainThreadId, parentId: null, role: 'user', content: 'OUTSIDE_PROJECT', now: NOW });
+  let calls = 0;
+  let addDuringWrite = true;
+  const complete: KnowledgeModelCompletion = async ({ input }) => {
+    calls += 1;
+    expect(input).not.toContain('OUTSIDE_PROJECT');
+    expect(input).not.toContain('graphOverview');
+    const payload: { mode: string; sources: { text: string; handle: string }[] } = JSON.parse(input);
+    expect(payload.mode).toBe('complete');
+    const evidence = payload.sources.find(({ text }) => text.includes(approved));
+    if (!evidence) throw new Error('Expected approved text.');
+    if (addDuringWrite) {
+      addDuringWrite = false;
+      await insertMessage(db, { id: 'thanks', threadId, parentId: 'correction', role: 'user', content: 'Thanks.', now: LATER });
+    }
+    return JSON.stringify({ sections: [{
+      key: 'tenure', title: 'Tenure', cardIds: [], connectionIds: [],
+      markdown: 'The tenure was about nine months. {{quote:approved}} [Evidence](#knowledge-source-approved)',
+      citations: { approved: { handle: evidence.handle, quote: approved } },
+    }] });
+  };
+  const input = { db, projectId: project.id, budgets: BUDGETS, engine: generateNotes, complete, now: NOW };
+  expect(await readSourceBasedProjectNotes(db, project.id)).toMatchObject({ status: 'missing' });
+  const first = await refreshSourceBasedProjectNotes(input);
+  expect(first).toMatchObject({ status: 'refreshed', note: { sections: [{ cards: {}, connections: {}, markdown: expect.stringContaining(approved) }] } });
+  if (first.status !== 'refreshed') throw new Error(first.error.message);
+  expect(await readSourceBasedProjectNotes(db, project.id)).toMatchObject({ status: 'stale', reason: 'new-discussions', note: first.note });
+  expect(calls).toBe(1);
+  const updated = await refreshSourceBasedProjectNotes(input);
+  expect(updated).toMatchObject({ status: 'refreshed', note: { revision: 2, sections: [{ id: first.note.sections[0]?.id }] } });
+  expect(await readSourceBasedProjectNotes(db, project.id)).toMatchObject({ status: 'fresh' });
+  const failure = await refreshSourceBasedProjectNotes({ ...input, complete: async () => '{invalid' });
+  expect(failure).toMatchObject({ status: 'error', error: { code: 'invalid-output' } });
+  expect(await readSourceBasedProjectNotes(db, project.id)).toMatchObject({ status: 'fresh', note: { revision: 2 } });
+  await db.execute("UPDATE messages SET excluded_from_context = 1 WHERE id = 'correction'");
+  const revoked = await readSourceBasedProjectNotes(db, project.id);
+  expect(revoked).toMatchObject({ status: 'stale', reason: 'updated-material' });
+  expect(revoked && 'note' in revoked).toBe(false);
 });

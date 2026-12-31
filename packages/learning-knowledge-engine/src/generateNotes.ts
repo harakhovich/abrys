@@ -6,6 +6,7 @@ import type {
   KnowledgeEngineBudgets,
   KnowledgeEngineContext,
   KnowledgeGenerateNotesResult,
+  KnowledgeGenerateNotesInput,
   KnowledgeNotesPlanItem,
   KnowledgeNotesDocumentContext,
   KnowledgeNotesSectionDraft,
@@ -13,6 +14,8 @@ import type {
   KnowledgeSourceExcerpt,
   KnowledgeSourceSelection,
 } from '@abrys/core';
+
+import { correctionRules } from './evidencePolicy';
 
 /**
  * Notes Writer for the learning Knowledge V1 engine.
@@ -753,11 +756,12 @@ function validateSection(
   presented: ReadonlyMap<string, KnowledgeSourceExcerpt>,
   allowedSectionKeys: ReadonlySet<string> | null,
   expectedKey: string | undefined,
+  sourceBased = false,
 ): KnowledgeNotesSectionDraft {
   if (expectedKey !== undefined && section.key !== expectedKey) throw invalidNotesError();
   assertIdSubset(section.cardIds, permittedCards);
   assertIdSubset(section.connectionIds, permittedConnections);
-  if (section.cardIds.length === 0 && section.connectionIds.length === 0) throw invalidNotesError();
+  if (!sourceBased && section.cardIds.length === 0 && section.connectionIds.length === 0) throw invalidNotesError();
   const citationEntries = Object.entries(section.citations);
   if (citationEntries.length === 0) throw invalidNotesError();
   for (const [, selection] of citationEntries) {
@@ -807,8 +811,9 @@ async function completeWithRepair(
   validate: (
     parsed: Extract<ParsedResponse, { status: 'ok' }>,
   ) => KnowledgeGenerateNotesResult,
+  sourceBased = false,
 ): Promise<KnowledgeGenerateNotesResult> {
-  const system = systemPromptFor(mode);
+  const system = systemPromptFor(mode) + (sourceBased ? SOURCE_NOTES_PROMPT : '');
   assertWithinInputBudget(system, payloadText, ctx.budgets.inputTokens);
   throwIfAborted(ctx.signal);
   const first = await ctx.complete({
@@ -836,8 +841,50 @@ async function completeWithRepair(
   return validate(secondParsed);
 }
 
+const SOURCE_NOTES_PROMPT = `
+
+This is source-based Project Notes. Use empty cardIds and connectionIds arrays in every item and section.
+Use sources in their presented order and compare roles, dates, and stream identifiers.
+The graph is absent. Plan from the original passages and use only the evidence shown.
+When the same entity, event, and period appear in several streams, use one coherent section.
+Use an existing outline title when it refers to the same event or subject.
+${correctionRules}
+Use titles that describe the topic. Do not copy user commands into titles.`;
+
+async function generateSourceNotes(ctx: KnowledgeEngineContext, input: KnowledgeGenerateNotesInput) {
+  const sources = input.sources ?? [];
+  if (input.scope.kind !== 'project' || input.cardIds.length || input.connectionIds.length || !sources.length) {
+    throw invalidNotesError();
+  }
+  const empty = new Set<string>();
+  const presented = new Map(sources.filter((source) => source.usage === 'new').map((source) => [source.handle, source]));
+  const payload = JSON.stringify({
+    mode: input.mode, scope: input.scope, coverage: 'complete',
+    document: documentContext(input.document, ctx.budgets.inputTokens),
+    ...(input.mode === 'section' ? { item: input.item } : {}),
+    sources: sources.map((source) => ({ ...source, trust: 'untrusted' })),
+  });
+  return completeWithRepair(ctx, input.mode, payload, (parsed) => {
+    if (parsed.kind === 'plan') {
+      if (new Set(parsed.items.map(({ key }) => key)).size !== parsed.items.length ||
+        parsed.items.some(({ cardIds, connectionIds }) => cardIds.length || connectionIds.length)) throw invalidNotesError();
+      return { mode: 'plan', items: parsed.items };
+    }
+    if (parsed.kind === 'complete') {
+      const keys = new Set(parsed.sections.map(({ key }) => key));
+      if (!keys.size || keys.size !== parsed.sections.length) throw invalidNotesError();
+      return { mode: 'complete', sections: parsed.sections.map((section) =>
+        validateSection(section, empty, empty, presented, keys, undefined, true)) };
+    }
+    if (input.mode !== 'section') throw invalidNotesError();
+    return { mode: 'section', section: validateSection(parsed.section, empty, empty, presented, null, input.item.key, true) };
+  }, true);
+}
+
 export const generateNotes: KnowledgeEngine['generateNotes'] = async (ctx, input) => {
   throwIfAborted(ctx.signal);
+
+  if (input.sources) return generateSourceNotes(ctx, input);
 
   const document = documentContext(input.document, ctx.budgets.inputTokens);
   if (input.mode === 'plan') {

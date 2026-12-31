@@ -21,6 +21,8 @@ export type KnowledgeNotesProps = Readonly<{
   scope: KnowledgeScope;
   note: KnowledgeNote | null;
   freshness: KnowledgeNoteStatus;
+  incompleteBookCoverage?: boolean;
+  freshnessReason?: 'new-discussions' | 'updated-material' | undefined;
   onSearchIndex?: (sections: readonly NotesSearchSection[]) => void;
   searchMatch?: NotesSearchMatch | null;
   scopeTitle?: string | null;
@@ -118,7 +120,7 @@ function Citation({ number, source, load, onOpen }: Readonly<{
 }
 
 export function KnowledgeNotes({
-  projectId, scope, note, freshness, searchMatch, onSearchIndex, scopeTitle, projectTitle,
+  projectId, scope, note, freshness, freshnessReason, incompleteBookCoverage, searchMatch, onSearchIndex, scopeTitle, projectTitle,
   refreshing = false, refreshErrorCode = null, onRefresh, onCancel,
   resolveSource, loadSource, onOpenSource, onSelectSection, returnLink,
 }: KnowledgeNotesProps) {
@@ -276,7 +278,7 @@ export function KnowledgeNotes({
     updated ? t('knowledgeNotes.updated', { time: updated }) : null,
   ].filter(Boolean).join(' · ');
   const hasOutline = headings.length >= 2;
-  const showUpdate = !refreshing && (freshness === 'stale' || Boolean(refreshErrorCode) || !note);
+  const showUpdate = !refreshing && (Boolean(refreshErrorCode) || Boolean(onRefresh && (freshness === 'stale' || !note)));
 
   const outlineItems = <ul>{headings.map((heading) => <li key={heading.id} data-level={heading.level}>
     <a href={`#${heading.id}`} className="knowledge-notes-outline-item"
@@ -319,8 +321,10 @@ export function KnowledgeNotes({
                   aria-label={t('knowledgeNotes.contents')}>{outlineItems}</nav>}
               </div>}
             </div>}
+            {incompleteBookCoverage && <p className="knowledge-notes-status">{t('knowledgeActions.bookCoverage')}</p>}
             {!note && !refreshing && <p className="knowledge-notes-empty" data-testid="knowledge-notes-empty">
-              {t(scope.kind === 'card' ? 'knowledgeNotes.emptyCard' : 'knowledgeNotes.emptyDocument')}
+              {t(scope.kind === 'card' && !onRefresh ? 'knowledgeNotes.emptyArchivedCard'
+                : scope.kind === 'card' ? 'knowledgeNotes.emptyCard' : 'knowledgeNotes.emptyDocument')}
             </p>}
             {(showUpdate || refreshing) && <div className="knowledge-notes-status-row">
               {refreshing ? <>
@@ -332,7 +336,8 @@ export function KnowledgeNotes({
                 {refreshErrorCode ? <span role="alert" className="knowledge-notes-status" data-testid="knowledge-notes-refresh-error">
                   {t(`knowledgeNotes.refreshError.${refreshErrorCode}`)}
                 </span> : freshness === 'stale' && <span className="knowledge-notes-status" data-testid="knowledge-notes-freshness">
-                  {t('knowledgeNotes.newMaterial')}
+                  {t(freshnessReason === 'new-discussions' ? 'knowledgeNotes.newDiscussions' : freshnessReason === 'updated-material'
+                    ? 'knowledgeNotes.updatedMaterial' : 'knowledgeNotes.newMaterial')}
                 </span>}
                 {onRefresh && <Button variant="secondary" size="action" data-testid="knowledge-notes-refresh" onClick={onRefresh}>
                   {t(note ? 'knowledgeNotes.update' : 'knowledgeNotes.generate')}

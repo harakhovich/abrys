@@ -643,3 +643,21 @@ export async function buildKnowledgeMaterialReadPolicy(
     scope,
   };
 }
+
+/** Prove that all text ranges in one discussion anchor stay in the approved material scope. */
+export async function authorizeKnowledgeDocumentAnchor(
+  db: SqlDriver, projectId: string, materialId: string, threadId: string, signal?: AbortSignal,
+): Promise<readonly KnowledgeMaterialSavedSelection[] | null> {
+  const material = await checkMaterial(db, projectId, materialId, signal);
+  if (material.status !== 'ok') return null;
+  const stored = await getKnowledgeMaterialScopeState(db, projectId, materialId);
+  if (!stored?.maxPage) return null;
+  const source = await loadAnchorCandidates(db, projectId, materialId, { kind: 'anchors', threadIds: [threadId] }, material.blobSha256, signal);
+  if (source.status !== 'ok' || aboveLimit(source.candidates, stored.maxPage)) return null;
+  const checked = await verifyCandidates(db, projectId, materialId, source.candidates, signal);
+  if (checked.status !== 'verified' || checked.selections.length === 0) return null;
+  const permits = checked.selections.every((range) => stored.selections.some((approved) =>
+    approved.version === range.version && approved.page === range.page
+    && approved.span.start <= range.span.start && approved.span.end >= range.span.end));
+  return permits ? checked.selections : null;
+}

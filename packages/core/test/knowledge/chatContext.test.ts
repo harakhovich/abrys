@@ -239,7 +239,7 @@ test('a card origin adds one bounded untrusted item and keeps the typed text exa
   expect(await listMessages(s.db, started.mainThreadId)).toEqual([]);
 });
 
-test('a fresh summary is supplied and a stale or missing summary is not', async () => {
+test('stored summaries are not sent as chat context', async () => {
   const fresh = await setup();
   await writeCard(fresh.db, fresh.projectId, card('card-1', 'Card One', fresh.ref, {
     summary: {
@@ -256,8 +256,8 @@ test('a fresh summary is supplied and a stale or missing summary is not', async 
     origin: { kind: 'card', cardId: 'card-1' },
   });
   const freshBuilt = await build(freshCtx, freshStarted.mainThreadId, 'Summarize this card.');
-  expect(freshFake.calls[0]?.freshSummaries).toEqual([{ cardId: 'card-1', markdown: 'Fresh summary text.' }]);
-  expect(lastUserText(freshBuilt.messages)).toContain('Fresh summary text.');
+  expect(freshFake.calls[0]?.freshSummaries).toBeUndefined();
+  expect(lastUserText(freshBuilt.messages)).not.toContain('Fresh summary text.');
 
   const stale = await setup();
   await writeCard(stale.db, stale.projectId, card('card-1', 'Card One', stale.ref, {

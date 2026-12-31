@@ -1,3 +1,4 @@
+export type { KnowledgeActivity } from './ctx';
 export const version = '0.1.0';
 
 export type { SqlDriver, SqlValue } from './db/sqlDriver';
@@ -316,6 +317,12 @@ export {
   type KnowledgeNotesRefreshResult,
   type KnowledgeNoteStatus,
 } from './knowledge/knowledgeNotes';
+export {
+  activateKnowledgeMap, getKnowledgeMapBackgroundConsent, getKnowledgeMapProviderBinding, listActivatedKnowledgeMaps,
+  ownsKnowledgeMap, releaseKnowledgeMap, reserveKnowledgeMap, setKnowledgeMapBackgroundConsent,
+} from './knowledge/mapActivation';
+export { hasBookConversations } from './knowledge/documentSources';
+export { readSourceBasedProjectNotes, refreshSourceBasedProjectNotes } from './knowledge/projectNotes';
 export { getKnowledgeChatOrigin, startKnowledgeDiscussion } from './knowledge/chatOrigin';
 export {
   loadKnowledgeChatContext,

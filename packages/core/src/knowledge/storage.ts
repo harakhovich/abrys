@@ -66,6 +66,7 @@ const sourceRefSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('message'),
       chatId: z.string().min(1).nullable(),
+      documentMaterialId: z.string().min(1).optional(),
       threadId: nonEmpty,
       messageId: nonEmpty,
       version: nonEmpty,
@@ -265,6 +266,28 @@ const noteEvidencePayloadSchema = noteEvidenceContentSchema
   .extend({ schemaVersion: z.literal(1) })
   .strict();
 
+const projectNotesSnapshotKey = 'notes-inputs/project';
+const projectNotesSnapshotSchema = z.object({
+  schemaVersion: z.literal(1),
+  publicationRevision: revision,
+  refs: z.array(sourceRefSchema),
+}).strict();
+
+export async function getKnowledgeProjectNotesSnapshot(db: SqlDriver, projectId: string) {
+  const rows = await db.select<StateRow>(
+    'SELECT revision, payload_json FROM knowledge_state WHERE project_id = $1 AND state_key = $2',
+    [projectId, projectNotesSnapshotKey],
+  );
+  return rows[0] ? parsePayload(rows[0].payload_json, projectNotesSnapshotSchema) : null;
+}
+
+export async function writeKnowledgeProjectNotesSnapshot(
+  tx: SqlDriver, projectId: string, publicationRevision: number, refs: readonly KnowledgeSourceRef[],
+): Promise<void> {
+  const payload = parseInput(projectNotesSnapshotSchema, { schemaVersion: 1, publicationRevision, refs }, 'Invalid project notes inputs.');
+  await upsertEvidenceState(tx, projectId, projectNotesSnapshotKey, JSON.stringify(payload));
+}
+
 type CardRow = {
   id: unknown;
   parent_id: unknown;
@@ -459,6 +482,31 @@ export async function listKnowledgeConnectionFeedback(db: SqlDriver, projectId: 
   return new Set(rows.map((row) => row.state_key));
 }
 
+const suppressedRelationSchema = z.object({
+  fromId: nonEmpty, toId: nonEmpty, fromSources: z.array(sourceRefSchema), toSources: z.array(sourceRefSchema),
+}).strict();
+
+const connectionFeedbackSchema = z.object({
+  schemaVersion: z.literal(1), relation: suppressedRelationSchema.optional(),
+}).strict();
+
+export type KnowledgeSuppressedRelation = Readonly<{
+  fromId: string; toId: string; fromSources: readonly KnowledgeSourceRef[]; toSources: readonly KnowledgeSourceRef[];
+}>;
+
+export async function listKnowledgeSuppressedRelations(
+  db: SqlDriver, projectId: string,
+): Promise<readonly KnowledgeSuppressedRelation[]> {
+  const rows = await db.select<{ payload_json: string }>(
+    'SELECT payload_json FROM knowledge_state WHERE project_id = $1 AND state_key LIKE $2',
+    [projectId, CONNECTION_FEEDBACK_PREFIX + '%'],
+  );
+  return rows.flatMap(({ payload_json }) => {
+    const { relation } = parsePayload(payload_json, connectionFeedbackSchema);
+    return relation ? [relation] : [];
+  });
+}
+
 export async function listActiveKnowledgeConnections(db: SqlDriver, projectId: string): Promise<readonly KnowledgeConnection[]> {
   const connections = await listKnowledgeConnections(db, projectId);
   const feedback = await listKnowledgeConnectionFeedback(db, projectId);
@@ -481,7 +529,9 @@ export async function setKnowledgeConnectionSuppressed(
     if (suppressed) {
       await tx.execute(
         'INSERT INTO knowledge_state (project_id, state_key, revision, payload_json) VALUES ($1, $2, 1, $3)',
-        [projectId, key, JSON.stringify({ schemaVersion: 1 })],
+        [projectId, key, JSON.stringify({ schemaVersion: 1, relation: {
+          fromId: connection.fromId, toId: connection.toId, fromSources: connection.fromSources, toSources: connection.toSources,
+        } })],
       );
     } else {
       await tx.execute('DELETE FROM knowledge_state WHERE project_id = $1 AND state_key = $2', [projectId, key]);
@@ -970,6 +1020,7 @@ export type KnowledgeBatchCommitInput = Readonly<{
   nextSourceVersions: Readonly<Record<string, string>>;
   changedCards: readonly KnowledgeCard[];
   changedConnections: readonly KnowledgeConnection[];
+  retiredConnectionIds?: readonly string[] | undefined;
   evidence?: KnowledgeEvidenceEntry;
 }>;
 
@@ -1019,6 +1070,10 @@ function validateBatchOrder(input: KnowledgeBatchCommitInput): void {
   for (const changedConnection of input.changedConnections) {
     if (connectionIds.has(changedConnection.id)) throw new Error('Knowledge batch has a duplicate connection ID.');
     connectionIds.add(changedConnection.id);
+  }
+  for (const id of input.retiredConnectionIds ?? []) {
+    if (!id || connectionIds.has(id)) throw new Error('Knowledge batch has an invalid retired connection ID.');
+    connectionIds.add(id);
   }
 }
 
@@ -1105,6 +1160,10 @@ export async function commitKnowledgeBatch(
         await writeKnowledgeCard(tx, input.projectId, withoutSummary(changedCard));
       }
     }
+    for (const id of input.retiredConnectionIds ?? []) {
+      await deleteKnowledgeConnection(tx, input.projectId, id);
+      await deleteKnowledgeGraphEvidence(tx, input.projectId, 'connection', id);
+    }
     for (const changedConnection of input.changedConnections) {
       await writeKnowledgeConnection(tx, input.projectId, changedConnection);
     }
@@ -1118,7 +1177,7 @@ export async function commitKnowledgeBatch(
       }
     }
 
-    const hasChanges = input.changedCards.length > 0 || input.changedConnections.length > 0;
+    const hasChanges = input.changedCards.length > 0 || input.changedConnections.length > 0 || Boolean(input.retiredConnectionIds?.length);
     const graphRevision = hasChanges ? graph.revision + 1 : graph.revision;
     if (hasChanges) {
       await writeKnowledgeGraphState(tx, input.projectId, { revision: graphRevision });

@@ -65,6 +65,7 @@ function copyRef(ref: KnowledgeSourceRef): KnowledgeSourceRef {
     return {
       kind: 'message',
       chatId: ref.chatId,
+      ...(ref.documentMaterialId ? { documentMaterialId: ref.documentMaterialId } : {}),
       threadId: ref.threadId,
       messageId: ref.messageId,
       version: ref.version,
@@ -146,6 +147,7 @@ function partItem(source: KnowledgeBatchableSource, span: KnowledgeSpan): Knowle
     : {
         kind: 'message',
         chatId: source.ref.chatId,
+        ...(source.ref.documentMaterialId ? { documentMaterialId: source.ref.documentMaterialId } : {}),
         threadId: source.ref.threadId,
         messageId: source.ref.messageId,
         version: source.ref.version,

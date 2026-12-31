@@ -1,8 +1,9 @@
+import { classifyKnowledgeScopedMessageRefs } from './scopedSources';
+import { listAuthorizedDocumentMessages } from './documentSources';
 import type { SqlDriver } from '../db/sqlDriver';
 import { buildKnowledgeReconcilePlan, type KnowledgeReconcilePlan } from './reconcile';
 import { getKnowledgeGraphEvidenceVisibility, resolveKnowledgeScopedSource } from './scopedSources';
 import {
-  classifyKnowledgeMessageRefs,
   knowledgeSourceRefKey,
   type KnowledgeClassifiedSourceRef,
   type KnowledgeSourceClassification,
@@ -278,11 +279,14 @@ export async function reconcileKnowledgeProject(
     const materialStreamKeys = new Set(
       (await listKnowledgeMaterialScopeStates(tx, projectId)).map((scope) => scope.materialId),
     );
-    const currentSources = await listChatKnowledgeSources(tx, projectId, { signal });
+    const currentSources = [
+      ...await listChatKnowledgeSources(tx, projectId, { signal }),
+      ...await listAuthorizedDocumentMessages(tx, projectId, { signal }),
+    ];
     throwIfAborted(signal);
 
     const messageRefs = collectMessageRefs(cards, connections, notes);
-    const classifiedRefs = await classifyKnowledgeMessageRefs(tx, projectId, messageRefs, { signal });
+    const classifiedRefs = await classifyKnowledgeScopedMessageRefs(tx, projectId, messageRefs, { signal });
     throwIfAborted(signal);
     const materialClassifications = await classifyPassageRefs(
       tx, projectId, collectPassageRefs(cards, connections, notes), signal,
@@ -324,7 +328,7 @@ export async function reconcileKnowledgeProject(
       }
     }
     if (lineageRefs.length > 0) {
-      const lineageClassified = await classifyKnowledgeMessageRefs(
+      const lineageClassified = await classifyKnowledgeScopedMessageRefs(
         tx, projectId,
         lineageRefs.filter((ref): ref is Extract<KnowledgeSourceRef, { kind: 'message' }> => ref.kind === 'message'),
         { signal },

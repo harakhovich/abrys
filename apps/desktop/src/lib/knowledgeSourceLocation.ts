@@ -42,7 +42,8 @@ export function knowledgeSourceLocation(
       search: { threadId: locator.threadId, messageId: locator.messageId },
     };
   }
-  const location = documentLocation({ projectId, materialId: locator.materialId }, {});
+  const location = documentLocation({ projectId, materialId: locator.materialId }, locator.kind === 'document-message'
+    ? { view: 'document', discussion: locator.threadId, messageId: locator.messageId } : {});
   return {
     kind: 'passage',
     to: location.to,

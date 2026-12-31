@@ -14,7 +14,9 @@ import {
   setKnowledgeMaterialPageLimit,
   type KnowledgeMaterialSelectionInput,
 } from '../../src/knowledge/materialScope';
-import { loadKnowledgeAuthorizedPassages } from '../../src/knowledge/scopedSources';
+import { prepareDiscussion } from '../../src/materials/reader';
+import { getKnowledgeSourcePreview } from '../../src/knowledge/navigation';
+import { loadKnowledgeAuthorizedPassages, loadKnowledgeProjectSources } from '../../src/knowledge/scopedSources';
 import { listChatKnowledgeSources } from '../../src/knowledge/sources';
 import {
   getKnowledgeNoteEvidence,
@@ -166,4 +168,37 @@ test('A11 narrowing during notes generation rejects publication', async () => {
     status: 'missing', scope: { kind: 'project' },
   });
   expect(await getKnowledgeNoteEvidence(s.db, s.projectId, { kind: 'project' })).toBeNull();
+});
+
+
+test('book questions need an approved anchor and assistant answers without input proof stay out', async () => {
+  const { db, projectId } = await setup();
+  const ctx = testCtx(db);
+  await prepareDiscussion(ctx, {
+    id: 'book-topic', projectId, materialId: 'mat-1', version: 'sha-1',
+    selection: { type: 'text', ranges: [selectionFor('late intervention', 2, PAGE2)] },
+  }, 'What is the reason for the intervention?');
+  await prepareDiscussion(ctx, {
+    id: 'unread-topic', projectId, materialId: 'mat-1', version: 'sha-1',
+    selection: { type: 'text', ranges: [selectionFor('ZqxFutureMarker', 3, PAGE3)] },
+  }, 'What happened on the next page?');
+  await insertMessage(db, { id: 'book-user', threadId: 'book-topic', parentId: null, role: 'user',
+    content: 'What is the reason for the intervention?', now: NOW });
+  await insertMessage(db, { id: 'book-assistant', threadId: 'book-topic', parentId: 'book-user', role: 'assistant',
+    content: 'The next page mentions ZqxFutureMarker.', now: NOW });
+  await insertMessage(db, { id: 'future-user', threadId: 'unread-topic', parentId: null, role: 'user',
+    content: 'What is ZqxFutureMarker?', now: NOW });
+  const result = await loadKnowledgeProjectSources(db, projectId);
+  expect(result.incompleteBookCoverage).toBe(true);
+  expect(result.sources.map(({ sourceKey }) => sourceKey)).toContain('book-user');
+  expect(JSON.stringify(result.sources)).not.toContain('ZqxFutureMarker');
+  const source = result.sources.find(({ sourceKey }) => sourceKey === 'book-user');
+  if (!source) throw new Error('Expected the authorized question.');
+  expect(source.ref).toMatchObject({ chatId: null, documentMaterialId: 'mat-1' });
+  expect(await getKnowledgeSourcePreview(db, projectId, source.ref)).toMatchObject({ status: 'available', text: source.text });
+  const foreign = await createProject(ctx, { title: 'Foreign' });
+  expect(await getKnowledgeSourcePreview(db, foreign.id, source.ref)).toEqual({ status: 'unavailable' });
+  await setKnowledgeMaterialPageLimit(db, projectId, 'mat-1', 1);
+  expect(await getKnowledgeSourcePreview(db, projectId, source.ref)).toEqual({ status: 'unavailable' });
+  expect((await loadKnowledgeProjectSources(db, projectId)).sources.map(({ sourceKey }) => sourceKey)).not.toContain('book-user');
 });

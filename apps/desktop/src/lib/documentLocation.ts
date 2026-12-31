@@ -46,6 +46,6 @@ export function saveDocumentPreference(book: BookId, view: DocumentView, chatId?
   }
 }
 
-export function documentLocation(params: BookId, search = documentPreference(params)) {
+export function documentLocation(params: BookId, search: DocumentSearch = documentPreference(params)) {
   return { to: '/projects/$projectId/read/$materialId' as const, params, search };
 }

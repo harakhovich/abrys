@@ -45,6 +45,7 @@ export type KnowledgeApplyPatchResult =
       status: 'ok';
       changedCards: readonly KnowledgeCard[];
       changedConnections: readonly KnowledgeConnection[];
+      retiredConnectionIds?: readonly string[];
     }>
   | Readonly<{ status: 'invalid-output'; error: KnowledgeError }>;
 
@@ -490,9 +491,18 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
     }
   }
 
+  const retired = new Set<string>();
+  for (const item of patch.retireConnections ?? []) {
+    if (retired.has(item.id) || updateConnectionIds.has(item.id) || !presentedGraphIds.has(item.id) ||
+      !currentConnectionById.has(item.id) || !resolveSelections(item.sources)?.length) return invalid();
+    retired.add(item.id);
+  }
+
   // Unchanged connections keep their stored object. Only changed connections get a new object.
   const finalConnections = new Map<string, KnowledgeConnection>();
-  for (const connection of currentConnections) finalConnections.set(connection.id, connection);
+  for (const connection of currentConnections) {
+    if (!retired.has(connection.id)) finalConnections.set(connection.id, connection);
+  }
 
   const createdConnections: KnowledgeConnection[] = [];
   for (const [index, create] of patch.createConnections.entries()) {
@@ -604,5 +614,6 @@ export function applyKnowledgePatch(input: KnowledgeApplyPatchInput): KnowledgeA
     status: 'ok',
     changedCards: orderChangedCards([...createdCards, ...changedUpdatedCards]),
     changedConnections: [...createdConnections, ...changedUpdatedConnections],
+    ...(retired.size ? { retiredConnectionIds: [...retired] } : {}),
   };
 }

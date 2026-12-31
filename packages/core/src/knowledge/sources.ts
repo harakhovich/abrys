@@ -40,7 +40,7 @@ export type KnowledgeQuoteMatch = Readonly<{
 
 type MessageChatRow = MessageRow & { chatId: string };
 
-function isEligibleDialogue(message: Message): boolean {
+export function isEligibleDialogue(message: Message): boolean {
   return message.kind === 'dialogue'
     && message.isActiveVersion
     && !message.deletedAt
@@ -55,7 +55,7 @@ function isEligibleDialogue(message: Message): boolean {
  * parent identity. It also covers the message, thread, and
  * version lineage IDs.
  */
-async function messageVersion(message: Message): Promise<string> {
+export async function knowledgeMessageVersion(message: Message): Promise<string> {
   return sha256Hex(new TextEncoder().encode(JSON.stringify([
     message.id,
     message.threadId,
@@ -119,7 +119,7 @@ export async function listChatKnowledgeSources(
   for (const row of rows) {
     const message = mapMessage(row);
     if (!isEligibleDialogue(message)) continue;
-    const version = await messageVersion(message);
+    const version = await knowledgeMessageVersion(message);
     options?.signal?.throwIfAborted();
     sources.push(toKnowledgeSource(row.chatId, message, version, message.content));
   }
@@ -137,7 +137,7 @@ function isWellFormedSpan(span: unknown): span is KnowledgeSpan {
     && end > start;
 }
 
-function isValidSpan(span: unknown, textLength: number): span is KnowledgeSpan {
+export function isValidKnowledgeMessageSpan(span: unknown, textLength: number): span is KnowledgeSpan {
   return isWellFormedSpan(span) && span.end <= textLength;
 }
 
@@ -158,7 +158,7 @@ export async function resolveKnowledgeMessage(
 ): Promise<KnowledgeSource | null> {
   options?.signal?.throwIfAborted();
   if (!ref || typeof ref !== 'object' || ref.kind !== 'message') return null;
-  if (typeof ref.chatId !== 'string' || ref.chatId.length === 0) return null;
+  if (typeof ref.chatId !== 'string' || ref.chatId.length === 0 || ref.documentMaterialId) return null;
   if (typeof ref.threadId !== 'string' || ref.threadId.length === 0) return null;
   if (typeof ref.messageId !== 'string' || ref.messageId.length === 0) return null;
   if (typeof ref.version !== 'string' || ref.version.length === 0) return null;
@@ -178,14 +178,14 @@ export async function resolveKnowledgeMessage(
   const message = mapMessage(row);
   if (!isEligibleDialogue(message)) return null;
 
-  const version = await messageVersion(message);
+  const version = await knowledgeMessageVersion(message);
   options?.signal?.throwIfAborted();
   if (ref.version !== version) return null;
 
   let text = message.content;
   let span: KnowledgeSpan | undefined;
   if (ref.span !== undefined) {
-    if (!isValidSpan(ref.span, message.content.length)) return null;
+    if (!isValidKnowledgeMessageSpan(ref.span, message.content.length)) return null;
     span = { start: ref.span.start, end: ref.span.end };
     text = message.content.slice(span.start, span.end);
   }

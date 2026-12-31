@@ -9,8 +9,8 @@ Use this menu to open Context or Memory, rename the project, or delete it.
 
 The four views share one full-width shell. The project title and the tab row stay in place when the user switches tabs. Each view owns only the content below the tab row. The Map and Notes views show an Update action in the tab row.
 
-Open project Notes from the Notes tab. To read Card Notes, select Read notes in the map inspector.
-Back to map restores the inspector and viewport when you opened Card Notes from the map.
+Open the project document from the Notes tab. Published Card Notes remain readable through their existing links.
+Back to map can restore the inspector and viewport.
 
 Map frames group two or more visible cards. The card titles identify the members of each group.
 Notes shows contents when the document has at least two headings.
@@ -18,13 +18,13 @@ Wide windows show a right rail. Narrow windows show a Contents button below the 
 
 ## Operations
 
-- Open the project map to process new chat messages and approved material excerpts. Each batch commits its graph updates and checkpoint together. Each update checks source versions and material scope before it commits.
-- Refresh a card summary, project Notes, or card Notes independently. A failed or canceled publication keeps the previous accessible publication.
-- Open a verified source from the map or Notes. The chat route opens the source branch and message. The material reader opens the source page and highlights its verified text range. Browser Back restores the map selection or the Notes reading position.
-- Hide a connection from its inspector. The map and the engine omit the connection. The Hidden connections list lets the user restore it. Feedback stays in the project database.
-- Set a material page limit and explicitly allow selected text. Reducing the limit withholds affected derived data. Clear the saved selections to revoke all Knowledge access to the material.
-
-The static Learning engine is the default. The desktop and browser use the same project operations. The CLI and headless tests can call Core with the same engine and an injected completion function.
+- Open Map to activate updates for the project. Local updates run after the conversation is idle. Remote background updates require separate permission for the current model and endpoint.
+- Map sends a compact catalog and bounded requests for evidence. Inference links cite both topics and label the model explanation separately.
+- Select Generate or Update to publish project Notes. The writer uses eligible original sources. Graph changes do not affect Notes freshness.
+- Keep the previous accessible publication during a failed or canceled update. A revoked source can hide an affected publication.
+- Open a verified source in the chat or document reader. Browser Back restores the map selection or reading position.
+- Hide a connection from its inspector. The map and engine omit it. The hidden connections list lets the user restore it.
+- Set a material page limit and allow selected text. An anchored book question enters Knowledge only when every anchor range is approved.
 
 ## Card selection
 

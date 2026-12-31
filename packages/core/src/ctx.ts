@@ -4,6 +4,12 @@ import type { ProviderRegistry } from './llm/registry';
 import type { ContextConfig } from './context/config';
 import type { KnowledgeBuildChatContextFunction } from './knowledge/types';
 
+export type KnowledgeActivity = Readonly<{
+  kind: 'changed' | 'revoked'; projectId: string;
+}> | Readonly<{
+  kind: 'stream-start' | 'stream-end'; projectId: string | null; streamId: string;
+}>;
+
 export interface CoreCtx {
   db: SqlDriver;
   providers: ProviderRegistry;
@@ -24,6 +30,7 @@ export interface CoreCtx {
    * composition. Absent disables Knowledge chat context. Core
    * never imports a learning engine.
    */
+  onKnowledgeActivity?: (activity: KnowledgeActivity) => Promise<void>;
   buildKnowledgeChatContext?: KnowledgeBuildChatContextFunction;
   extractPdf?: (bytes: Uint8Array, signal?: AbortSignal) => Promise<import('./materials/parse').PdfExtraction>;
   webSearch?: import('./web/search').WebSearch;
@@ -31,4 +38,13 @@ export interface CoreCtx {
 
 export function iso(ctx: CoreCtx): string {
   return ctx.now().toISOString();
+}
+
+/** A host failure must not change a committed message or stop a chat. */
+export async function notifyKnowledge(ctx: CoreCtx, activity: KnowledgeActivity): Promise<void> {
+  try {
+    await ctx.onKnowledgeActivity?.(activity);
+  } catch {
+    // A later catch-up compares the stored source versions.
+  }
 }

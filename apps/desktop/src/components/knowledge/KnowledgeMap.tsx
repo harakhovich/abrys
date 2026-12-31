@@ -64,7 +64,6 @@ export type KnowledgeMapProps = Readonly<{
   projectId: string;
   cards: readonly KnowledgeCard[];
   connections: readonly KnowledgeConnection[];
-  renderSummaryAction?: (card: KnowledgeCard) => ReactNode;
   searchMatchIds?: ReadonlySet<string> | undefined;
   searchSelection?: KnowledgeMapSelection | null;
   focusCardId?: string | undefined;
@@ -214,7 +213,6 @@ export function KnowledgeMap({
   searchMatchIds,
   searchSelection,
   renderCardActions,
-  renderSummaryAction,
   renderConnectionActions,
   resolveSource,
   onOpenSource,
@@ -525,7 +523,7 @@ export function KnowledgeMap({
           key={selectedCard.id} activeTab={activeTab} onTabChange={setActiveTab}
           card={selectedCard} projectId={projectId} connections={connections} byId={byId}
           resolveSource={resolveSource} onOpenSource={handleOpenSource} onSelectCard={navigateToCard} onClose={closeInspector} onBack={history.length ? goBack : undefined}
-          actions={renderCardActions?.(selectedCard, rememberView)} summaryAction={renderSummaryAction?.(selectedCard)}
+          actions={renderCardActions?.(selectedCard, rememberView)}
         />}
         {selectedConnection && <ConnectionInspector
           connection={selectedConnection} projectId={projectId} byId={byId}
