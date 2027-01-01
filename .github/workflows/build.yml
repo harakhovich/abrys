@@ -75,7 +75,8 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          VERSION="2026.$(date -u +%m%d).${GITHUB_RUN_NUMBER}"
+          read -r year month_day <<< "$(date -u '+%Y %m%d')"
+          VERSION="$year.$((10#$month_day)).${GITHUB_RUN_NUMBER}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           config="updater"
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then

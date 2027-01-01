@@ -119,7 +119,7 @@ The macOS app is usable. Windows and Linux build from source. The macOS installe
 
 ### Download the macOS app
 
-The [Desktop builds](https://github.com/harakhovich/abrys/actions/workflows/build.yml) workflow builds the Apple Silicon installer with MLX for local models. It runs on demand and nightly at 01:00 UTC if there are commits from the last 24 hours. When update signing is enabled, it publishes the installer and the signed update manifest on the [Releases](https://github.com/harakhovich/abrys/releases/latest) page. The version contains the release date and run number, for example `2026.1218.421`. All releases use the stable channel.
+The [Desktop builds](https://github.com/harakhovich/abrys/actions/workflows/build.yml) workflow builds the Apple Silicon installer with MLX for local models. It runs on demand and nightly at 01:00 UTC if there are commits from the last 24 hours. When update signing is enabled, it publishes the installer and the signed update manifest on the [Releases](https://github.com/harakhovich/abrys/releases/latest) page. The version contains the UTC year, the month and day as one number, and the workflow run number. For example, run 32 on January 1, 2027 uses `2027.101.32`. All releases use the stable channel.
 
 CI signs every build with one self-signed certificate, without an Apple Developer ID or notarization. On first launch, macOS may require approval: right-click the app → Open, or **System Settings → Privacy & Security** → Open Anyway. That approval happens once; later updates through the app keep the same signature identity, so the Keychain and permission grants survive. [macOS signing limitations](https://v2.tauri.app/distribute/sign/macos/).
 
