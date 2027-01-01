@@ -40,6 +40,7 @@ test('create a project, add documents, and start a chat with the first question'
   await page.goto(materialsUrl.href);
   await expect(page.getByTestId('project-tab-materials')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('material-row')).toHaveCount(2);
+  await page.getByTestId('project-tab-chats').click();
   await page.getByTestId('composer').fill('What is a group?');
   await page.getByTestId('project-chat').click();
   await expect(page.getByTestId('project-toggle').filter({ hasText: 'Algebra' })).toHaveAttribute('aria-expanded', 'true');

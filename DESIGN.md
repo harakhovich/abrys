@@ -88,7 +88,7 @@ The pyramid is a documentation contract. Use an existing component first. Extrac
 
 Dependency direction:
 
-- A feature component may compose another feature component. ChatExperience and ThreadFrame both use ChatConversation. ProjectPage uses ChatComposer directly.
+- A feature component may compose another feature component. ChatExperience and ThreadFrame both use ChatConversation. ProjectChats renders ChatComposer.
 - A lower level never imports a higher level. Feature components import elementary and reusable pieces. Shared UI never imports feature code. A primitive does not know about chat, projects, or settings.
 - `ChatComposer` owns input and keyboard behavior and the send/stop toggle. It does not own sending, session state, or navigation. The caller passes `text`, `onTextChange`, `onSubmit`, `onStop`, and `sending` as props. The caller owns sending, session state, and navigation.
 

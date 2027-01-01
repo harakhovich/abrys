@@ -89,6 +89,7 @@ test('Given a project, when the learner uploads notes and asks, then the reply c
     buffer: Buffer.from('# Groups\n\nA group is a set with an associative operation.\n'),
   });
   await expect(page.getByTestId('material-status')).toHaveText('Ready');
+  await page.getByTestId('project-tab-chats').click();
   await page.getByTestId('project-chat').click();
   await app.chat.ask('What is a group?');
   await openMessageSources(page);
