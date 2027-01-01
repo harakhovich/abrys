@@ -80,38 +80,37 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
     <ProjectShell current={current} active={tab} heading={heading}>
       <div className="project-view-scroll">
         <div className="project-content-column">
+          {tab === 'chats' && (
+            <ChatComposer
+              text={question}
+              onTextChange={setQuestion}
+              onSubmit={() => {
+                if (creating.current) return;
+                creating.current = true;
+                creation.mutate();
+              }}
+              onStop={() => undefined}
+              sending={false}
+              busy={creation.isPending || change.isPending}
+              submitTestId="project-chat"
+              placeholder={t('project.newChatPlaceholder', { project: current.title })}
+              model={{
+                chatId: '',
+                isDraft: true,
+                draftProjectId: projectId,
+                draftModel: null,
+                onProjectModelChange: (ref) => change.mutate(ref),
+              }}
+            />
+          )}
+          {tab === 'chats' && (creation.isError || change.isError) && (
+            <p className="note" role="alert">
+              {t('error.generic')}
+            </p>
+          )}
           <div role="tabpanel" id={`project-panel-${tab}`} aria-labelledby={`project-tab-${tab}`}>
-            {tab === 'chats' ? (
-              <>
-                <ChatComposer
-                  text={question}
-                  onTextChange={setQuestion}
-                  onSubmit={() => {
-                    if (creating.current) return;
-                    creating.current = true;
-                    creation.mutate();
-                  }}
-                  onStop={() => undefined}
-                  sending={false}
-                  busy={creation.isPending || change.isPending}
-                  submitTestId="project-chat"
-                  placeholder={t('project.newChatPlaceholder', { project: current.title })}
-                  model={{
-                    chatId: '',
-                    isDraft: true,
-                    draftProjectId: projectId,
-                    draftModel: null,
-                    onProjectModelChange: (ref) => change.mutate(ref),
-                  }}
-                />
-                {creation.isError || change.isError ? (
-                  <p className="note" role="alert">
-                    {t('error.generic')}
-                  </p>
-                ) : null}
-                <ProjectChats projectId={projectId} />
-              </>
-            ) : <ProjectMaterials projectId={projectId} />}
+            {tab === 'chats' ? <ProjectChats projectId={projectId} /> : null}
+            {tab === 'materials' ? <ProjectMaterials projectId={projectId} /> : null}
           </div>
         </div>
       </div>
