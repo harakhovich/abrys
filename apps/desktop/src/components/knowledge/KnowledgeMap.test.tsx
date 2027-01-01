@@ -85,6 +85,9 @@ describe('KnowledgeMap', () => {
     expect(screen.getByTestId('knowledge-node-release').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('knowledge-selected')).toBeNull();
     await user.keyboard('{Escape}');
+    expect(search).toHaveProperty('value', '');
+    expect(document.activeElement).toBe(search);
+    await user.keyboard('{Escape}');
     expect(screen.queryByTestId('knowledge-search')).toBeNull();
     expect(document.activeElement).toBe(screen.getByTestId('knowledge-palette-toggle'));
   });
@@ -355,6 +358,7 @@ describe('KnowledgeMapFixturePage', () => {
     render(<KnowledgeMapFixturePage />);
     await user.click(screen.getByTestId('knowledge-map-fixture-add-node'));
     await openPalette(user);
+    await user.type(screen.getByTestId('knowledge-search'), 'Fixture follow-up');
     expect(screen.getByTestId('knowledge-list-item-fixture-added-1')).toBeTruthy();
     await user.selectOptions(screen.getByTestId('knowledge-map-fixture-project'), 'fixture-empty');
     expect(screen.getByTestId('knowledge-map-empty')).toBeTruthy();

@@ -2,25 +2,31 @@
 
 The [V1 plan](../../roadmap/Knowledge%20Map%20and%20Notes%20V1.md) records the product decisions and the implementation sequence.
 
-The project shows Chats and Materials in one tab row. Map and Notes each have an opt-in switch in Settings → Profile. An enabled feature adds its tab. Disabling a feature keeps its saved data. The header shows the project title above the tabs. The tab row has the project options menu.
-Map and Notes also show Search and Update in that row. Search expands toward the tabs.
-Map results select and center the item. Notes results scroll to the matching passage.
-Use this menu to open Context or Memory, rename the project, or delete it.
+The project shows Chats and Materials in one tab row. Map and Notes each have an opt-in switch in Settings. An enabled feature adds its tab. Disabling a feature keeps its saved data.
 
-The four views share one full-width shell. The project title and the tab row stay in place when the user switches tabs. Each view owns only the content below the tab row. The Map and Notes views show an Update action in the tab row.
+The first header row shows the title, Update when available, Search, and project options. The second row contains the tabs. Use project options to open Context or Memory, rename the project, or delete it.
+
+Select Search or press Command-K to expand the field in the header. Search shows a list only when the field has text other than spaces. Press Escape to clear the field. Press Escape again to collapse it. Search opens the selected chat or material. Map results select and center the item. Notes results scroll to the matching passage.
+
+The four views share one shell. The title, tab row, divider, and options menu stay in place when the user switches tabs. Each view owns the content below the divider.
+Map and Notes center the state block below the header. An up-to-date map shows its status in the body.
+An empty map offers Generate map. If there are no eligible sources, the map asks the user to add content and disables the action. If an earlier run produced no cards, Generate map can process the same sources again.
 
 Open the project document from the Notes tab. Map cards show their description and original evidence in the inspector.
 
 Map frames group two or more visible cards. The card titles identify the members of each group.
 Notes shows contents when the document has at least two headings.
-Wide windows show a right rail. Narrow windows show a Contents button below the document title.
+Wide windows show a right rail. Narrow windows show a Contents button beside the document metadata.
 
 ## Operations
 
 - Open Map to activate updates for the project. Local updates run after the conversation is idle. Remote background updates require separate permission for the current model and endpoint.
 - Map sends a compact catalog and bounded requests for evidence. Inference links cite both topics and label the model explanation separately.
 - Select Generate or Update to publish project Notes. The writer uses eligible original sources. Graph changes do not affect Notes freshness.
-- Show map progress and report when a manual update leaves the map empty. Show an error on the affected tab if generation fails.
+- Use one state for each view. The states are empty, waiting, processing, ready, and error.
+- Show source counts before generation. Show reading, planning, and writing progress during Notes generation.
+- Preview verified sections as they finish. Publish the entire Notes document in one write.
+- Show the reason and a recovery action on failure. Keep the previous result visible below the banner.
 - Keep manual generation active when the user changes tabs. Indicate the running task on its tab. Show progress or the outcome when the user returns.
 - When a response reaches its token limit, split the map batch or Notes task and retry with smaller source portions.
 - Report the response limit if the remaining work cannot be split. Keep all committed map batches and the previous Notes publication.

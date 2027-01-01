@@ -1,4 +1,4 @@
-import type { KnowledgeActivity, KnowledgeErrorCode, KnowledgeMapUpdateInput, KnowledgeMapUpdateResult, KnowledgeNotesRefreshResult } from '@abrys/core';
+import { ModelUnavailableError, type KnowledgeActivity, type KnowledgeErrorCode, type KnowledgeMapUpdateInput, type KnowledgeMapUpdateResult, type KnowledgeNotesProgress, type KnowledgeNotesRefreshResult } from '@abrys/core';
 
 const quietMs = 90_000;
 const maxWaitMs = 600_000;
@@ -8,10 +8,11 @@ const maxFailures = 2;
 
 export type KnowledgeGenerationKind = 'map' | 'notes';
 type GenerationResult = KnowledgeMapUpdateResult | KnowledgeNotesRefreshResult;
+type NotesPreview = NonNullable<Extract<KnowledgeNotesProgress, { stage: 'writing' }>['completed']>;
 type GenerationStatus =
-  | Readonly<{ kind: 'running'; batches: number }>
+  | Readonly<{ kind: 'running'; batches: number; notes?: KnowledgeNotesProgress; preview?: readonly NotesPreview[] }>
   | Readonly<{ kind: 'finished'; result: Exclude<GenerationResult['status'], 'error'> }>
-  | Readonly<{ kind: 'error'; code: KnowledgeErrorCode }>;
+  | Readonly<{ kind: 'error'; code: KnowledgeErrorCode | 'unexpected'; detail?: string }>;
 type GenerationEntry = Readonly<{
   status: GenerationStatus;
   active?: Readonly<{ controller: AbortController; done: Promise<void> }>;
@@ -37,7 +38,7 @@ type Options = Readonly<{
   main: boolean;
   now: () => number;
   background: (projectId: string, signal: AbortSignal) => Promise<KnowledgeMapUpdateResult | null>;
-  manual: (projectId: string, signal: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress']) => Promise<KnowledgeMapUpdateResult>;
+  manual: (projectId: string, signal: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress'], retryEmpty?: boolean) => Promise<KnowledgeMapUpdateResult>;
 }>;
 
 type Signal = KnowledgeActivity | Readonly<{ kind: 'activate' | 'display' | 'left-chat'; projectId: string }>;
@@ -51,7 +52,7 @@ export function createKnowledgeScheduler(options: Options) {
   const streams = new Map<string, ReturnType<typeof setTimeout>>();
   const heartbeats = new Map<string, ReturnType<typeof setInterval>>();
   const currentProjects = new Set<string>();
-  const listeners = new Map<string, Set<(revoked: boolean) => void>>();
+  const listeners = new Map<string, Set<(revoked: boolean, statusOnly: boolean) => void>>();
   const idleWaiters = new Set<() => void>();
   const foregroundMaps = new Map<AbortController, string>();
   const generations = {
@@ -63,8 +64,8 @@ export function createKnowledgeScheduler(options: Options) {
   let manualCount = 0;
   let closed = false;
 
-  function notify(projectId: string, revoked = false) {
-    for (const listener of listeners.get(projectId) ?? []) listener(revoked);
+  function notify(projectId: string, revoked = false, statusOnly = false) {
+    for (const listener of listeners.get(projectId) ?? []) listener(revoked, statusOnly);
   }
 
   function arm() {
@@ -186,7 +187,12 @@ export function createKnowledgeScheduler(options: Options) {
       if (event.kind !== 'activate') currentProjects.delete(projectId);
       if (event.kind === 'revoked') {
         if (running?.projectId === projectId) running.abort.abort();
-        for (const jobs of Object.values(generations)) jobs.get(projectId)?.active?.controller.abort();
+        for (const jobs of Object.values(generations)) {
+          const entry = jobs.get(projectId);
+          if (!entry?.active) continue;
+          entry.active.controller.abort();
+          jobs.set(projectId, { active: entry.active, status: { kind: 'running', batches: 0 } });
+        }
         for (const [controller, pendingProject] of foregroundMaps) {
           if (pendingProject === projectId) controller.abort();
         }
@@ -257,7 +263,8 @@ export function createKnowledgeScheduler(options: Options) {
   function generate(
     projectId: string,
     kind: KnowledgeGenerationKind,
-    operation: (signal: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress']) => Promise<GenerationResult | null>,
+    operation: (signal: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress'],
+      notesProgress: (progress: KnowledgeNotesProgress) => void) => Promise<GenerationResult>,
   ): Promise<void> {
     const jobs = generations[kind];
     const existing = jobs.get(projectId)?.active;
@@ -266,27 +273,36 @@ export function createKnowledgeScheduler(options: Options) {
     const controller = new AbortController();
     const done = Promise.resolve().then(async () => {
       let batches = 0;
+      const preview: NotesPreview[] = [];
       try {
         controller.signal.throwIfAborted();
         const outcome = await operation(controller.signal, () => {
+          if (controller.signal.aborted) return;
           batches += 1;
           jobs.set(projectId, { status: { kind: 'running', batches }, active });
           notify(projectId);
+        }, (notes) => {
+          if (controller.signal.aborted) return;
+          if (notes.stage === 'writing' && notes.completed) preview.push(notes.completed);
+          jobs.set(projectId, { status: { kind: 'running', batches, notes, preview: [...preview] }, active });
+          notify(projectId, false, true);
         });
-        const status: GenerationStatus = !outcome ? { kind: 'error', code: 'unavailable' }
-          : outcome.status === 'error' ? { kind: 'error', code: outcome.error.code }
+        const status: GenerationStatus = outcome.status === 'error'
+          ? { kind: 'error', code: outcome.error.code, detail: outcome.error.message }
           : { kind: 'finished', result: outcome.status };
         jobs.set(projectId, { status });
       } catch (error) {
         const cancelled = controller.signal.aborted || (error instanceof Error && error.name === 'AbortError');
-        jobs.set(projectId, { status: { kind: 'error', code: cancelled ? 'cancelled' : 'unavailable' } });
+        const code = cancelled ? 'cancelled' : error instanceof ModelUnavailableError ? 'unavailable' : 'unexpected';
+        const detail = code === 'unexpected' && error instanceof Error ? error.message.slice(0, 320) : undefined;
+        jobs.set(projectId, { status: { kind: 'error', code, ...(detail ? { detail } : {}) } });
       } finally {
         sendDisplay(projectId);
       }
     });
     const active = { controller, done };
     jobs.set(projectId, { status: { kind: 'running', batches: 0 }, active });
-    notify(projectId);
+    notify(projectId, false, true);
     return done;
   }
 
@@ -351,7 +367,7 @@ export function createKnowledgeScheduler(options: Options) {
         ...(entry?.dueAt === null && entry.errorCode ? { errorCode: entry.errorCode } : {}),
       };
     },
-    subscribe(projectId: string, listener: (revoked: boolean) => void) {
+    subscribe(projectId: string, listener: (revoked: boolean, statusOnly: boolean) => void) {
       const group = listeners.get(projectId) ?? new Set();
       group.add(listener);
       listeners.set(projectId, group);
@@ -360,7 +376,7 @@ export function createKnowledgeScheduler(options: Options) {
         if (!group.size) listeners.delete(projectId);
       };
     },
-    async update(projectId: string, abort: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress']) {
+    async update(projectId: string, abort: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress'], retryEmpty?: boolean) {
       const execution = new AbortController();
       const signal = AbortSignal.any([abort, execution.signal]);
       foregroundMaps.set(execution, projectId);
@@ -368,7 +384,7 @@ export function createKnowledgeScheduler(options: Options) {
         return await foreground(async () => {
           signal.throwIfAborted();
           const previous = pending.get(projectId);
-          const outcome = await options.manual(projectId, signal, progress);
+          const outcome = await options.manual(projectId, signal, progress, retryEmpty);
           if (outcome.status === 'partial') {
             currentProjects.delete(projectId);
             if (projects.has(projectId)) {

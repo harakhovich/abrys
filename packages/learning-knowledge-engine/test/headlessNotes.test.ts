@@ -6,6 +6,7 @@ import { KnowledgeOutputLimitError, migrate, readSourceBasedProjectNotes, refres
 import type {
   KnowledgeEngineBudgets,
   KnowledgeModelCompletion,
+  KnowledgeNotesProgress,
   SqlDriver,
 } from '@abrys/core';
 import { generateNotes } from '../src/generateNotes';
@@ -177,10 +178,17 @@ test('truncated plan and writer responses split work and preserve the original s
       citations: { evidence: { handle: source.handle } },
     } });
   };
-  const result = await refreshSourceBasedProjectNotes({ db, projectId: project.id, budgets: BUDGETS, engine: generateNotes, complete });
+  const progress: KnowledgeNotesProgress[] = [];
+  const result = await refreshSourceBasedProjectNotes({
+    db, projectId: project.id, budgets: BUDGETS, engine: generateNotes, complete,
+    onProgress: (event) => progress.push(event),
+  });
   expect(result).toMatchObject({ status: 'refreshed' });
   if (result.status !== 'refreshed') throw new Error(result.error.message);
   expect(truncations).toEqual(['plan', 'section', 'section']);
+  expect(progress.slice(0, 2)).toEqual([{ stage: 'reading' }, { stage: 'planning', chats: 1, materials: 0 }]);
+  expect(progress.flatMap((step) => step.stage === 'writing' && step.completed ? [step.completed.title] : []))
+    .toEqual(result.note.sections.map(({ title }) => title));
   expect(written.join('')).toBe(original + second);
   expect(result.note.sections.map(({ citations }) => citations.evidence)).toMatchObject([
     { messageId: 'long', span: { start: 0, end: written[0]?.length } },

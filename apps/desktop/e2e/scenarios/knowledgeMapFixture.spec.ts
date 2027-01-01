@@ -34,6 +34,8 @@ test('fixture knowledge map shows all cards, search and add-node states', async 
     return Math.hypot(card.x + card.width / 2 - bounds.x - bounds.width / 2, card.y + card.height / 2 - bounds.y - bounds.height / 2);
   }).toBeLessThan(8);
   await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await search.press('Escape');
   await expect(search).toHaveCount(0);
   await expect(page.getByTestId('knowledge-map').locator('input[type=search]')).toHaveCount(0);
   const inspector = page.getByTestId('knowledge-selected');
@@ -63,6 +65,7 @@ test('fixture knowledge map shows all cards, search and add-node states', async 
 
   await page.getByTestId('knowledge-map-fixture-add-node').click();
   await openPalette(page);
+  await search.fill('Fixture follow-up');
   await expect(page.getByTestId('knowledge-list-item-fixture-added-1')).toBeVisible();
   await page.getByTestId('knowledge-list-item-fixture-added-1').click();
   await expect(page.getByTestId('knowledge-node-fixture-added-1')).toHaveAttribute('aria-pressed', 'true');

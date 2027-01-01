@@ -54,6 +54,7 @@ import {
   type KnowledgeSourceResolution,
 } from './knowledgeMapSources';
 import { CardInspector, ConnectionInspector } from './KnowledgeMapInspectors';
+import { KnowledgeStateBlock } from './KnowledgeStateBlock';
 import './knowledgeMap.css';
 
 /** One request to open a verified source, with the map state to restore. */
@@ -465,8 +466,9 @@ export function KnowledgeMap({
   if (cards.length === 0) {
     return (
       <section className="knowledge-map" data-testid="knowledge-map" aria-label={t('knowledgeMap.title')}>
-        <h2>{t('knowledgeMap.title')}</h2>
-        <p className="knowledge-map-empty" data-testid="knowledge-map-empty">{t('knowledgeMap.empty')}</p>
+        <div className="knowledge-map-empty" data-testid="knowledge-map-empty">
+          <KnowledgeStateBlock title={t('knowledgeMap.empty')} explanation={t('knowledgeState.mapEmpty')} />
+        </div>
       </section>
     );
   }

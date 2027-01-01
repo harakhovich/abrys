@@ -1,4 +1,4 @@
-import { listKnowledgeGraphEvidence } from './storage';
+import { getKnowledgeStreamCheckpoint, listKnowledgeGraphEvidence } from './storage';
 import type { SqlDriver } from '../db/sqlDriver';
 import {
   buildKnowledgeMaterialReadPolicy,
@@ -292,4 +292,27 @@ export async function getKnowledgeGraphEvidenceVisibility(db: SqlDriver, project
   ];
   const withheld = new Set(classified.filter((entry) => entry.status !== 'current').map((entry) => knowledgeSourceRefKey(entry.ref)));
   return new Set([...evidence].filter(([, entry]) => entry.refs.some((ref) => withheld.has(knowledgeSourceRefKey(ref)))).map(([key]) => key));
+}
+
+export function countKnowledgeSources(sources: readonly KnowledgeScopedSource[]) {
+  const chats = new Set<string>();
+  const materials = new Set<string>();
+  for (const { ref } of sources) {
+    if (ref.kind === 'passage') materials.add(ref.materialId);
+    else if (ref.documentMaterialId) materials.add(ref.documentMaterialId);
+    else if (ref.chatId) chats.add(ref.chatId);
+  }
+  return { chats: chats.size, materials: materials.size };
+}
+
+export async function readKnowledgeSourceCounts(db: SqlDriver, projectId: string, map: boolean, signal?: AbortSignal) {
+  const { sources } = await loadKnowledgeProjectSources(db, projectId, { signal });
+  const eligible = countKnowledgeSources(sources);
+  if (!map) return { ...eligible, eligible };
+  const streams = [...new Set(sources.map(({ streamKey }) => streamKey))];
+  const checkpoints = new Map(await Promise.all(streams.map(async (stream) =>
+    [stream, (await getKnowledgeStreamCheckpoint(db, projectId, stream)).sourceVersions] as const)));
+  const waiting = countKnowledgeSources(sources.filter(({ streamKey, sourceKey, ref }) =>
+    checkpoints.get(streamKey)?.[sourceKey] !== ref.version));
+  return { ...waiting, eligible };
 }
