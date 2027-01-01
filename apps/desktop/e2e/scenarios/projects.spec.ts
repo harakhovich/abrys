@@ -22,6 +22,7 @@ test('create a project, add documents, and start a chat with the first question'
   await page.getByTestId('project-tab-chats').focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByTestId('project-tab-materials')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('composer')).toHaveCount(0);
   await expect(page.getByTestId('material-url')).toHaveCount(0);
   await expect(page.getByTestId('save-note')).toHaveCount(0);
   await page.getByTestId('material-file').setInputFiles([notes, { name: 'summary.txt', mimeType: 'text/plain', buffer: Buffer.from('Groups preserve products under a homomorphism.') }]);
@@ -40,7 +41,13 @@ test('create a project, add documents, and start a chat with the first question'
   await page.goto(materialsUrl.href);
   await expect(page.getByTestId('project-tab-materials')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('material-row')).toHaveCount(2);
+  await expect(page.getByTestId('composer')).toHaveCount(0);
+  await page.getByTestId('project-tab-chats').click();
   await page.getByTestId('composer').fill('What is a group?');
+  await page.getByTestId('project-tab-materials').click();
+  await expect(page.getByTestId('composer')).toHaveCount(0);
+  await page.getByTestId('project-tab-chats').click();
+  await expect(page.getByTestId('composer')).toHaveValue('What is a group?');
   await page.getByTestId('project-chat').click();
   await expect(page.getByTestId('project-toggle').filter({ hasText: 'Algebra' })).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByTestId('user-message').locator('.reading')).toHaveText('What is a group?');

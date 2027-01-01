@@ -29,7 +29,7 @@ If you have ever lost your place because an answer opened in another tab, this i
 
 ## The loop that matters
 
-1. **Add a source.** Drop a PDF, Markdown file, text file, or image into a project.
+1. **Add a source.** Open the project's **Materials** tab and drop a PDF, Markdown file, text file, or image.
 2. **Read it properly.** Search, zoom, rotate, and select text or a page region.
 3. **Ask in place.** Ask the document a question, or open a discussion on the exact passage.
 4. **Follow the evidence.** Jump from a citation to the page, then back to the answer.
