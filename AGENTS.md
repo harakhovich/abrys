@@ -61,6 +61,7 @@ bunx playwright install --with-deps chromium  # for e2e
 - **English for public contributions.** Write all issue and sub-issue titles, descriptions, acceptance criteria, PR titles and descriptions, GitHub comments and reviews, source code comments, and documentation in English. Keep user-facing strings localized through i18n and preserve original quotations and test inputs where their language matters.
 - **UI: follow OS native components and standards.** When a system component/API exists, use it: action menus, context menus, and submenus on desktop are native Tauri Menus; file dialogs are native dialogs. Do not draw HTML/CSS imitations or portals. For the browser demo without desktop APIs, use standard HTML controls (for example `select`), preserving keyboard navigation and accessible labels. Icons and behavior must match macOS/Windows; shared contracts are in `DESIGN.md`.
 - **UI: use the base component rules.** Read [DESIGN.md](DESIGN.md#base-component-selection) before selecting or composing controls. Use its review checks for UI changes.
+- **UI: let the panel own its controls.** Use the shared layout to select the active panel. Put controls, action handlers, and feedback specific to one tab in its panel. Keep state in the parent when it must survive a panel change. For example, Project Chats owns the chat composer.
 - Small PRs: one coherent change or part of one; branch `m<NN>-<slug>` or `fix/<slug>`; describe the behavior change.
 - Tests do not hit the network and do not require keys (`MockProvider`, `HashEmbedding`, fake Azure server on `Bun.serve`, `bun:sqlite`).
 - No secrets in code, tests, logs, fixtures, `.env.example`. Keys only in the OS keychain (via Rust `secret_*` commands).
@@ -79,6 +80,7 @@ Re-read the final diff, including new files. Compare every change against `ARCHI
 - [ ] Trace the path from input to result. Can the scenario be invoked without GUI and can transport be swapped without rewriting the screen? Check dependencies in both directions and absence of new cycles.
 - [ ] Verify that rules are separated from effects, inputs are not mutated, SQL and platform calls are on their boundary. Check errors, retries, cancellation, and backward compatibility where applicable.
 - [ ] Find existing analogs of added functions and components. Remove duplicated rules, unnecessary wrappers, and premature abstractions.
+- [ ] For a change to a tab control, find the component that renders it. Verify that the panel owns the control and that the layout selects the panel.
 - [ ] Fix violations found in your change, re-run affected checks, and re-read the corrected diff. Briefly report checked boundaries, results, and remaining limitations in the report. For documentation-only tasks, verify consistency of instructions and links.
 
 ## Global definition of done

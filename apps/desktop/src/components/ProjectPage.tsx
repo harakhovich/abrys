@@ -1,26 +1,18 @@
-import { createChat, getProject, type ModelRef } from '@abrys/core';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
-import { ctx, selectProjectModel } from '../app';
+import { getProject } from '@abrys/core';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
+import { ctx } from '../app';
 import { useCreatedProjectFocus } from '../createdProjectFocus';
-import { useSendMessage } from '../hooks/useSendMessage';
 import { useSession } from '../session';
-import { newChatLocation } from '../lib/newChat';
-import { ChatComposer } from './chat/ChatComposer';
 import { ProjectShell } from './projects/ProjectShell';
-import { ProjectChats } from './projects/ProjectChats';
+import { ProjectChats, useProjectChatDraft } from './projects/ProjectChats';
 import { ProjectMaterials } from './projects/ProjectMaterials';
 
 export function ProjectPage({ projectId, openMaterials }: { projectId: string; openMaterials?: boolean | undefined }) {
   const { t } = useSession();
-  const navigate = useNavigate();
-  const queries = useQueryClient();
   const project = useQuery({ queryKey: ['project', projectId], queryFn: () => getProject(ctx.db, projectId) });
   const tab = openMaterials ? 'materials' : 'chats';
-  const [question, setQuestion] = useState('');
-  const sending = useSendMessage();
-  const creating = useRef(false);
+  const chatDraft = useProjectChatDraft(projectId);
   const heading = useRef<HTMLHeadingElement>(null);
   const createdFocus = useCreatedProjectFocus();
   useEffect(() => {
@@ -34,34 +26,6 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
     if (document.activeElement === heading.current) createdFocus.consume(projectId);
   }, [project.data, projectId, createdFocus.projectId, createdFocus.consume]);
 
-  const change = useMutation({
-    mutationFn: (ref: ModelRef | null) => selectProjectModel(projectId, ref),
-    onSuccess: async () => {
-      await queries.invalidateQueries({ queryKey: ['project', projectId] });
-    },
-  });
-  const creation = useMutation({
-    mutationFn: async () => {
-      const text = question.trim();
-      if (!text) {
-        await navigate(newChatLocation(projectId));
-        return null;
-      }
-      const chat = await createChat(ctx, { projectId });
-      if (text && chat.mainThreadId) {
-        void sending.sendTo({ chatId: chat.id, threadId: chat.mainThreadId }, text);
-      }
-      return chat;
-    },
-    onSuccess: async (chat) => {
-      if (!chat) return;
-      await queries.invalidateQueries({ queryKey: ['chats'] });
-      await navigate({ to: '/chats/$chatId', params: { chatId: chat.id } });
-    },
-    onSettled: () => {
-      creating.current = false;
-    },
-  });
   if (project.isPending)
     return (
       <main className="project-page">
@@ -80,37 +44,12 @@ export function ProjectPage({ projectId, openMaterials }: { projectId: string; o
     <ProjectShell current={current} active={tab} heading={heading}>
       <div className="project-view-scroll">
         <div className="project-content-column">
-          {tab === 'chats' && (
-            <ChatComposer
-              text={question}
-              onTextChange={setQuestion}
-              onSubmit={() => {
-                if (creating.current) return;
-                creating.current = true;
-                creation.mutate();
-              }}
-              onStop={() => undefined}
-              sending={false}
-              busy={creation.isPending || change.isPending}
-              submitTestId="project-chat"
-              placeholder={t('project.newChatPlaceholder', { project: current.title })}
-              model={{
-                chatId: '',
-                isDraft: true,
-                draftProjectId: projectId,
-                draftModel: null,
-                onProjectModelChange: (ref) => change.mutate(ref),
-              }}
-            />
-          )}
-          {tab === 'chats' && (creation.isError || change.isError) && (
-            <p className="note" role="alert">
-              {t('error.generic')}
-            </p>
-          )}
           <div role="tabpanel" id={`project-panel-${tab}`} aria-labelledby={`project-tab-${tab}`}>
-            {tab === 'chats' ? <ProjectChats projectId={projectId} /> : null}
-            {tab === 'materials' ? <ProjectMaterials projectId={projectId} /> : null}
+            {tab === 'chats' ? (
+              <ProjectChats projectId={projectId} projectTitle={current.title} draft={chatDraft} />
+            ) : (
+              <ProjectMaterials projectId={projectId} />
+            )}
           </div>
         </div>
       </div>
