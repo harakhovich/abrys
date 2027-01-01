@@ -27,6 +27,7 @@ import {
   setKnowledgeConnectionSuppressed,
   startKnowledgeDiscussion,
   updateKnowledgeMap,
+  KnowledgeOutputLimitError,
   type KnowledgeChatOrigin,
   type KnowledgeMapUpdateInput,
   type KnowledgeMapUpdateResult,
@@ -76,7 +77,7 @@ import { APP_ID } from './brand';
 import { systemLocale } from './i18n';
 import { CHAT_SYSTEM_PROMPT, buildMap, buildChatContext, generateNotes } from 'virtual:abrys/vertical';
 
-import { createKnowledgeScheduler, type KnowledgeScheduler } from './knowledgeScheduler';
+import { createKnowledgeScheduler, type KnowledgeGenerationKind, type KnowledgeScheduler } from './knowledgeScheduler';
 
 export let ctx: CoreCtx;
 let knowledgeScheduler: KnowledgeScheduler | undefined;
@@ -259,6 +260,7 @@ export async function readKnowledgeFeatures(): Promise<Readonly<Record<Knowledge
 
 export async function saveKnowledgeFeature({ feature, enabled }: { feature: KnowledgeFeature; enabled: boolean }) {
   await setSetting(ctx.db, knowledgeFeatureKeys[feature], enabled);
+  if (!enabled) knowledgeScheduler?.cancelGenerations(feature);
   if (feature === 'map') await knowledgeScheduler?.activity({ kind: 'execution-changed', projectId: null });
   return readKnowledgeFeatures();
 }
@@ -276,9 +278,12 @@ async function knowledgeGeneration(projectId: string, signal: AbortSignal, backg
     (await getKnowledgeMapProviderBinding(db, provider.id, model))?.binding === consent.binding &&
     await getKnowledgeMapBackgroundConsent(db, projectId) === consent.binding);
   if (!(await canPublish(ctx.db))) return null;
-  const outputTokens = Math.max(1, Math.min(4096, caps.maxOutputTokens, Math.floor(caps.contextWindow / 4)));
+  const taskTokenLimit = 16_384;
+  const inputReserve = Math.min(taskTokenLimit, Math.ceil(caps.contextWindow * 0.75));
+  const outputTokens = Math.max(1, Math.min(taskTokenLimit, caps.maxOutputTokens, caps.contextWindow - inputReserve));
+  const inputTokens = Math.min(taskTokenLimit, caps.contextWindow - outputTokens);
   return {
-    budgets: { inputTokens: caps.contextWindow - outputTokens, outputTokens, maxReadCalls: 24, maxReadTextChars: 24000 },
+    budgets: { inputTokens, outputTokens, maxReadCalls: 24, maxReadTextChars: 24000 },
     canPublish,
     complete: async ({ system, input, maxOutputTokens }: Parameters<KnowledgeMapUpdateInput['complete']>[0], requestSignal = signal) => {
       if (import.meta.env.VITE_MOCK === '1') {
@@ -295,6 +300,8 @@ async function knowledgeGeneration(projectId: string, signal: AbortSignal, backg
         model, signal: requestSignal, maxOutputTokens,
         messages: [{ role: 'system', content: system }, { role: 'user', content: input }],
       });
+      requestSignal.throwIfAborted();
+      if (result.finishReason === 'length') throw new KnowledgeOutputLimitError();
       if (result.finishReason !== 'stop') throw new Error('Knowledge completion did not finish.');
       return result.text;
     },
@@ -348,6 +355,20 @@ export async function leaveKnowledgeChat(chatId: string): Promise<void> {
   if (projectId) knowledgeScheduler?.leaveChat(projectId);
 }
 
+async function runNotesRefresh(projectId: string, signal: AbortSignal) {
+  await requireKnowledgeFeature('notes');
+  const generation = await knowledgeGeneration(projectId, signal);
+  if (!generation) throw new Error('Notes model unavailable.');
+  return refreshSourceBasedProjectNotes({
+    db: ctx.db, projectId, engine: generateNotes, signal, now: ctx.now().toISOString(), ...generation,
+    canPublish: (db) => isKnowledgeEnabled('notes', db),
+    complete: async (request) => {
+      await requireKnowledgeFeature('notes');
+      return generation.complete(request);
+    },
+  });
+}
+
 export function knowledgeFor(projectId: string) {
   return {
     project: () => getProject(ctx.db, projectId),
@@ -387,23 +408,18 @@ export function knowledgeFor(projectId: string) {
     },
     subscribe: (listener: (revoked: boolean) => void) => knowledgeScheduler?.subscribe(projectId, listener),
     status: () => knowledgeScheduler?.status(projectId),
-    update: async (signal: AbortSignal, onProgress: KnowledgeMapUpdateInput['onProgress']) =>
-      knowledgeScheduler?.update(projectId, signal, onProgress) ?? runMapUpdate(projectId, signal, onProgress),
+    generationStatus: (kind: KnowledgeGenerationKind) => knowledgeScheduler?.generationStatus(projectId, kind),
+    cancelGeneration: (kind: KnowledgeGenerationKind) => knowledgeScheduler?.cancelGeneration(projectId, kind),
+    generate: (kind: KnowledgeGenerationKind) => {
+      const scheduler = knowledgeScheduler;
+      if (!scheduler) return Promise.resolve();
+      return scheduler.generate(projectId, kind, (signal, progress) => kind === 'map'
+        ? scheduler.update(projectId, signal, progress)
+        : scheduler.foreground(() => runNotesRefresh(projectId, signal), signal));
+    },
     notes: async (signal?: AbortSignal) => {
       await requireKnowledgeFeature('notes');
       return readSourceBasedProjectNotes(ctx.db, projectId, signal);
-    },
-    refreshNotes: (signal: AbortSignal) => {
-      const refresh = async () => {
-        await requireKnowledgeFeature('notes');
-        const generation = await knowledgeGeneration(projectId, signal);
-        if (!generation) throw new Error('Notes model unavailable.');
-        return refreshSourceBasedProjectNotes({
-          db: ctx.db, projectId, engine: generateNotes, signal, now: ctx.now().toISOString(), ...generation,
-          canPublish: (db) => isKnowledgeEnabled('notes', db),
-        });
-      };
-      return knowledgeScheduler?.foreground(refresh, signal) ?? refresh();
     },
     discuss: async (origin: KnowledgeChatOrigin) => {
       await requireKnowledgeFeature('map');

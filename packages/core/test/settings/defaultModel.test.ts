@@ -48,6 +48,20 @@ test('Azure and Nebius chat models use the Responses API; other compatible provi
   expect(await caps(ollamaId, 'llama')).not.toHaveProperty('responses');
 });
 
+test('saved compatible models use the fallback token limits and the Nebius DeepSeek preset', async () => {
+  const ctx = testCtx(await testDb());
+  ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => null });
+  const model = 'deepseek-ai/DeepSeek-V4.1-Flash-1214';
+  const nebius = await saveCompatibleProvider(ctx, {
+    ...compatibleModelConfig('https://api.tokenfactory.eu-south1.nebius.com/v1/chat/completions', model), hasSecret: false,
+  });
+  const other = await saveCompatibleProvider(ctx, {
+    ...compatibleModelConfig('http://localhost:1234/v1', model), hasSecret: false,
+  });
+  expect(ctx.providers.get(nebius).capabilities(model)).toMatchObject({ contextWindow: 1_048_576, maxOutputTokens: 393_216 });
+  expect(ctx.providers.get(other).capabilities(model)).toMatchObject({ contextWindow: 32_768, maxOutputTokens: 16_384 });
+});
+
 test('the shared chat default switches between installed local and remote models without database rows', async () => {
   const ctx = testCtx(await testDb());
   ctx.providers = await createRegistry(ctx.db, { fetch, getSecret: async () => 'test-only-key' });

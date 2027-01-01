@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bunSqliteDriver } from '@abrys/core/bun-sqlite';
-import { migrate, readSourceBasedProjectNotes, refreshSourceBasedProjectNotes } from '@abrys/core';
+import { KnowledgeOutputLimitError, migrate, readSourceBasedProjectNotes, refreshSourceBasedProjectNotes } from '@abrys/core';
 import type {
   KnowledgeEngineBudgets,
   KnowledgeModelCompletion,
@@ -126,7 +126,7 @@ test('long project notes reopen the passages chosen by the plan and publish only
     const item = payload.item;
     if (payload.mode !== 'section' || !source || !item) throw new Error('Expected a planned section.');
     expect(payload.sources).toHaveLength(1);
-    if (failLast && item.title === 'Hardware') throw new Error('Model transport failed.');
+    if (failLast && item.title === 'Hardware') throw new KnowledgeOutputLimitError();
     return JSON.stringify({ section: {
       key: item.key, title: item.title,
       markdown: 'A supported constraint. [Source](#knowledge-source-evidence)',
@@ -140,7 +140,53 @@ test('long project notes reopen the passages chosen by the plan and publish only
   expect(phases.slice(-2)).toEqual(['section', 'section']);
   if (result.status !== 'refreshed') throw new Error(result.error.message);
   failLast = true;
-  expect(await refreshSourceBasedProjectNotes(args)).toMatchObject({ status: 'error' });
+  expect(await refreshSourceBasedProjectNotes(args)).toMatchObject({
+    status: 'error', error: { code: 'output-limit', retryable: false },
+  });
+  expect(await readSourceBasedProjectNotes(db, project.id)).toMatchObject({ status: 'fresh', note: result.note });
+});
+
+test('truncated plan and writer responses split work and preserve the original source spans', async () => {
+  const db = await testDb();
+  const project = await createProject(db, { title: 'Split project notes', now: NOW });
+  const chat = await createChat(db, { projectId: project.id, now: NOW });
+  if (!chat.mainThreadId) throw new Error('Expected main thread.');
+  const threadId = chat.mainThreadId;
+  const original = 'Evidence in an excerpt 🧪. '.repeat(34);
+  const second = 'A separate example of the same subject.';
+  await insertMessage(db, { id: 'long', threadId, parentId: null, role: 'user', content: original, now: NOW });
+  await insertMessage(db, { id: 'short', threadId, parentId: 'long', role: 'user', content: second, now: NOW });
+  const truncations: string[] = [];
+  const written: string[] = [];
+  const complete: KnowledgeModelCompletion = async ({ input }) => {
+    const payload: { mode: string; sources: { text: string; handle: string }[]; item?: { key: string; title: string } } = JSON.parse(input);
+    if (payload.sources.length > 1 || (payload.mode === 'section' && payload.sources.some(({ text }) => text.length > 510))) {
+      truncations.push(payload.mode);
+      throw new KnowledgeOutputLimitError();
+    }
+    const source = payload.sources[0];
+    if (!source) throw new Error('Expected source text.');
+    if (payload.mode === 'plan') {
+      return JSON.stringify({ items: [{ key: 'topic', title: 'Evidence', sourceHandles: [source.handle] }] });
+    }
+    if (!payload.item) throw new Error('Expected a planned item.');
+    written.push(source.text);
+    return JSON.stringify({ section: {
+      key: payload.item.key, title: payload.item.title,
+      markdown: 'A supported statement. [Source](#knowledge-source-evidence)',
+      citations: { evidence: { handle: source.handle } },
+    } });
+  };
+  const result = await refreshSourceBasedProjectNotes({ db, projectId: project.id, budgets: BUDGETS, engine: generateNotes, complete });
+  expect(result).toMatchObject({ status: 'refreshed' });
+  if (result.status !== 'refreshed') throw new Error(result.error.message);
+  expect(truncations).toEqual(['plan', 'section', 'section']);
+  expect(written.join('')).toBe(original + second);
+  expect(result.note.sections.map(({ citations }) => citations.evidence)).toMatchObject([
+    { messageId: 'long', span: { start: 0, end: written[0]?.length } },
+    { messageId: 'long', span: { start: written[0]?.length, end: original.length } },
+    { messageId: 'short' },
+  ]);
   expect(await readSourceBasedProjectNotes(db, project.id)).toMatchObject({ status: 'fresh', note: result.note });
 });
 

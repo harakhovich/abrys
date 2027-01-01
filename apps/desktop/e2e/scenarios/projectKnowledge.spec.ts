@@ -30,6 +30,8 @@ test('build a project map and publish notes from a saved conversation', async ({
   await page.getByRole('tab', { name: 'Map', exact: true }).click();
   await expect(page.getByTestId(/^knowledge-node-/)).toHaveCount(0);
   await expect(update).toHaveAttribute('title', 'Up to date');
+  await update.click();
+  await expect(page.getByRole('status').filter({ hasText: 'The update found no cards to show.' })).toBeVisible();
   expect(await options.boundingBox()).toEqual(menuBox);
   const updateBox = await update.boundingBox();
   expect(updateBox?.height).toBe(32);
@@ -45,6 +47,9 @@ test('build a project map and publish notes from a saved conversation', async ({
   await expect(mapSearch).toHaveCount(0);
   expect(await options.boundingBox()).toEqual(menuBox);
   expect(await update.boundingBox()).toEqual(updateBox);
+  await page.getByRole('tab', { name: 'Notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Generate notes' }).click();
+  await expect(page.getByTestId('knowledge-notes-refresh-error')).toHaveText('A source is unavailable.');
   await page.getByRole('tab', { name: 'Chats', exact: true }).click();
   await page.getByTestId('composer').fill('I asked a colleague to take over the release.');
   await page.getByTestId('project-chat').click();
@@ -91,6 +96,72 @@ test('build a project map and publish notes from a saved conversation', async ({
   await expect(note.getByRole('button', { name: 'Source 1', exact: true })).toBeVisible();
 });
 
+
+test('Map and Notes keep running when the user changes project tabs', async ({ page }) => {
+  const app = new AbrysApp(page);
+  await app.startPractice();
+  await enableKnowledge(app);
+  await app.createProject('Interview practice');
+  await page.getByTestId('composer').fill('Review the incident response checklist.');
+  await page.getByTestId('project-chat').click();
+  await expect(app.chat.assistants).toContainText('Echo:');
+  await page.getByTestId('project-link').click();
+
+  let gate = Promise.withResolvers<void>();
+  await page.exposeFunction('waitForKnowledge', () => gate.promise);
+  await page.evaluate(async () => {
+    const { ctx } = await import('/src/app.ts') as typeof import('../../src/app');
+    const { waitForKnowledge } = window as Window & { waitForKnowledge: () => Promise<void> };
+    const resolve = ctx.providers.resolve;
+    ctx.providers.resolve = async (...args) => {
+      await waitForKnowledge();
+      return resolve(...args);
+    };
+  });
+
+  const map = page.getByTestId('project-tab-map');
+  const notes = page.getByTestId('project-tab-notes');
+  const materials = page.getByTestId('project-tab-materials');
+  const update = page.getByTestId('project-knowledge-update');
+  await map.click();
+  await update.click();
+  await materials.click();
+  await expect(map).toHaveAttribute('aria-busy', 'true');
+  await map.click();
+  await expect(update).toBeDisabled();
+  await expect(page.getByTestId('project-knowledge-cancel')).toBeVisible();
+  await materials.click();
+  gate.resolve();
+  await expect(map).not.toHaveAttribute('aria-busy', 'true');
+  await map.click();
+  await expect(page.getByTestId(/^knowledge-node-/)).toHaveCount(1);
+
+  gate = Promise.withResolvers<void>();
+  await notes.click();
+  await page.getByTestId('knowledge-notes-refresh').click();
+  await map.click();
+  await expect(notes).toHaveAttribute('aria-busy', 'true');
+  await notes.click();
+  await expect(page.getByTestId('knowledge-notes-refreshing')).toBeVisible();
+  await materials.click();
+  gate.resolve();
+  await expect(notes).not.toHaveAttribute('aria-busy', 'true');
+  await notes.click();
+  const note = page.getByTestId('knowledge-notes');
+  await expect(note).toContainText('Review the incident response checklist.');
+
+  gate = Promise.withResolvers<void>();
+  await update.click();
+  await map.click();
+  await notes.click();
+  await note.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await materials.click();
+  gate.resolve();
+  await expect(notes).not.toHaveAttribute('aria-busy', 'true');
+  await notes.click();
+  await expect(page.getByTestId('knowledge-notes-refresh-error')).toContainText('Refresh was cancelled.');
+  await expect(note).toContainText('Review the incident response checklist.');
+});
 
 test('Project Notes generate from sources even when the map cannot load', async ({ page }) => {
   const app = new AbrysApp(page);

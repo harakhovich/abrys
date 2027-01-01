@@ -147,6 +147,8 @@ Map and Notes are off by default. Enable either feature in **Settings → Profil
 
 Open a project and select **Map** to activate its map. Select **Update** to check it immediately. Local background updates follow idle conversations. A remote model needs separate permission for background updates. Select **Notes** and use **Generate notes** or **Update notes** to publish a document from the available sources. Opening the document makes no model request.
 
+The Map and Notes tabs show progress and report update failures. Generation continues when you change project tabs. If a response reaches its token limit, Abrys retries the work in smaller parts and keeps the results it already saved.
+
 To use material excerpts, open a material and set its last allowed page under **Knowledge map access**. Select text in the reader, then select **Allow selected text**. A page limit alone gives Knowledge no access to the page text. You can lower the limit or clear the saved selections at any time.
 
 See the [design and acceptance results](docs/design/Projects/Project%20Knowledge%20Map%20and%20Notes.md). Run the [Map evaluation](packages/learning-knowledge-engine/evaluation/MAP.md) and [Notes evaluation](packages/learning-knowledge-engine/evaluation/NOTES.md) with an authorized provider.

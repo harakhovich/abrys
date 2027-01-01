@@ -203,6 +203,7 @@ export { recoverPdfImports, resumeIndexQueue } from './materials/ingest';
 
 export { suggestChatTitle } from './chats/chatTitle';
 
+export { KnowledgeOutputLimitError } from './knowledge/types';
 export type {
   KnowledgeBatchSource,
   KnowledgeBuildChatContextFunction,

@@ -1,4 +1,4 @@
-import type { KnowledgeActivity, KnowledgeMapUpdateInput, KnowledgeMapUpdateResult } from '@abrys/core';
+import type { KnowledgeActivity, KnowledgeErrorCode, KnowledgeMapUpdateInput, KnowledgeMapUpdateResult, KnowledgeNotesRefreshResult } from '@abrys/core';
 
 const quietMs = 90_000;
 const maxWaitMs = 600_000;
@@ -6,7 +6,20 @@ const retryMs = 30_000;
 const continuationMs = 15_000;
 const maxFailures = 2;
 
-type Pending = Readonly<{ firstAt: number; dueAt: number | null; failures: number; generation: number }>;
+export type KnowledgeGenerationKind = 'map' | 'notes';
+type GenerationResult = KnowledgeMapUpdateResult | KnowledgeNotesRefreshResult;
+type GenerationStatus =
+  | Readonly<{ kind: 'running'; batches: number }>
+  | Readonly<{ kind: 'finished'; result: Exclude<GenerationResult['status'], 'error'> }>
+  | Readonly<{ kind: 'error'; code: KnowledgeErrorCode }>;
+type GenerationEntry = Readonly<{
+  status: GenerationStatus;
+  active?: Readonly<{ controller: AbortController; done: Promise<void> }>;
+}>;
+
+type Pending = Readonly<{
+  firstAt: number; dueAt: number | null; failures: number; generation: number; errorCode?: KnowledgeErrorCode;
+}>;
 
 export function scheduleKnowledgeChange(previous: Pending | undefined, now: number, immediate: boolean): Pending {
   const active = previous?.dueAt === null ? undefined : previous;
@@ -41,6 +54,10 @@ export function createKnowledgeScheduler(options: Options) {
   const listeners = new Map<string, Set<(revoked: boolean) => void>>();
   const idleWaiters = new Set<() => void>();
   const foregroundMaps = new Map<AbortController, string>();
+  const generations = {
+    map: new Map<string, GenerationEntry>(),
+    notes: new Map<string, GenerationEntry>(),
+  };
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running: { projectId: string; abort: AbortController; done: Promise<void> } | null = null;
   let manualCount = 0;
@@ -88,7 +105,9 @@ export function createKnowledgeScheduler(options: Options) {
       pending.set(projectId, { ...current, dueAt: Math.max(now + continuationMs, current.dueAt ?? 0) });
     } else if (outcome?.status === 'error') {
       const failures = outcome.error.retryable ? before.failures + 1 : maxFailures;
-      pending.set(projectId, { ...current, failures, dueAt: failures >= maxFailures ? null : now + retryMs });
+      pending.set(projectId, {
+        ...current, failures, errorCode: outcome.error.code, dueAt: failures >= maxFailures ? null : now + retryMs,
+      });
     } else {
       pending.delete(projectId);
     }
@@ -167,6 +186,7 @@ export function createKnowledgeScheduler(options: Options) {
       if (event.kind !== 'activate') currentProjects.delete(projectId);
       if (event.kind === 'revoked') {
         if (running?.projectId === projectId) running.abort.abort();
+        for (const jobs of Object.values(generations)) jobs.get(projectId)?.active?.controller.abort();
         for (const [controller, pendingProject] of foregroundMaps) {
           if (pendingProject === projectId) controller.abort();
         }
@@ -234,11 +254,50 @@ export function createKnowledgeScheduler(options: Options) {
     }
   }
 
+  function generate(
+    projectId: string,
+    kind: KnowledgeGenerationKind,
+    operation: (signal: AbortSignal, progress: KnowledgeMapUpdateInput['onProgress']) => Promise<GenerationResult | null>,
+  ): Promise<void> {
+    const jobs = generations[kind];
+    const existing = jobs.get(projectId)?.active;
+    if (existing) return existing.done;
+    if (closed) return Promise.resolve();
+    const controller = new AbortController();
+    const done = Promise.resolve().then(async () => {
+      let batches = 0;
+      try {
+        controller.signal.throwIfAborted();
+        const outcome = await operation(controller.signal, () => {
+          batches += 1;
+          jobs.set(projectId, { status: { kind: 'running', batches }, active });
+          notify(projectId);
+        });
+        const status: GenerationStatus = !outcome ? { kind: 'error', code: 'unavailable' }
+          : outcome.status === 'error' ? { kind: 'error', code: outcome.error.code }
+          : { kind: 'finished', result: outcome.status };
+        jobs.set(projectId, { status });
+      } catch (error) {
+        const cancelled = controller.signal.aborted || (error instanceof Error && error.name === 'AbortError');
+        jobs.set(projectId, { status: { kind: 'error', code: cancelled ? 'cancelled' : 'unavailable' } });
+      } finally {
+        sendDisplay(projectId);
+      }
+    });
+    const active = { controller, done };
+    jobs.set(projectId, { status: { kind: 'running', batches: 0 }, active });
+    notify(projectId);
+    return done;
+  }
+
   return {
     async close() {
       closed = true;
       const current = running;
       current?.abort.abort();
+      const activeGenerations = Object.values(generations).flatMap((jobs) =>
+        [...jobs.values()].flatMap(({ active }) => active ? [active] : []));
+      for (const { controller } of activeGenerations) controller.abort();
       for (const controller of foregroundMaps.keys()) controller.abort();
       pending.clear();
       projects.clear();
@@ -249,10 +308,21 @@ export function createKnowledgeScheduler(options: Options) {
       heartbeats.clear();
       channel?.close();
       for (const done of idleWaiters) done();
-      await current?.done;
+      await Promise.all([current?.done, ...activeGenerations.map(({ done }) => done)]);
+      for (const jobs of Object.values(generations)) jobs.clear();
       listeners.clear();
     },
     foreground,
+    generate,
+    generationStatus(projectId: string, kind: KnowledgeGenerationKind) {
+      return generations[kind].get(projectId)?.status;
+    },
+    cancelGeneration(projectId: string, kind: KnowledgeGenerationKind) {
+      generations[kind].get(projectId)?.active?.controller.abort();
+    },
+    cancelGenerations(kind: KnowledgeGenerationKind) {
+      for (const { active } of generations[kind].values()) active?.controller.abort();
+    },
     leaveChat(projectId: string) { signal({ kind: 'left-chat', projectId }); },
     activate(projectId: string) { signal({ kind: 'activate', projectId }); },
     recover(ids: readonly string[]) {
@@ -273,7 +343,13 @@ export function createKnowledgeScheduler(options: Options) {
       }
     },
     status(projectId: string) {
-      return { busy: running?.projectId === projectId, current: currentProjects.has(projectId), failed: pending.get(projectId)?.dueAt === null };
+      const entry = pending.get(projectId);
+      return {
+        busy: running?.projectId === projectId,
+        current: currentProjects.has(projectId),
+        failed: entry?.dueAt === null,
+        ...(entry?.dueAt === null && entry.errorCode ? { errorCode: entry.errorCode } : {}),
+      };
     },
     subscribe(projectId: string, listener: (revoked: boolean) => void) {
       const group = listeners.get(projectId) ?? new Set();

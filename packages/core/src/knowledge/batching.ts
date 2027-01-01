@@ -168,6 +168,24 @@ function partItem(source: KnowledgeBatchableSource, span: KnowledgeSpan): Knowle
     : base;
 }
 
+/** Split a source at a code point boundary and keep its exact source offsets. */
+export function splitKnowledgeSource(
+  source: KnowledgeBatchableSource,
+): readonly [KnowledgeBatchableSource, KnowledgeBatchableSource] | null {
+  const { start, end } = bounds(source);
+  if (source.text.length <= 224) return null;
+  const half = Math.floor(source.text.length / 2);
+  const next = source.text.charCodeAt(half);
+  const middle = start + (next >= 0xDC00 && next <= 0xDFFF ? half - 1 : half);
+  const slice = (span: KnowledgeSpan): KnowledgeBatchableSource => {
+    const { ref, text } = partItem(source, span);
+    if (source.role === 'material' && ref.kind === 'passage') return { ...source, ref, text };
+    if (source.role !== 'material' && ref.kind === 'message') return { ...source, ref, text };
+    throw new Error('Knowledge source kind changed during split.');
+  };
+  return [slice({ start, end: middle }), slice({ start: middle, end })];
+}
+
 type FittingSelection = Readonly<{ item: KnowledgeBatchItem; complete: boolean }>;
 
 function recordSelection(

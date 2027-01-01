@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createProject, moveChat } from '../../src';
+import { createProject, KnowledgeOutputLimitError, moveChat } from '../../src';
 import type { SqlDriver, SqlValue } from '../../src/db/sqlDriver';
 import { createChat } from '../../src/db/repos/chatsRepo';
 import { insertMessage, updateMessage } from '../../src/db/repos/messagesRepo';
@@ -448,23 +448,61 @@ test('an unauthorized proposal returns invalid-output without retry or commit', 
   expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
 });
 
-test('a model failure returns unavailable without retry', async () => {
+test.each([
+  {
+    modelError: new Error('Model request failed.'),
+    error: { code: 'unavailable', message: 'Knowledge model is unavailable.', retryable: true },
+  },
+  {
+    modelError: new KnowledgeOutputLimitError(),
+    error: { code: 'output-limit', message: 'The model reached its output limit.', retryable: false },
+  },
+])('a model failure returns $error.code without a checkpoint', async ({ modelError, error }) => {
   const db = await testDb();
   const ctx = testCtx(db);
   const project = await createProject(ctx, { title: 'Model failure' });
-  await setupChat(db, project.id).then(async ({ threadId }) => {
-    await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Failure question.' });
+  const { threadId } = await setupChat(db, project.id);
+  await addMessage(db, { id: 'q', threadId, role: 'user', content: 'Failure question.' });
+  const fake = trackedFake(async (ctx) => {
+    await ctx.complete({ system: 'Return a map.', input: '{}', maxOutputTokens: BUDGETS.outputTokens });
+    throw new Error('Expected the model request to fail.');
   });
-  const fake = trackedFake(() => { throw new Error('model boom'); });
 
   expect(await updateKnowledgeMap({
-    db, engine: fake.buildMap, complete: unusedComplete, budgets: BUDGETS, projectId: project.id,
-  })).toEqual({
-    status: 'error',
-    error: { code: 'unavailable', message: 'Knowledge model is unavailable.', retryable: true },
-  });
+    db, engine: fake.buildMap, complete: async () => { throw modelError; }, budgets: BUDGETS, projectId: project.id,
+  })).toEqual({ status: 'error', error });
   expect(fake.calls).toHaveLength(1);
   expect(await listKnowledgeCards(db, project.id)).toEqual([]);
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
+});
+
+test('a truncated map response splits the source and commits each smaller batch', async () => {
+  const db = await testDb();
+  const project = await createProject(testCtx(db), { title: 'Split map batches' });
+  const { threadId } = await setupChat(db, project.id);
+  const original = 'An example with an emoji 🧪. '.repeat(40);
+  await addMessage(db, { id: 'long', threadId, role: 'user', content: original });
+  const processed: string[] = [];
+  const engine: KnowledgeBuildMapFunction = async (ctx, input) => {
+    const text = input.batch.filter(({ usage }) => usage === 'new').map((source) => source.text).join('');
+    await ctx.complete({ system: 'Return a map.', input: text, maxOutputTokens: BUDGETS.outputTokens });
+    return cardPatch(input, `Part ${processed.length}`);
+  };
+  const args = {
+    db, engine, budgets: BUDGETS, projectId: project.id,
+    complete: async ({ input }: Readonly<{ input: string }>) => {
+      if (input.length > 600) throw new KnowledgeOutputLimitError();
+      processed.push(input);
+      return '{}';
+    },
+  };
+  expect(await updateKnowledgeMap({ ...args, execution: { maxCompletions: 1, maxElapsedMs: 60_000 } }))
+    .toMatchObject({ status: 'error', error: { code: 'output-limit' } });
+  expect(await getKnowledgeStreamCheckpoint(db, project.id, threadId)).toEqual({ revision: 0, sourceVersions: {} });
+  expect(await updateKnowledgeMap(args)).toMatchObject({ status: 'committed', batches: 2 });
+  expect(processed.join('')).toBe(original);
+  expect(await listKnowledgeCards(db, project.id)).toHaveLength(2);
+  expect(await updateKnowledgeMap(args)).toEqual({ status: 'up-to-date' });
 });
 
 test('a whole KnowledgeEngine object is accepted', async () => {

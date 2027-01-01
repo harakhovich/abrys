@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { isReasoningModelError, isChatApiFallback, normalizeThrown, toLLMError } from './errors';
 import { withRetry } from './retry';
 import { readChatStream } from './chatStream';
@@ -46,10 +47,20 @@ export function compatibleUrl(baseUrl: string, op: ChatApi | 'models'): string {
 
 export const DEFAULT_COMPATIBLE_CAPS: ModelCapabilities = {
   ...DEFAULT_CAPS,
-  contextWindow: 8192,
-  maxOutputTokens: 2048,
+  contextWindow: 32_768,
+  maxOutputTokens: 16_384,
   jsonMode: false,
 };
+
+const modelListSchema = z.object({ data: z.array(z.object({ id: z.string().min(1) })) });
+
+export function compatibleModelDefaults(baseUrl: string, modelId: string): ModelCapabilities {
+  const host = new URL(baseUrl).hostname;
+  if (modelId === 'deepseek-ai/DeepSeek-V4.1-Flash-1214' && /^api\.tokenfactory(?:\.[a-z0-9-]+)?\.nebius\.com$/.test(host)) {
+    return { ...DEFAULT_COMPATIBLE_CAPS, contextWindow: 1_048_576, maxOutputTokens: 393_216 };
+  }
+  return DEFAULT_COMPATIBLE_CAPS;
+}
 
 export class OpenAICompatibleProvider implements LLMProvider {
   readonly kind = 'openai_compatible' as const;
@@ -87,7 +98,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   capabilities(modelId: string): ModelCapabilities {
-    return this.cfg.models.get(modelId) ?? DEFAULT_COMPATIBLE_CAPS;
+    return this.cfg.models.get(modelId) ?? compatibleModelDefaults(this.cfg.baseUrl, modelId);
   }
 
   async listModels(): Promise<ModelInfo[]> {
@@ -100,8 +111,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (key) headers.Authorization = `Bearer ${key}`;
       const res = await this.deps.fetch(compatibleUrl(this.cfg.baseUrl, 'models'), { headers });
       if (!res.ok) return [];
-      const json = (await res.json()) as { data?: Array<{ id: string }> };
-      return (json.data ?? []).map((m) => ({ id: m.id, label: m.id, capabilities: DEFAULT_COMPATIBLE_CAPS }));
+      const result = modelListSchema.safeParse(await res.json());
+      if (!result.success) return [];
+      return result.data.data.map(({ id }) => ({ id, label: id, capabilities: this.capabilities(id) }));
     } catch {
       return [];
     }

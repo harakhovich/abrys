@@ -118,8 +118,16 @@ export type KnowledgeErrorCode =
   | 'conflict'
   | 'unavailable'
   | 'invalid-output'
+  | 'output-limit'
   | 'source-unavailable'
   | 'corrupt-data';
+
+export class KnowledgeOutputLimitError extends Error {
+  constructor() {
+    super('The model reached its output limit.');
+    this.name = 'KnowledgeOutputLimitError';
+  }
+}
 
 /** A serializable error. The code names the error kind. */
 export type KnowledgeError = Readonly<{
