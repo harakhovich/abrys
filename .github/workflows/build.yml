@@ -143,6 +143,8 @@ jobs:
         working-directory: apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle
         run: |
           file macos/Abrys.app/Contents/MacOS/abrys | grep -q "arm64"
+          test "$(plutil -extract CFBundleIdentifier raw -o - macos/Abrys.app/Contents/Info.plist)" = app.abrys.desktop
+          cmp macos/Abrys.app/Contents/Resources/icon.icns "$GITHUB_WORKSPACE/apps/desktop/src-tauri/icons/icon.icns"
           inference="macos/Abrys.app/Contents/Resources/inference"
           for executable in abrys-models abrys-worker; do
             test -x "$inference/$executable"

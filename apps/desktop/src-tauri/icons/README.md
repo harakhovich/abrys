@@ -17,4 +17,11 @@ icon_output="$(mktemp -d)"
 swift apps/desktop/scripts/buildMacosIcon.swift "$icon_output/macos.png" apps/desktop/src-tauri/icons/icon.icns
 ```
 
-Only the resulting ICNS is consumed by Tauri; building the application and CI installers does not require Icon Composer or an additional asset compilation step. Tauri embeds the same ICNS in macOS dev mode and copies it into packaged applications.
+`icon-dev.icns` adds a `DEV` label to each size of `icon.icns`. Regenerate the dev icon after you update the release icon.
+
+```bash
+swift apps/desktop/scripts/buildMacosIcon.swift apps/desktop/src-tauri/icons/icon.icns apps/desktop/src-tauri/icons/icon-dev.icns --dev
+```
+
+Tauri uses `icon-dev.icns` for local runs and packages. The GitHub build uses `icon.icns`.
+Both files are checked in, so builds do not need Icon Composer.

@@ -14,7 +14,7 @@ import {
   statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const REPO = 'mlx-community/Qwen3-0.6B-8bit';
@@ -502,26 +502,37 @@ function parseAppArgument(args: string[]): string | undefined {
   if (args.length === 0) return undefined;
   if (args.length === 1 && args[0] && !args[0].startsWith('-')) return args[0];
   if (args.length === 2 && args[0] === '--app' && args[1]) return args[1];
-  throw new Error('Usage: bun run e2e:native-local [--app /path/to/Abrys.app]');
+  throw new Error('Usage: bun run e2e:native-local [--app /path/to/Abrys-dev.app]');
 }
 
 type AppPaths = {
   appPath: string;
   binary: string;
+  identifier: string;
 };
+
+function readBundleValue(bundle: string, key: string): string {
+  const result = spawnSync('plutil', ['-extract', key, 'raw', '-o', '-', join(bundle, 'Contents/Info.plist')], {
+    encoding: 'utf8',
+  });
+  if (result.error) throw result.error;
+  const value = result.stdout?.trim();
+  if (result.status !== 0 || !value) throw new Error(`Could not read ${key} from ${bundle}.`);
+  return value;
+}
 
 function resolveAppPaths(argument: string | undefined): AppPaths {
   const root = resolve(import.meta.dir, '../../..');
-  const defaultApp = join(root, 'apps/desktop/src-tauri/target/release/bundle/macos/Abrys.app');
+  const defaultApp = join(root, 'apps/desktop/src-tauri/target/release/bundle/macos/Abrys-dev.app');
   const requested = argument ?? process.env.ABRYS_NATIVE_APP ?? defaultApp;
   const absolute = resolve(requested);
   if (!existsSync(absolute)) throw new Error(`The app path does not exist: ${absolute}`);
   const info = statSync(absolute);
   const isBundle = info.isDirectory() && absolute.endsWith('.app');
   if (info.isDirectory() && !isBundle) {
-    throw new Error(`Provide an Abrys.app bundle or its binary: ${absolute}`);
+    throw new Error(`Provide an Abrys bundle or its binary: ${absolute}`);
   }
-  const binary = isBundle ? join(absolute, 'Contents/MacOS/abrys') : absolute;
+  const binary = isBundle ? join(absolute, 'Contents/MacOS', readBundleValue(absolute, 'CFBundleExecutable')) : absolute;
   if (!existsSync(binary) || !statSync(binary).isFile()) {
     throw new Error(`The app binary was not found: ${binary}`);
   }
@@ -533,7 +544,12 @@ function resolveAppPaths(argument: string | undefined): AppPaths {
       throw new Error(`The app has no local inference resource "${name}" in ${resources}. Build a bundle with local inference.`);
     }
   }
-  return { appPath: isBundle ? absolute : binary, binary };
+  const bundle = isBundle ? absolute : resolve(dirname(binary), '../..');
+  const defaultIdentifier = basename(binary) === 'abrys-dev' ? 'app.abrys.desktop.dev' : 'app.abrys.desktop';
+  const identifier = existsSync(join(bundle, 'Contents/Info.plist'))
+    ? readBundleValue(bundle, 'CFBundleIdentifier')
+    : defaultIdentifier;
+  return { appPath: isBundle ? absolute : binary, binary, identifier };
 }
 
 function listDirectory(path: string): string[] {
@@ -643,7 +659,7 @@ async function main(): Promise<void> {
     appProcess = app;
     appPid = app.pid;
 
-    const appDataDir = join(homeDir, 'Library/Application Support/app.abrys.desktop');
+    const appDataDir = join(homeDir, 'Library/Application Support', appPaths.identifier);
     const dbPath = join(appDataDir, 'abrys.db');
     const storeRoot = join(appDataDir, 'inference/models');
     const modelStoreDir = join(storeRoot, 'models', MODEL_ID);

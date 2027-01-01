@@ -19,6 +19,9 @@ updated: 2026-12-18
 
 The Apple Silicon installer and update archive include MLX. Open **Settings → Models → Local** to download a local model.
 
+Local macOS builds use `Abrys-dev.app` and store their data in `~/Library/Application Support/app.abrys.desktop.dev`.
+You can install the local build beside the GitHub release in `/Applications`. Its icon has a `DEV` label.
+
 On the first install the user must check the SHA-256 file on the release page, or rely on the Ed25519 update signature only. Both checks are independent; the SHA-256 file is a convention, not an automated check.
 
 ## What an update does

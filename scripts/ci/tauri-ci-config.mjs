@@ -6,6 +6,7 @@
 // Prints the merged overlay JSON on stdout.
 import { readFileSync } from 'node:fs';
 
+const config = JSON.parse(readFileSync(new URL('../../apps/desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
 const [version, updater] = process.argv.slice(2);
 if (!version) throw new Error('Usage: bun scripts/ci/tauri-ci-config.mjs <version> [updater]');
 
@@ -14,5 +15,14 @@ if (updater === 'updater') {
   base = JSON.parse(readFileSync(new URL('../../apps/desktop/src-tauri/tauri.updater.conf.json', import.meta.url), 'utf8'));
 }
 
-// Top-level `version` overrides the app version for this build.
-console.log(JSON.stringify({ version, ...base }, null, 2));
+console.log(JSON.stringify({
+  ...base,
+  productName: 'Abrys',
+  mainBinaryName: 'abrys',
+  identifier: 'app.abrys.desktop',
+  version,
+  bundle: {
+    ...base.bundle,
+    icon: config.bundle.icon.map((path) => path === 'icons/icon-dev.icns' ? 'icons/icon.icns' : path),
+  },
+}, null, 2));

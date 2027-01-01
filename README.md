@@ -138,6 +138,8 @@ bun run dev                          # Tauri desktop; first Rust build takes a f
 ```
 
 Run `bun run dev` or `tauri:mlx dev` to open the desktop app as **Abrys-dev**.
+Local macOS packages use `Abrys-dev.app`. Copy this bundle to `/Applications` to install it beside the GitHub release, `Abrys.app`.
+The local build has a `DEV` label on its macOS icon and uses a separate profile in `~/Library/Application Support/app.abrys.desktop.dev`.
 
 ### Project Knowledge Map and Notes
 
@@ -214,7 +216,7 @@ The opt-in native local check is not part of `bun run e2e`. It needs:
 - Xcode Command Line Tools (`swiftc`)
 - Accessibility permission for the terminal application
 
-The default app is `apps/desktop/src-tauri/target/release/bundle/macos/Abrys.app`. To select another app, run `bun run e2e:native-local -- --app /path/to/Abrys.app`. The check launches the app with a temporary HOME and a fixture server on `127.0.0.1`. It does not use the real profile or download model weights. The check starts an install from the Local catalog, observes download progress, cancels the install, retries the same model, and checks the Local inventory. Cleanup stops the app and removes the temporary profile.
+The default app is `apps/desktop/src-tauri/target/release/bundle/macos/Abrys-dev.app`. To select another app, run `bun run e2e:native-local -- --app /path/to/Abrys.app`. The check launches the app with a temporary HOME and a fixture server on `127.0.0.1`. It does not use the real profile or download model weights. The check starts an install from the Local catalog, observes download progress, cancels the install, retries the same model, and checks the Local inventory. Cleanup stops the app and removes the temporary profile.
 
 ## Documentation
 
