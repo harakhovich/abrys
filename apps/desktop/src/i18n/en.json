@@ -322,6 +322,7 @@
   "search.enabled": "Use in answers",
   "search.searching": "Searching the web…",
   "search.searchingDocument": "Searching the document…",
+  "search.readingPage": "Reading the web page…",
   "search.readingDocument": "Checking the document…",
   "search.generating": "Preparing an answer…",
   "search.sources": "Sources",

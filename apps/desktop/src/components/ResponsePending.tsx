@@ -4,6 +4,7 @@ import { useSession } from '../session';
 const phaseLabels = {
   searching: 'search.searching',
   searching_document: 'search.searchingDocument',
+  reading_page: 'search.readingPage',
   reading_document: 'search.readingDocument',
   generating: 'search.generating',
 } as const satisfies Record<SearchPhase, string>;

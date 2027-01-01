@@ -1,4 +1,5 @@
 mod database;
+mod web_page;
 mod icons;
 mod keychain;
 mod local_inference;
@@ -173,6 +174,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            web_page::fetch_web_page,
             database::lock_database,
             database::migrate_database,
             database::unlock_database,
