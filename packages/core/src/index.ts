@@ -306,8 +306,10 @@ export {
   type KnowledgeNotesReadResult,
   type KnowledgeNotesRefreshInput,
   type KnowledgeNotesRefreshResult,
+  type KnowledgeNotesProgress,
   type KnowledgeNoteStatus,
 } from './knowledge/projectNotes';
+export { readKnowledgeSourceCounts } from './knowledge/scopedSources';
 export {
   activateKnowledgeMap, getKnowledgeMapBackgroundConsent, getKnowledgeMapProviderBinding, listActivatedKnowledgeMaps,
   ownsKnowledgeMap, releaseKnowledgeMap, reserveKnowledgeMap, setKnowledgeMapBackgroundConsent,

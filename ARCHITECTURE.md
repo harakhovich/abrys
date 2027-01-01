@@ -47,6 +47,8 @@ Project Notes runs only on an explicit request. The planner processes authorized
 
 The host owns manual generation runs for each project and feature. Views can mount and unmount while a run continues. The host keeps the latest progress or outcome for each run in memory.
 
+Core emits Notes stage updates and previews after source and citation checks. The host clears previews when sources are revoked. Previews stay in memory and do not replace the saved document.
+
 If a model response reaches its token limit, Core reduces the map batch size or divides the current Notes task. Map retries use the last committed checkpoint. Notes retries keep validated work in memory until the full document is ready.
 
 Standalone book questions require an approved text anchor. Historical assistant answers without verified input scope stay outside Knowledge.

@@ -6,8 +6,8 @@ import {
   createKnowledgeModelRun, markKnowledgeModelSourceUsed,
   registerKnowledgeModelSource, resolveKnowledgeModelSelection,
 } from './modelReads';
-import { assembleProjectNotes } from './notePublication';
-import { checkKnowledgeScopedSourcesCurrent, loadKnowledgeProjectSources, type KnowledgeScopedSource } from './scopedSources';
+import { assembleProjectNotes, prepareProjectNotesSection } from './notePublication';
+import { checkKnowledgeScopedSourcesCurrent, countKnowledgeSources, loadKnowledgeProjectSources, type KnowledgeScopedSource } from './scopedSources';
 import { knowledgeSourceRefKey } from './sourceState';
 import { KnowledgeOutputLimitError } from './types';
 import {
@@ -47,7 +47,14 @@ export type KnowledgeNotesRefreshInput = Readonly<{
   signal?: AbortSignal;
   now?: string;
   canPublish?: (db: SqlDriver) => Promise<boolean>;
+  onProgress?: (progress: KnowledgeNotesProgress) => void;
 }>;
+
+export type KnowledgeNotesProgress =
+  | Readonly<{ stage: 'reading' }>
+  | Readonly<{ stage: 'planning'; chats: number; materials: number }>
+  | Readonly<{ stage: 'writing'; chats: number; materials: number; section: number; total: number;
+      completed?: Pick<KnowledgeNotesSectionDraft, 'key' | 'title' | 'markdown'> }>;
 
 export type KnowledgeNotesRefreshResult =
   | Readonly<{ status: 'refreshed'; scope: KnowledgeScope; note: KnowledgeNote }>
@@ -208,6 +215,7 @@ export async function refreshSourceBasedProjectNotes(
   const { db, projectId, budgets, signal } = input;
   const generate = input.engine;
   try {
+    input.onProgress?.({ stage: 'reading' });
     const snapshot = await db.transaction(async (tx) => {
       const objective = await readProjectObjective(tx, projectId);
       if (objective === null) return null;
@@ -251,6 +259,8 @@ export async function refreshSourceBasedProjectNotes(
       signal?.throwIfAborted();
       return generate(context, call);
     };
+    const counts = countKnowledgeSources(snapshot.sources);
+    input.onProgress?.({ stage: 'planning', ...counts });
     let planned = new Map<string, PlannedTopic>();
     for (let index = 0; index < portions.length;) {
       const portion = portions[index]!;
@@ -300,6 +310,7 @@ export async function refreshSourceBasedProjectNotes(
     for (let index = 0; index < sections.length;) {
       const { item, sources } = sections[index]!;
       const outline = sections.map((section) => outlineItem(section.item));
+      input.onProgress?.({ stage: 'writing', ...counts, section: index + 1, total: sections.length });
       const result = await invoke({ mode: 'section', item, sources, document: { ...document, outline } }).catch((error: Error) => {
         if (!(error instanceof KnowledgeOutputLimitError) || sections.length >= maxPortions) throw error;
         const scoped = sources.map(({ handle }) => scopedByHandle.get(handle));
@@ -324,6 +335,15 @@ export async function refreshSourceBasedProjectNotes(
         return fail('invalid-output', 'Project notes have missing or unavailable citations.');
       }
       drafts.push(result.section);
+      if (input.onProgress) {
+        signal?.throwIfAborted();
+        if (!(await db.transaction(current))) return fail('conflict', sourcesChanged);
+        const { key, title } = result.section;
+        const { markdown } = prepareProjectNotesSection(result.section,
+          (selection) => resolveKnowledgeModelSelection(run, selection),
+          (sectionKey) => sectionKeys.has(sectionKey) ? sectionKey : undefined);
+        input.onProgress({ stage: 'writing', ...counts, section: index + 1, total: sections.length, completed: { key, title, markdown } });
+      }
       index += 1;
     }
     const note = assembleProjectNotes(drafts, snapshot.previous, input.now ?? new Date().toISOString(),

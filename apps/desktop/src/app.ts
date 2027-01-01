@@ -15,6 +15,7 @@ import {
   getChat,
   hasBookConversations,
   readSourceBasedProjectNotes,
+  readKnowledgeSourceCounts,
   refreshSourceBasedProjectNotes,
   getKnowledgeMaterialScope,
   setKnowledgeMaterialPageLimit,
@@ -31,6 +32,7 @@ import {
   type KnowledgeChatOrigin,
   type KnowledgeMapUpdateInput,
   type KnowledgeMapUpdateResult,
+  type KnowledgeNotesProgress,
   type KnowledgeSourceRef,
   recoverPdfImports,
   chatBook,
@@ -312,7 +314,7 @@ async function runMapUpdate(
   projectId: string,
   signal: AbortSignal,
   onProgress: KnowledgeMapUpdateInput['onProgress'],
-  background = false,
+  { background = false, retryEmpty = false }: Readonly<{ background?: boolean; retryEmpty?: boolean }> = {},
 ): Promise<KnowledgeMapUpdateResult | null> {
   if (!(await isKnowledgeEnabled('map'))) return null;
   const owner = ulid();
@@ -335,6 +337,7 @@ async function runMapUpdate(
     if (!generation) return null;
     return await updateKnowledgeMap({
       db: ctx.db, projectId, engine: buildMap, signal: linked, budgets: generation.budgets,
+      retryEmpty,
       ...(background ? { execution: { maxCompletions: 20, maxElapsedMs: 300_000 } } : {}),
       ownsRun: async (db) => await ownsKnowledgeMap(db, projectId, owner, now()) && await isKnowledgeEnabled('map', db) && await generation.canPublish(db),
       complete: async (request, requestSignal) => {
@@ -355,12 +358,13 @@ export async function leaveKnowledgeChat(chatId: string): Promise<void> {
   if (projectId) knowledgeScheduler?.leaveChat(projectId);
 }
 
-async function runNotesRefresh(projectId: string, signal: AbortSignal) {
+async function runNotesRefresh(projectId: string, signal: AbortSignal, onProgress: (progress: KnowledgeNotesProgress) => void) {
+  onProgress({ stage: 'reading' });
   await requireKnowledgeFeature('notes');
   const generation = await knowledgeGeneration(projectId, signal);
   if (!generation) throw new Error('Notes model unavailable.');
   return refreshSourceBasedProjectNotes({
-    db: ctx.db, projectId, engine: generateNotes, signal, now: ctx.now().toISOString(), ...generation,
+    db: ctx.db, projectId, engine: generateNotes, signal, onProgress, now: ctx.now().toISOString(), ...generation,
     canPublish: (db) => isKnowledgeEnabled('notes', db),
     complete: async (request) => {
       await requireKnowledgeFeature('notes');
@@ -374,6 +378,8 @@ export function knowledgeFor(projectId: string) {
     project: () => getProject(ctx.db, projectId),
     sourceChats: () => projectChats(projectId),
     incompleteBookCoverage: () => hasBookConversations(ctx.db, projectId),
+    sourceCounts: (kind: KnowledgeGenerationKind, signal?: AbortSignal) =>
+      readKnowledgeSourceCounts(ctx.db, projectId, kind === 'map', signal),
     sourceMaterials: () => materialsFor(projectId).list(),
     graph: async (signal: AbortSignal) => {
       await requireKnowledgeFeature('map');
@@ -406,16 +412,16 @@ export function knowledgeFor(projectId: string) {
       await activateKnowledgeMap(ctx.db, projectId);
       knowledgeScheduler?.activate(projectId);
     },
-    subscribe: (listener: (revoked: boolean) => void) => knowledgeScheduler?.subscribe(projectId, listener),
+    subscribe: (listener: (revoked: boolean, statusOnly: boolean) => void) => knowledgeScheduler?.subscribe(projectId, listener),
     status: () => knowledgeScheduler?.status(projectId),
     generationStatus: (kind: KnowledgeGenerationKind) => knowledgeScheduler?.generationStatus(projectId, kind),
     cancelGeneration: (kind: KnowledgeGenerationKind) => knowledgeScheduler?.cancelGeneration(projectId, kind),
-    generate: (kind: KnowledgeGenerationKind) => {
+    generate: (kind: KnowledgeGenerationKind, retryEmpty?: boolean) => {
       const scheduler = knowledgeScheduler;
       if (!scheduler) return Promise.resolve();
-      return scheduler.generate(projectId, kind, (signal, progress) => kind === 'map'
-        ? scheduler.update(projectId, signal, progress)
-        : scheduler.foreground(() => runNotesRefresh(projectId, signal), signal));
+      return scheduler.generate(projectId, kind, (signal, progress, notesProgress) => kind === 'map'
+        ? scheduler.update(projectId, signal, progress, retryEmpty)
+        : scheduler.foreground(() => runNotesRefresh(projectId, signal, notesProgress), signal));
     },
     notes: async (signal?: AbortSignal) => {
       await requireKnowledgeFeature('notes');
@@ -511,9 +517,9 @@ async function openApp(): Promise<CoreCtx> {
   const main = isMockMode || (await import('@tauri-apps/api/window')).getCurrentWindow().label === 'main';
   knowledgeScheduler = createKnowledgeScheduler({
     main, now: () => ctx.now().getTime(),
-    background: (projectId, signal) => runMapUpdate(projectId, signal, undefined, true),
-    manual: async (projectId, signal, progress) => {
-      const result = await runMapUpdate(projectId, signal, progress);
+    background: (projectId, signal) => runMapUpdate(projectId, signal, undefined, { background: true }),
+    manual: async (projectId, signal, progress, retryEmpty) => {
+      const result = await runMapUpdate(projectId, signal, progress, { retryEmpty: retryEmpty ?? false });
       if (!result) throw new Error('Map model unavailable.');
       return result;
     },

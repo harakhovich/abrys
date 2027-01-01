@@ -24,11 +24,6 @@
   min-height: 0;
 }
 
-.knowledge-project-feedback {
-  margin: 0;
-  padding: var(--space-2) var(--space-4);
-  color: var(--fg-secondary);
-}
 
 .knowledge-map-maintenance {
   position: absolute;
@@ -107,10 +102,7 @@
   color: var(--fg-primary);
 }
 
-.knowledge-map:has(.knowledge-map-empty) {
-  flex-direction: column;
-  padding: var(--space-4);
-}
+.knowledge-map-empty { width: 100%; }
 
 .knowledge-map-canvas {
   position: absolute;

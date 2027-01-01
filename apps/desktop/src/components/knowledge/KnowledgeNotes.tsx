@@ -36,6 +36,7 @@ export type KnowledgeNotesProps = Readonly<{
   projectTitle?: string;
   onCancel?: () => void;
   returnLink?: ReactNode;
+  projectLayout?: boolean;
 }>;
 
 const notesSearchBlocks = ':is(p, li, pre, th, td, h3, h4, h5, h6)';
@@ -122,7 +123,7 @@ function Citation({ number, source, load, onOpen }: Readonly<{
 export function KnowledgeNotes({
   projectId, scope, note, freshness, freshnessReason, incompleteBookCoverage, searchMatch, onSearchIndex, scopeTitle, projectTitle,
   refreshing = false, refreshErrorCode = null, onRefresh, onCancel,
-  resolveSource, loadSource, onOpenSource, onSelectSection, returnLink,
+  resolveSource, loadSource, onOpenSource, onSelectSection, returnLink, projectLayout = false,
 }: KnowledgeNotesProps) {
   const { t, locale } = useSession();
   const outlineId = useId();
@@ -291,7 +292,8 @@ export function KnowledgeNotes({
       }}>{heading.title}</a>
   </li>)}</ul>;
 
-  return <section className="knowledge-notes" data-testid="knowledge-notes" aria-label={t('knowledgeNotes.title')} data-scope={scopeKey}>
+  return <section className="knowledge-notes" data-testid="knowledge-notes" aria-label={t('knowledgeNotes.title')} data-scope={scopeKey}
+    data-project-layout={projectLayout || undefined}>
     <div ref={scroller} className="knowledge-notes-reading" data-testid="knowledge-notes-reading" aria-label={t('knowledgeNotes.reading')}
       data-has-outline={hasOutline} tabIndex={0}>
       <div className="knowledge-notes-layout" data-has-outline={hasOutline}>
@@ -303,7 +305,7 @@ export function KnowledgeNotes({
         <article className="knowledge-notes-document" ref={document} onClick={crossReference}>
           <header className="knowledge-notes-document-header">
             {returnLink && <div className="knowledge-notes-return">{returnLink}</div>}
-            <h1>{title}</h1>
+            {!projectLayout && <h1>{title}</h1>}
             {(metadata || hasOutline) && <div className="knowledge-notes-meta">
               {metadata && <span>{metadata}</span>}
               {hasOutline && <div className="knowledge-notes-contents" ref={contents} onKeyDown={(event) => {
@@ -326,7 +328,7 @@ export function KnowledgeNotes({
               {t(scope.kind === 'card' && !onRefresh ? 'knowledgeNotes.emptyArchivedCard'
                 : scope.kind === 'card' ? 'knowledgeNotes.emptyCard' : 'knowledgeNotes.emptyDocument')}
             </p>}
-            {(showUpdate || refreshing || freshness === 'stale') && <div className="knowledge-notes-status-row">
+            {!projectLayout && (showUpdate || refreshing || freshness === 'stale') && <div className="knowledge-notes-status-row">
               {refreshing ? <>
                 <span role="status" className="knowledge-notes-status" data-testid="knowledge-notes-refreshing">
                   {t(note ? 'knowledgeNotes.refreshing' : 'knowledgeNotes.preparing')}

@@ -201,6 +201,27 @@ test('a valid empty patch advances the checkpoint without a graph revision', asy
   expect(fake.calls).toHaveLength(1);
 });
 
+test('an explicit retry replays processed sources only while the map is empty', async () => {
+  const db = await testDb();
+  const project = await createProject(testCtx(db), { title: 'Retry an empty map' });
+  const first = await setupChat(db, project.id);
+  const second = await setupChat(db, project.id);
+  await addMessage(db, { id: 'one', threadId: first.threadId, role: 'user', content: 'First topic.' });
+  await addMessage(db, { id: 'two', threadId: second.threadId, role: 'user', content: 'Second topic.' });
+  const empty = trackedFake(() => EMPTY_PATCH);
+  const base = { db, complete: unusedComplete, budgets: BUDGETS, projectId: project.id };
+  expect(await updateKnowledgeMap({ ...base, engine: empty.buildMap })).toMatchObject({ status: 'committed', batches: 2 });
+  expect(await updateKnowledgeMap({ ...base, engine: empty.buildMap })).toEqual({ status: 'up-to-date' });
+
+  const retry = trackedFake((_ctx, input) => cardPatch(input, input.batch[0]!.text));
+  const request = { ...base, engine: retry.buildMap, retryEmpty: true };
+  expect(await updateKnowledgeMap(request)).toMatchObject({ status: 'committed', batches: 2 });
+  expect(retry.calls.flatMap(({ batch }) => batch.map(({ text }) => text)).sort()).toEqual(['First topic.', 'Second topic.']);
+  expect(await listKnowledgeCards(db, project.id)).toHaveLength(2);
+  expect(await updateKnowledgeMap(request)).toEqual({ status: 'up-to-date' });
+  expect(retry.calls).toHaveLength(2);
+});
+
 test('one call processes two pending streams in deterministic order', async () => {
   const db = await testDb();
   const ctx = testCtx(db);

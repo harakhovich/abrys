@@ -36,19 +36,21 @@ export function ProjectSearch<Value>({ query, onQuery, results, onPick, placehol
   const list = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
   const [expanded, setExpanded] = useState(false);
-  const [showResults, setShowResults] = useState(false);
+  const [resultsOpen, setResultsOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const hasQuery = Boolean(query.trim());
+  const showResults = expanded && resultsOpen && hasQuery;
   const selected = Math.min(active, Math.max(0, results.length - 1));
 
   function open() {
     setExpanded(true);
-    setShowResults(true);
+    setResultsOpen(true);
     input.current?.focus();
   }
 
-  function close(focus: boolean) {
-    returnFocus.current = focus;
-    setShowResults(false);
+  function close() {
+    returnFocus.current = true;
+    setResultsOpen(false);
     setExpanded(false);
   }
 
@@ -77,36 +79,40 @@ export function ProjectSearch<Value>({ query, onQuery, results, onPick, placehol
 
   function pick(result: ProjectSearchResult<Value>) {
     onPick(result.value);
-    setShowResults(false);
-    if (!query.trim()) close(true);
+    setResultsOpen(false);
   }
 
   return <div className="project-search" data-expanded={expanded} onBlur={(event) => {
     if (event.currentTarget.contains(event.relatedTarget)) return;
-    if (expanded && !query.trim()) close(false);
-    else setShowResults(false);
+    if (expanded && !hasQuery) {
+      if (query) onQuery('');
+      close();
+    } else setResultsOpen(false);
   }}>
-    {expanded ? <>
+    {!expanded ? <IconButton ref={button} icon="search" size="icon" iconSize={16} label={t('project.searchShortcut')}
+      data-testid="knowledge-palette-toggle" aria-expanded={false} onClick={open} /> : <>
+      <AppIcon name="search" size={16} className="project-search-icon" />
       <input ref={input} type="search" role="combobox" data-testid="knowledge-search"
         aria-label={placeholder} placeholder={placeholder} value={query} autoComplete="off"
         aria-autocomplete="list" aria-expanded={showResults} aria-controls={showResults ? id : undefined}
         aria-activedescendant={showResults && results.length ? `${id}-${selected}` : undefined}
-        onFocus={() => setShowResults(true)} onClick={() => setShowResults(true)}
+        onFocus={() => setResultsOpen(true)} onClick={() => setResultsOpen(true)}
         onChange={(event) => {
           onQuery(event.target.value);
           setActive(0);
-          setShowResults(true);
+          setResultsOpen(true);
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
-            onQuery('');
             setActive(0);
-            close(true);
-          } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            if (query) onQuery('');
+            else close();
+          } else if (hasQuery && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
             event.preventDefault();
-            setShowResults(true);
+            setResultsOpen(true);
             if (showResults && results.length) {
               setActive((selected + (event.key === 'ArrowDown' ? 1 : results.length - 1)) % results.length);
             }
@@ -118,7 +124,7 @@ export function ProjectSearch<Value>({ query, onQuery, results, onPick, placehol
             }
           }
         }} />
-      {!query && <kbd aria-hidden="true">⌘K</kbd>}
+      {!hasQuery && <kbd aria-hidden="true">⌘K</kbd>}
       {showResults && <div className="project-search-results">
         <div ref={list} id={id} role="listbox" aria-label={placeholder}>
           {results.map((result, index) => <div key={result.id} id={`${id}-${index}`} role="option"
@@ -131,7 +137,6 @@ export function ProjectSearch<Value>({ query, onQuery, results, onPick, placehol
         </div>
         {!results.length && <p role="status" data-testid="knowledge-map-no-results">{emptyMessage}</p>}
       </div>}
-    </> : <IconButton ref={button} icon="search" size="icon" iconSize={16} label={t('project.searchShortcut')}
-      data-testid="knowledge-palette-toggle" aria-expanded={false} onClick={open} />}
+    </>}
   </div>;
 }

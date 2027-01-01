@@ -32,6 +32,7 @@ import {
   listKnowledgeSuppressedRelations,
   type KnowledgeSuppressedRelation,
   knowledgeConnectionFeedbackKey,
+  writeKnowledgeStreamCheckpoint,
 } from './storage';
 import type {
   KnowledgeBatchSource,
@@ -84,6 +85,8 @@ export type KnowledgeMapUpdateInput = Readonly<{
   signal?: AbortSignal;
   ownsRun?: (db: SqlDriver) => Promise<boolean>;
   onProgress?: (progress: KnowledgeMapUpdateProgress) => void | Promise<void>;
+  /** Replay eligible sources only when the map and its work queue are empty. */
+  retryEmpty?: boolean;
 }>;
 
 export type KnowledgeMapUpdateProgress = Readonly<{
@@ -237,6 +240,8 @@ async function loadSnapshot(
   projectId: string,
   signal: AbortSignal | undefined,
   budgetTokens: number,
+  retryEmpty: boolean,
+  ownsRun: KnowledgeMapUpdateInput['ownsRun'],
 ): Promise<Snapshot | null> {
   throwIfAborted(signal);
   // Source versions are rechecked in the final commit, so
@@ -267,21 +272,36 @@ async function loadSnapshot(
       checkpoints[streamKey] = checkpoint.sourceVersions;
       streamRevisions.set(streamKey, checkpoint.revision);
     }
+    let batch = selectNextKnowledgeBatch({ sources, checkpoints, textBudgetTokens: budgetTokens });
+    if (!batch && retryEmpty && cards.length === 0) {
+      throwIfAborted(signal);
+      if (ownsRun && !(await ownsRun(tx))) throw new DOMException('Aborted', 'AbortError');
+      const replay = selectNextKnowledgeBatch({ sources, checkpoints: {}, textBudgetTokens: budgetTokens });
+      if (replay) {
+        for (const [stream, revision] of streamRevisions) {
+          throwIfAborted(signal);
+          await writeKnowledgeStreamCheckpoint(tx, projectId, stream, { revision: revision + 1, sourceVersions: {} });
+          streamRevisions.set(stream, revision + 1);
+        }
+        batch = replay;
+      }
+    }
+    if (!batch) return null;
     const context = await getProjectContext(tx, projectId);
+    throwIfAborted(signal);
     return {
       graphRevision: graph.revision,
       cards,
       connections,
       feedback,
       suppressed,
-      checkpoints,
+      batch,
       streamRevisions,
       projectContext: context && context.contextEnabled ? context.instructions : '',
     };
   });
   throwIfAborted(signal);
-  const batch = selectNextKnowledgeBatch({ sources, checkpoints: state.checkpoints, textBudgetTokens: budgetTokens });
-  if (!batch) return null;
+  if (!state) return null;
   return {
     sources,
     cards: state.cards,
@@ -290,7 +310,7 @@ async function loadSnapshot(
     suppressed: state.suppressed,
     graphRevision: state.graphRevision,
     streamRevisions: state.streamRevisions,
-    batch,
+    batch: state.batch,
     projectContext: state.projectContext,
     materialPolicies: policies,
   };
@@ -326,12 +346,13 @@ async function attemptOnce(
   onProgress: KnowledgeMapUpdateInput['onProgress'],
   ownsRun: KnowledgeMapUpdateInput['ownsRun'],
   executionExhausted: () => boolean,
+  retryEmpty: boolean,
 ): Promise<AttemptOutcome> {
   // Reconcile stored work before every model snapshot, even
   // when no eligible source remains. A clean run writes nothing.
   if (ownsRun && !(await ownsRun(db))) return { kind: 'error', error: { code: 'conflict', message: 'Another executor owns the map.', retryable: true } };
   await reconcileKnowledgeProject({ db, projectId, signal });
-  const snapshot = await loadSnapshot(db, projectId, signal, batchTextTokens);
+  const snapshot = await loadSnapshot(db, projectId, signal, batchTextTokens, retryEmpty && !executionExhausted(), ownsRun);
   if (!snapshot) return { kind: 'no-batch' };
   if (executionExhausted()) return { kind: 'execution-budget' };
 
@@ -623,6 +644,7 @@ async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUp
           input.onProgress,
           input.ownsRun,
           executionExhausted,
+          Boolean(input.retryEmpty && batches === 0),
         );
         if (outcome.kind === 'no-batch') {
           return batches === 0

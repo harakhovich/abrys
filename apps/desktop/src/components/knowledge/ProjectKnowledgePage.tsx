@@ -11,6 +11,9 @@ import { Modal } from '../ui/Modal';
 import { Button } from '../ui/button';
 import { KnowledgeMap } from './KnowledgeMap';
 import { KnowledgeNotes } from './KnowledgeNotes';
+import { MarkdownRenderer } from '../Markdown';
+import { KnowledgeStateBlock } from './KnowledgeStateBlock';
+import { knowledgeProjectError, knowledgeProjectState } from './knowledgeProjectState';
 import { searchKnowledgeMap, searchKnowledgeNotes, type NotesSearchMatch, type NotesSearchSection } from './knowledgeSearch';
 import type { KnowledgeMapSelection } from './knowledgeMapSelection';
 import type { KnowledgeSourceOpenRequest, KnowledgeSourceResolution } from './knowledgeMapSources';
@@ -19,7 +22,7 @@ type Props = Readonly<{ projectId: string; scope?: Readonly<{ kind: 'project' }>
 
 export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const api = knowledgeFor(projectId);
-  const { t } = useSession();
+  const { t, locale } = useSession();
   const client = useQueryClient();
   const navigate = useNavigate();
   const key = ['knowledge', projectId];
@@ -30,7 +33,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const [notesSearchMatch, setNotesSearchMatch] = useState<NotesSearchMatch | null>(null);
   const [rechecking, setRechecking] = useState(false);
   const [mapStatus, setMapStatus] = useState(() => api.status());
-  const [error, setError] = useState<KnowledgeErrorCode | null>(null);
+  const [error, setError] = useState<KnowledgeErrorCode | 'unexpected' | null>(null);
   const active = scope ? 'notes' : 'map';
   const generation = useKnowledgeGeneration(projectId, active);
   const generating = generation?.kind === 'running';
@@ -38,7 +41,8 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const project = useQuery({ queryKey: ['project', projectId], queryFn: api.project });
   const needsGraph = scope?.kind !== 'project';
   const graph = useQuery({ queryKey: [...key, 'graph'], queryFn: ({ signal }) => api.graph(signal), enabled: needsGraph });
-  const background = useQuery({ queryKey: [...key, 'background'], queryFn: api.background, enabled: !scope });
+  const background = useQuery({ queryKey: [...key, 'background'], queryFn: api.background });
+  const counts = useQuery({ queryKey: [...key, 'counts', active], queryFn: ({ signal }) => api.sourceCounts(active, signal) });
   const consent = useMutation({
     mutationFn: api.setBackground,
     onSuccess: async () => {
@@ -89,15 +93,18 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
     },
   });
   const invalidate = () => client.invalidateQueries({ queryKey: key });
-  const generate = () => {
+  const startGeneration = (retryEmpty: boolean) => {
     setError(null);
-    void api.generate(active).then(invalidate);
+    void api.generate(active, retryEmpty).then(invalidate);
   };
+  const generate = () => startGeneration(false);
+  const generateMap = () => startGeneration(true);
   const cancel = () => api.cancelGeneration(active);
   useEffect(() => {
     const currentApi = knowledgeFor(projectId);
     let version = 0;
-    const unsubscribe = currentApi.subscribe((revoked) => {
+    const unsubscribe = currentApi.subscribe((revoked, statusOnly) => {
+      if (statusOnly) return;
       setMapStatus(currentApi.status());
       const queryKey = ['knowledge', projectId];
       if (!revoked) {
@@ -117,7 +124,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   }, [client, projectId]);
   useEffect(() => {
     if (scope || !project.data) return;
-    void knowledgeFor(projectId).activate().catch(() => setError('unavailable'));
+    void knowledgeFor(projectId).activate().catch(() => setError('unexpected'));
   }, [projectId, project.data, scope]);
   const feedback = useMutation({
     mutationFn: ({ id, suppressed }: { id: string; suppressed: boolean }) => api.suppress(id, suppressed),
@@ -162,48 +169,100 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
       });
     }
   };
-  const actionError = error ?? generationError;
-  const mapError = actionError ?? mapStatus?.errorCode;
-  const mapFinished = generation?.kind === 'finished' && (generation.result === 'committed' || generation.result === 'up-to-date');
+  const graphData = graph.data;
+  const hasContent = !rechecking && (scope ? Boolean(note) : Boolean(graphData?.cards.length));
+  const processing = generating || (!scope && Boolean(mapStatus?.busy));
+  const readFailed = scope ? notes.isError : graph.isError;
+  const loading = rechecking || (scope ? notes.isPending : graph.isPending) || counts.isPending;
+  const sourceCounts = counts.data ?? { chats: 0, materials: 0 };
+  const total = sourceCounts.chats + sourceCounts.materials;
+  const hasEligibleMapSources = Boolean(counts.data && (counts.data.eligible.chats || counts.data.eligible.materials));
+  const blocked = !scope && total > 0 && background.data && !background.data.allowed;
+  const stateError = error ?? generationError ?? (!scope ? mapStatus?.errorCode : undefined)
+    ?? (readFailed || counts.isError || feedback.isError || discussion.isError ? 'unexpected' : blocked ? 'no-consent' : null);
+  const state = knowledgeProjectState({ processing, error: stateError, hasContent, waiting: loading || (!scope && total > 0) });
   const update = {
     run: generate,
-    busy: generating,
-    retry: scope ? Boolean(actionError) : Boolean(mapError),
-    current: scope ? !actionError && notes.data?.status === 'fresh' : !mapError && Boolean(mapStatus?.current),
+    busy: processing,
+    stale: Boolean(scope && notes.data?.status === 'stale'),
   };
-  if (project.isPending) {
+  const showUpdate = processing || (scope ? Boolean(note && update.stale) : total > 0 && !loading && !readFailed);
+  if (project.isPending || project.isError || !project.data) {
     return <main className="project-view">
-      <p className="project-view-status" role="status">{t('project.loading')}</p>
-    </main>;
-  }
-  if (project.isError || !project.data) {
-    return <main className="project-view">
-      <p className="project-view-status" role="alert">{t('error.generic')}</p>
+      <p className="project-view-status" role={project.isPending ? 'status' : 'alert'}>
+        {t(project.isPending ? 'project.loading' : 'error.generic')}
+      </p>
     </main>;
   }
   const current = project.data;
-  if (rechecking || (needsGraph && (graph.isPending || !graph.data)) || (scope && (notes.isPending || notes.isError))) {
-    return (
-      <ProjectShell current={current} active={active} update={{ ...update, disabled: needsGraph || !notes.isError }}>
-        {(needsGraph && graph.isError) || (scope && notes.isError)
-          ? <p className="project-view-status" role="alert">{t('error.generic')}</p>
-          : <p className="project-view-status" role="status">{t('project.loading')}</p>}
-      </ProjectShell>
-    );
-  }
-  const graphData = graph.data;
+  const preview = !rechecking && generation?.kind === 'running' ? generation.preview ?? [] : [];
   const resolveSource = (ref: KnowledgeSourceRef): KnowledgeSourceResolution =>
     sources.data?.get(sourceKey(ref)) ?? { status: 'unavailable' };
-  const mapSearch = !scope && graphData ? searchKnowledgeMap(graphData.cards, graphData.connections, searchQuery) : null;
-  const search = mapSearch ? (
-    <ProjectSearch query={searchQuery} onQuery={setSearchQuery} results={mapSearch.results} onPick={setMapSearchSelection}
+  const mapSearch = !scope && state.showContent && graphData ? searchKnowledgeMap(graphData.cards, graphData.connections, searchQuery) : null;
+  const search = !scope ? (
+    <ProjectSearch query={searchQuery} onQuery={setSearchQuery} results={mapSearch?.results ?? []} onPick={setMapSearchSelection}
       placeholder={t('knowledgeMap.searchPlaceholder')} emptyMessage={t('knowledgeMap.noResults', { query: searchQuery.trim() })} />
   ) : (
-    <ProjectSearch query={searchQuery} onQuery={setSearchQuery} results={searchKnowledgeNotes(note ? notesSearchIndex : [], searchQuery)} onPick={setNotesSearchMatch}
+    <ProjectSearch query={searchQuery} onQuery={setSearchQuery}
+      results={searchKnowledgeNotes(state.showContent && !preview.length ? notesSearchIndex : [], searchQuery)} onPick={setNotesSearchMatch}
       placeholder={t('knowledgeNotes.searchPlaceholder')} emptyMessage={t('knowledgeNotes.noSearchResults', { query: searchQuery.trim() })} />
   );
-  const mapControls = !scope && graphData && (bookCoverage.data || background.data || generating || graphData.suppressed.length > 0) && <div className="knowledge-map-maintenance">
-    {graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
+  const settings = () => { consent.reset(); setConsentOpen(true); };
+  const retry = () => {
+    setError(null);
+    if (feedback.isError && feedback.variables) feedback.mutate(feedback.variables);
+    else if (discussion.isError && discussion.variables) discussion.mutate(discussion.variables);
+    else if (readFailed || counts.isError || error === 'source-unavailable') void invalidate();
+    else if (!scope && !hasContent) generateMap();
+    else generate();
+  };
+  const plural = new Intl.PluralRules(locale);
+  const sourceLabel = (kind: 'chats' | 'materials', count: number) =>
+    t(`knowledgeState.${kind}.${plural.select(count)}`, { count });
+  const describeSources = ({ chats, materials }: typeof sourceCounts) => new Intl.ListFormat(locale).format([
+    ...(chats ? [sourceLabel('chats', chats)] : []),
+    ...(materials ? [sourceLabel('materials', materials)] : []),
+  ]);
+  const sourceList = describeSources(sourceCounts);
+  const sourceLine = t('knowledgeState.fromSources', { sources: sourceList });
+  const mapSourceStatus = !hasEligibleMapSources ? t('knowledgeState.noMapSources')
+    : total ? t('knowledgeState.waitingSources', { sources: sourceList }) : t('knowledgeActions.upToDate');
+  const notesProgress = generation?.kind === 'running' ? generation.notes : undefined;
+  const readingSources = notesProgress && 'chats' in notesProgress ? describeSources(notesProgress) : sourceList;
+  const reading = readingSources ? t('knowledgeState.reading', { sources: readingSources }) : t('knowledgeState.readingProject');
+  const progressLine = scope
+    ? [reading, notesProgress && notesProgress.stage !== 'reading' ? t('knowledgeState.planning') : null,
+      notesProgress?.stage === 'writing' ? t('knowledgeState.writing', { section: notesProgress.section, total: notesProgress.total }) : null]
+      .filter(Boolean).join(' → ')
+    : total > 0 ? t('knowledgeState.mapProcessing', { sources: sourceList })
+      : t('knowledgeState.mapBuilding');
+  const errorPresentation = stateError ? knowledgeProjectError(stateError, background.data?.provider) : null;
+  const stateBlock = state.phase === 'error' && errorPresentation
+    ? <KnowledgeStateBlock slim={state.showContent} error={stateError !== 'no-consent'}
+        title={t(errorPresentation.message, { provider: background.data?.provider ?? '' })}
+        primary={{ label: t(errorPresentation.action === 'allow' ? 'knowledgeState.allow' : 'knowledgeActions.retry'),
+          run: errorPresentation.action === 'allow' ? settings : retry }}
+        {...(errorPresentation.secondary ? { secondary: { label: t('knowledgeState.updateNow'), run: generate } } : {})}
+        {...(errorPresentation.details ? { detail: { label: t('knowledgeState.details'),
+          text: generation?.kind === 'error' && generation.detail ? generation.detail : t('knowledgeState.diagnostic') } } : {})} />
+    : state.phase === 'processing'
+      ? <KnowledgeStateBlock title={t(scope ? 'knowledgeState.notesBuilding' : 'knowledgeState.mapBuilding')}
+          slim={state.showContent} status={progressLine === t('knowledgeState.mapBuilding') ? undefined : progressLine}
+          {...(generating ? { secondary: { label: t('knowledgeActions.cancel'), run: cancel, testId: 'project-knowledge-cancel' } } : {})} />
+      : !state.showContent && (state.phase === 'waiting' || state.phase === 'empty')
+        ? <KnowledgeStateBlock title={t(loading ? 'project.loading' : scope ? 'knowledgeState.notesEmpty' : 'knowledgeState.mapEmpty')}
+          {...(!loading && scope ? {
+            explanation: t('knowledgeState.notesPurpose'),
+            status: total ? sourceLine : t('knowledgeState.noSources'),
+            primary: { label: t('knowledgeNotes.generate'), run: generate, disabled: !total, testId: 'knowledge-notes-refresh' },
+          } : !loading && !scope ? {
+            status: mapSourceStatus,
+            primary: { label: t('knowledgeState.generateMap'), run: generateMap, disabled: !hasEligibleMapSources,
+              testId: 'knowledge-map-generate' },
+          } : {})} />
+        : null;
+  const mapControls = !scope && state.showContent && graphData && graphData.suppressed.length > 0 && <div className="knowledge-map-maintenance">
+    <details className="knowledge-board-hidden">
       <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
       <div className="knowledge-board-hidden-content">
         {graphData.suppressed.map((edge) => <div key={edge.id}>
@@ -211,17 +270,11 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
           <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: edge.id, suppressed: false })}>{t('knowledgeActions.restore')}</Button>
         </div>)}
       </div>
-    </details>}
-    {bookCoverage.data && <small>{t('knowledgeActions.bookCoverage')}</small>}
-    {background.data && <Button variant="ghost" size="action" onClick={() => { consent.reset(); setConsentOpen(true); }}>
-      {t('knowledgeActions.background')}
-    </Button>}
-    {generating && <Button variant="ghost" size="action" data-testid="project-knowledge-cancel"
-      onClick={cancel}>{t('knowledgeActions.cancel')}</Button>}
+    </details>
   </div>;
   return (
-    <ProjectShell current={current} active={active} update={update} search={search}>
-      <div className="knowledge-project-panel" role="tabpanel"
+    <ProjectShell current={current} active={active} {...(showUpdate ? { update } : {})} search={search}>
+      <div className="knowledge-project-panel" data-state={state.phase} data-has-content={state.showContent} role="tabpanel"
         id={scope ? 'project-panel-notes' : 'project-panel-map'}
         aria-labelledby={scope ? 'project-tab-notes' : 'project-tab-map'}>
         {mapControls}
@@ -236,30 +289,29 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
             </Button>
           </div>
         </Modal>}
-        {!scope && (generating || mapStatus?.busy ? (
-          <p className="knowledge-project-feedback" role="status">
-            {generation?.kind === 'running' && generation.batches > 0
-              ? t('knowledgeActions.progress', { count: generation.batches })
-              : t('knowledgeActions.updating')}
-          </p>
-        ) : mapError ? (
-          <p className="knowledge-project-feedback" role="alert">{t(`knowledgeActions.error.${mapError}`)}</p>
-        ) : mapFinished && graphData?.cards.length === 0 ? (
-          <p className="knowledge-project-feedback" role="status">{t('knowledgeActions.noCards')}</p>
-        ) : null)}
-        {(feedback.isError || discussion.isError) && <p className="knowledge-project-feedback" role="alert">{t('error.generic')}</p>}
-        {scope ? (
+        {stateBlock}
+        {!scope && state.phase === 'ready' && !loading && total === 0 &&
+          <p className="knowledge-scope-notice" role="status">{t('knowledgeActions.upToDate')}</p>}
+        {bookCoverage.data && <p className="knowledge-scope-notice">{t('knowledgeActions.bookCoverage')}</p>}
+        {!scope && background.data?.allowed && <div className="knowledge-scope-notice">
+          <Button variant="ghost" size="action" onClick={settings}>{t('knowledgeState.backgroundSettings')}</Button>
+        </div>}
+        {scope && preview.length > 0 ? (
+          <div className="knowledge-notes-preview">
+            {preview.map(({ key, title, markdown }) => <section key={key} className="knowledge-notes-section">
+              <header><h2>{title}</h2></header>
+              <MarkdownRenderer text={markdown} locale={locale} failed={t('render.failed')} diagramLater={t('render.diagramLater')} documentSection preview />
+            </section>)}
+          </div>
+        ) : scope && state.showContent ? (
           <div className="knowledge-project-notes-content">
             <KnowledgeNotes
               key={projectId}
               projectId={projectId} scope={scope} note={note} searchMatch={notesSearchMatch} onSearchIndex={setNotesSearchIndex}
-              incompleteBookCoverage={Boolean(bookCoverage.data)}
               freshness={notes.data?.status ?? 'missing'}
               freshnessReason={notes.data?.status === 'stale' ? notes.data.reason : undefined}
               projectTitle={current.title}
-              refreshing={generating} refreshErrorCode={actionError}
-              onRefresh={generate}
-              onCancel={cancel}
+              projectLayout
               loadSource={(ref) => client.fetchQuery({
                 queryKey: [...key, 'note-citation', ref],
                 queryFn: async ({ signal }) => {
@@ -272,10 +324,10 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
                   return { status: 'available', text: preview.text, title };
                 },
               })}
-              onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
+              onOpenSource={(request) => { void openSource(request).catch(() => setError('source-unavailable')); }}
             />
           </div>
-        ) : graphData && (
+        ) : !scope && state.showContent && graphData && (
           <KnowledgeMap projectId={projectId} focusCardId={focusCardId}
             searchMatchIds={mapSearch?.cardIds} searchSelection={mapSearchSelection} cards={graphData.cards} connections={graphData.connections}
             renderCardActions={(card, remember) => <Button disabled={discussion.isPending}
@@ -287,7 +339,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
               <Button variant="secondary" disabled={feedback.isPending} onClick={() => feedback.mutate({ id: selectedConnection.id, suppressed: true })}>{t('knowledgeActions.hide')}</Button>
             </>}
             resolveSource={resolveSource}
-            onOpenSource={(request) => { void openSource(request).catch(() => setError('unavailable')); }}
+            onOpenSource={(request) => { void openSource(request).catch(() => setError('source-unavailable')); }}
           />
         )}
       </div>

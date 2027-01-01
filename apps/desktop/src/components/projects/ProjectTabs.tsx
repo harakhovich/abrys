@@ -2,7 +2,6 @@ import { Link } from '@tanstack/react-router';
 import { useKnowledgeFeatures } from '../../hooks/useKnowledgeFeatures';
 import { useKnowledgeGeneration } from '../../hooks/useKnowledgeGeneration';
 import { useSession } from '../../session';
-import { AppIcon } from '../AppIcon';
 
 const projectTabs = ['chats', 'materials', 'map', 'notes'] as const;
 export type ProjectTab = (typeof projectTabs)[number];
@@ -53,8 +52,9 @@ export function ProjectTabs({ projectId, title, active }: {
             }
           }}
         >
-          {name === 'map' ? t('knowledgeMap.navMap') : name === 'notes' ? t('knowledgeMap.navNotes') : t(`project.${name}`)}
-          {busy[name] && <AppIcon name="refresh" size={14} className="project-update-spinning" />}
+          <span className="project-tab-label">
+            {name === 'map' ? t('knowledgeMap.navMap') : name === 'notes' ? t('knowledgeMap.navNotes') : t(`project.${name}`)}
+          </span>
         </Link>
       ))}
     </div>

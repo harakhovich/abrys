@@ -109,13 +109,13 @@ const documentComponents: Components = {
   h5: ({ children }) => <h6>{children}</h6>,
 };
 
-export const MarkdownRenderer = memo(function MarkdownRenderer({ text, failed, diagramLater, locale = 'en', sourceUrls, renderLocalLink, documentSection }: {
-  text: string; failed: string; diagramLater: string; streaming?: boolean; locale?: Locale; sourceUrls?: string[]; renderLocalLink?: (href: string) => ReactNode; documentSection?: boolean;
+export const MarkdownRenderer = memo(function MarkdownRenderer({ text, failed, diagramLater, locale = 'en', sourceUrls, renderLocalLink, documentSection, preview }: {
+  text: string; failed: string; diagramLater: string; streaming?: boolean; locale?: Locale; sourceUrls?: string[]; renderLocalLink?: (href: string) => ReactNode; documentSection?: boolean; preview?: boolean;
 }) {
   const prepared = useMemo(() => prepareMarkdown(text), [text]);
   const allowedUrls = useMemo(() => sourceUrls ? new Set(sourceUrls.flatMap((url) => { const safe = httpUrl(url); return safe ? [safe] : []; })) : undefined, [sourceUrls]);
   const context = useMemo(() => ({ source: prepared.text, mathByStart: prepared.mathByStart, failed, diagramLater, locale, allowedUrls, renderLocalLink }), [prepared, failed, diagramLater, locale, allowedUrls, renderLocalLink]);
   return <Rendering.Provider value={context}>
-    <div className="reading"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkMathPunctuation]} rehypePlugins={[[rehypeSourceAnchors, { offsets: prepared.sourceOffsets }]]} components={documentSection ? documentComponents : components} skipHtml>{prepared.text}</ReactMarkdown></div>
+    <div className="reading"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkMathPunctuation]} rehypePlugins={[[rehypeSourceAnchors, { offsets: prepared.sourceOffsets }]]} components={documentSection ? documentComponents : components} disallowedElements={preview ? ['a', 'img'] : []} unwrapDisallowed={preview} skipHtml>{prepared.text}</ReactMarkdown></div>
   </Rendering.Provider>;
 });
