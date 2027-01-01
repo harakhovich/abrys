@@ -20,6 +20,10 @@ Wide windows show a right rail. Narrow windows show a Contents button below the 
 - Open Map to activate updates for the project. Local updates run after the conversation is idle. Remote background updates require separate permission for the current model and endpoint.
 - Map sends a compact catalog and bounded requests for evidence. Inference links cite both topics and label the model explanation separately.
 - Select Generate or Update to publish project Notes. The writer uses eligible original sources. Graph changes do not affect Notes freshness.
+- Show map progress and report when a manual update leaves the map empty. Show an error on the affected tab if generation fails.
+- Keep manual generation active when the user changes tabs. Indicate the running task on its tab. Show progress or the outcome when the user returns.
+- When a response reaches its token limit, split the map batch or Notes task and retry with smaller source portions.
+- Report the response limit if the remaining work cannot be split. Keep all committed map batches and the previous Notes publication.
 - Keep the previous accessible publication during a failed or canceled update. A revoked source can hide an affected publication.
 - Open a verified source in the chat or document reader. Browser Back restores the map selection or reading position.
 - Hide a connection from its inspector. The map and engine omit it. The hidden connections list lets the user restore it.

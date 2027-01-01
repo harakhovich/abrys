@@ -35,7 +35,7 @@ describe('knowledge map scheduler', () => {
       scheduler.recover([projectId]);
       await vi.advanceTimersByTimeAsync(30_001);
       expect(background).toHaveBeenCalledTimes(2);
-      expect(scheduler.status(projectId).failed).toBe(true);
+      expect(scheduler.status(projectId)).toMatchObject({ failed: true, errorCode: 'unavailable' });
       scheduler.activate(projectId);
       scheduler.leaveChat(projectId);
       await vi.advanceTimersByTimeAsync(300_000);

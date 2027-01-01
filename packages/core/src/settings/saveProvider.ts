@@ -124,7 +124,7 @@ export async function saveCompatibleProvider(
       label: d.label,
       purpose: d.purpose,
       capabilitiesJson: JSON.stringify({
-        ...compatibleModelCapabilities(parsed.baseUrl, d.purpose, input.checkedApi),
+        ...compatibleModelCapabilities(parsed.baseUrl, d.modelId, d.purpose, input.checkedApi),
         vision: d.vision ?? (parsed.models.length === 1 && !!input.vision),
       }),
     })),

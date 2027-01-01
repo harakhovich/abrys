@@ -383,7 +383,7 @@ textarea { resize: vertical; min-height: 52px; max-height: 40vh; }
 .project-overflow-menu .project-overflow-delete { color: var(--danger); }
 .project-tabs { display: flex; gap: 4px; margin-bottom: 20px; overflow-x: auto; padding: 3px; }
 .project-tabs button, .project-workspace-tabs a { flex-shrink: 0; min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--fg-secondary); font-size: 14px; cursor: pointer; }
-.project-workspace-tabs a { display: inline-flex; align-items: center; text-decoration: none; }
+.project-workspace-tabs a { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .project-tabs button:hover, .project-workspace-tabs a:hover { background: var(--bg-hover); }
 .project-tabs button[aria-selected='true'], .project-workspace-tabs a[aria-selected='true'] { color: var(--fg-primary); background: var(--bg-selected); font-weight: 500; }
 /* Keep every project tab the same width when the selection changes. */

@@ -1,7 +1,7 @@
 import { estimateTokens } from '../context/tokens';
 import { getProjectContext } from '../db/repos/projectsRepo';
 import type { SqlDriver } from '../db/sqlDriver';
-import { selectNextKnowledgeBatch } from './batching';
+import { selectNextKnowledgeBatch, splitKnowledgeSource } from './batching';
 import {
   createKnowledgeModelRun, markKnowledgeModelSourceUsed,
   registerKnowledgeModelSource, resolveKnowledgeModelSelection,
@@ -9,6 +9,7 @@ import {
 import { assembleProjectNotes } from './notePublication';
 import { checkKnowledgeScopedSourcesCurrent, loadKnowledgeProjectSources, type KnowledgeScopedSource } from './scopedSources';
 import { knowledgeSourceRefKey } from './sourceState';
+import { KnowledgeOutputLimitError } from './types';
 import {
   getKnowledgeNote, getKnowledgeProjectNotesSnapshot, writeKnowledgeNote, writeKnowledgeProjectNotesSnapshot,
 } from './storage';
@@ -101,12 +102,35 @@ function groupSources(
   return portions;
 }
 
+function splitNotesSources(sources: readonly KnowledgeScopedSource[]):
+  readonly [readonly KnowledgeScopedSource[], readonly KnowledgeScopedSource[]] | null {
+  const first = sources[0];
+  if (!first) return null;
+  if (sources.length === 1) {
+    const split = splitKnowledgeSource(first);
+    return split ? [[split[0]], [split[1]]] : null;
+  }
+  const middle = Math.floor(sources.length / 2);
+  return [sources.slice(0, middle), sources.slice(middle)];
+}
+
 type TopicEvidence = Readonly<{ sources: readonly KnowledgeBatchSource[]; focus?: string }>;
 type PlannedTopic = Readonly<{ item: KnowledgeNotesPlanItem; portions: readonly TopicEvidence[] }>;
 type WritingSection = Readonly<{ item: KnowledgeNotesSectionInput; sources: readonly KnowledgeBatchSource[] }>;
 
 function outlineItem({ key, title, objective }: KnowledgeNotesSectionInput) {
   return { key, title, ...(objective ? { objective } : {}) };
+}
+
+function nextWritingPart(baseKey: string, keys: Set<string>, first: number) {
+  let number = first;
+  let key = `${baseKey.slice(0, 49)}-part-${number}`;
+  while (keys.has(key)) {
+    number += 1;
+    key = `${baseKey.slice(0, 49)}-part-${number}`;
+  }
+  keys.add(key);
+  return { key, number };
 }
 
 function expandWritingSections(planned: ReadonlyMap<string, PlannedTopic>, budget: number): WritingSection[] {
@@ -135,14 +159,7 @@ function expandWritingSections(planned: ReadonlyMap<string, PlannedTopic>, budge
     }
     for (const [index, { sources, focus }] of groups.entries()) {
       if (sections.length >= maxPortions) throw new Error(overBudget);
-      let key = item.key;
-      if (index > 0) {
-        let suffix = index + 1;
-        do {
-          key = `${item.key.slice(0, 49)}-part-${suffix++}`;
-        } while (keys.has(key));
-        keys.add(key);
-      }
+      const { key } = index === 0 ? item : nextWritingPart(item.key, keys, index + 1);
       const subtitle = focus ? `${focus} (${index + 1})` : `Part ${index + 1}`;
       const title = `${item.title.slice(0, 157 - subtitle.length)} — ${subtitle}`;
       sections.push({ item: { ...writerItem, key, title, ...(focus ? { focus } : {}) }, sources });
@@ -201,12 +218,14 @@ export async function refreshSourceBasedProjectNotes(
     if (!snapshot?.sources.length) return fail('source-unavailable', 'No eligible project sources.', false);
     const availableTokens = Math.floor(budgets.inputTokens * 0.62) - 1500;
     if (availableTokens < 240) return fail('unavailable', overBudget, false);
-    const portions = groupSources(snapshot.sources, availableTokens);
+    const portions = [...groupSources(snapshot.sources, availableTokens)];
     const refs = snapshot.sources.map(({ ref }) => ref);
     const run = createKnowledgeModelRun();
     const streamIds = new Map<string, string>();
-    const batches = portions.map((portion) => portion.map((source): KnowledgeBatchSource => {
+    const scopedByHandle = new Map<string, KnowledgeScopedSource>();
+    const presentSource = (source: KnowledgeScopedSource): KnowledgeBatchSource => {
       const handle = registerKnowledgeModelSource(run, source);
+      scopedByHandle.set(handle, source);
       markKnowledgeModelSourceUsed(run, source.ref);
       const streamKey = streamIds.get(source.streamKey) ?? `d${streamIds.size + 1}`;
       streamIds.set(source.streamKey, streamKey);
@@ -214,7 +233,7 @@ export async function refreshSourceBasedProjectNotes(
         handle, text: source.text, role: source.role, usage: 'new', streamKey,
         ...('createdAt' in source ? { createdAt: source.createdAt } : {}),
       };
-    }));
+    };
     const current = async (tx: SqlDriver) => (!input.canPublish || await input.canPublish(tx)) &&
       (await readProjectObjective(tx, projectId)) === snapshot.objective &&
       checkKnowledgeScopedSourcesCurrent(tx, projectId, refs, snapshot.policies, { signal });
@@ -233,11 +252,20 @@ export async function refreshSourceBasedProjectNotes(
       return generate(context, call);
     };
     let planned = new Map<string, PlannedTopic>();
-    for (const sources of batches) {
+    for (let index = 0; index < portions.length;) {
+      const portion = portions[index]!;
+      const sources = portion.map(presentSource);
       const result = await invoke({
         mode: 'plan', sources,
         document: { ...document, outline: [...planned.values()].map(({ item }) => outlineItem(item)) },
+      }).catch((error: Error) => {
+        if (!(error instanceof KnowledgeOutputLimitError) || portions.length >= maxPortions) throw error;
+        const parts = splitNotesSources(portion);
+        if (!parts) throw error;
+        portions.splice(index, 1, ...parts);
+        return null;
       });
+      if (!result) continue;
       if (result.mode !== 'plan') return fail('invalid-output', 'Incomplete project notes plan.');
       for (const item of result.items) {
         const selected = new Set(item.sourceHandles);
@@ -265,11 +293,28 @@ export async function refreshSourceBasedProjectNotes(
       }
       planned = new Map(ordered);
       if (planned.size > maxPortions) return fail('unavailable', overBudget, false);
+      index += 1;
     }
     const sections = expandWritingSections(planned, availableTokens);
-    const outline = sections.map(({ item }) => outlineItem(item));
-    for (const { item, sources } of sections) {
-      const result = await invoke({ mode: 'section', item, sources, document: { ...document, outline } });
+    const sectionKeys = new Set(sections.map(({ item }) => item.key));
+    for (let index = 0; index < sections.length;) {
+      const { item, sources } = sections[index]!;
+      const outline = sections.map((section) => outlineItem(section.item));
+      const result = await invoke({ mode: 'section', item, sources, document: { ...document, outline } }).catch((error: Error) => {
+        if (!(error instanceof KnowledgeOutputLimitError) || sections.length >= maxPortions) throw error;
+        const scoped = sources.map(({ handle }) => scopedByHandle.get(handle));
+        if (scoped.some((source) => source === undefined)) throw error;
+        const parts = splitNotesSources(scoped.filter((source) => source !== undefined));
+        if (!parts) throw error;
+        const [first, second] = parts;
+        const { key, number } = nextWritingPart(item.key, sectionKeys, 2);
+        sections.splice(index, 1,
+          { item, sources: first.map(presentSource) },
+          { item: { ...item, key, title: `${item.title.slice(0, 149)} (${number})` }, sources: second.map(presentSource) },
+        );
+        return null;
+      });
+      if (!result) continue;
       if (result.mode !== 'section' || result.section.key !== item.key || result.section.title !== item.title) {
         return fail('invalid-output', 'Invalid project notes section.');
       }
@@ -279,6 +324,7 @@ export async function refreshSourceBasedProjectNotes(
         return fail('invalid-output', 'Project notes have missing or unavailable citations.');
       }
       drafts.push(result.section);
+      index += 1;
     }
     const note = assembleProjectNotes(drafts, snapshot.previous, input.now ?? new Date().toISOString(),
       (selection) => resolveKnowledgeModelSelection(run, selection));
@@ -294,6 +340,7 @@ export async function refreshSourceBasedProjectNotes(
   } catch (error) {
     if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) return fail('cancelled', 'Project notes update was cancelled.');
     if (error instanceof Error && error.message === sourcesChanged) return fail('conflict', sourcesChanged);
+    if (error instanceof KnowledgeOutputLimitError) return fail('output-limit', error.message, false);
     if (error instanceof Error && [overBudget, 'Knowledge notes input exceeds token budget.'].includes(error.message)) {
       return fail('unavailable', overBudget, false);
     }

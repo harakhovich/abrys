@@ -24,12 +24,10 @@
   min-height: 0;
 }
 
-.knowledge-project-progress {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+.knowledge-project-feedback {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  color: var(--fg-secondary);
 }
 
 .knowledge-map-maintenance {

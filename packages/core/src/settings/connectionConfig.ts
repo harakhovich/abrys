@@ -1,4 +1,4 @@
-import { DEFAULT_COMPATIBLE_CAPS, explicitChatApi } from '../llm/openaiCompatible';
+import { compatibleModelDefaults, explicitChatApi } from '../llm/openaiCompatible';
 import type { ChatApi, ModelCapabilities } from '../llm/types';
 import { compatibleProviderSchema, type CompatibleProviderInput } from './providerConfig';
 
@@ -26,6 +26,7 @@ export function compatibleModelConfig(endpoint: string, modelId: string) {
 
 export function compatibleModelCapabilities(
   baseUrl: string,
+  modelId: string,
   purpose: CompatibleProviderInput['models'][number]['purpose'],
   checkedApi?: ChatApi,
 ): ModelCapabilities {
@@ -35,7 +36,7 @@ export function compatibleModelCapabilities(
     interactive && (provider === 'Azure' || provider === 'Nebius') ? 'responses' : 'chat/completions'
   );
   return {
-    ...DEFAULT_COMPATIBLE_CAPS,
+    ...compatibleModelDefaults(baseUrl, modelId),
     ...(api === 'responses' ? { responses: true } : {}),
   };
 }

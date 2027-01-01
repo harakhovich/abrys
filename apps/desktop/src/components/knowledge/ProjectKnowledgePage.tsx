@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { KnowledgeErrorCode, KnowledgeSourceRef } from '@abrys/core';
 import { knowledgeFor } from '../../app';
+import { useKnowledgeGeneration } from '../../hooks/useKnowledgeGeneration';
 import { useSession } from '../../session';
 import { ProjectSearch } from '../projects/ProjectSearch';
 import { ProjectShell } from '../projects/ProjectShell';
@@ -27,12 +28,13 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
   const [mapSearchSelection, setMapSearchSelection] = useState<KnowledgeMapSelection | null>(null);
   const [notesSearchIndex, setNotesSearchIndex] = useState<readonly NotesSearchSection[]>([]);
   const [notesSearchMatch, setNotesSearchMatch] = useState<NotesSearchMatch | null>(null);
-  const [progress, setProgress] = useState(0);
   const [rechecking, setRechecking] = useState(false);
   const [mapStatus, setMapStatus] = useState(() => api.status());
   const [error, setError] = useState<KnowledgeErrorCode | null>(null);
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
+  const active = scope ? 'notes' : 'map';
+  const generation = useKnowledgeGeneration(projectId, active);
+  const generating = generation?.kind === 'running';
+  const generationError = generation?.kind === 'error' ? generation.code : null;
   const project = useQuery({ queryKey: ['project', projectId], queryFn: api.project });
   const needsGraph = scope?.kind !== 'project';
   const graph = useQuery({ queryKey: [...key, 'graph'], queryFn: ({ signal }) => api.graph(signal), enabled: needsGraph });
@@ -87,26 +89,11 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
     },
   });
   const invalidate = () => client.invalidateQueries({ queryKey: key });
-  const generation = useMutation({
-    mutationFn: async () => {
-      controller.current = new AbortController();
-      setProgress(0);
-      setError(null);
-      const signal = controller.current.signal;
-      const result = scope
-          ? await api.refreshNotes(signal)
-          : await api.update(signal, () => {
-            setProgress((count) => count + 1);
-            return invalidate();
-          });
-      if (result?.status === 'error') setError(result.error.code);
-    },
-    onError: () => {
-      setError('unavailable');
-    },
-    onSettled: invalidate,
-  });
-  const { mutate: generate } = generation;
+  const generate = () => {
+    setError(null);
+    void api.generate(active).then(invalidate);
+  };
+  const cancel = () => api.cancelGeneration(active);
   useEffect(() => {
     const currentApi = knowledgeFor(projectId);
     let version = 0;
@@ -175,12 +162,14 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
       });
     }
   };
-  const active = scope ? 'notes' : 'map';
+  const actionError = error ?? generationError;
+  const mapError = actionError ?? mapStatus?.errorCode;
+  const mapFinished = generation?.kind === 'finished' && (generation.result === 'committed' || generation.result === 'up-to-date');
   const update = {
-    run: () => generate(),
-    busy: generation.isPending || (!scope && Boolean(mapStatus?.busy)),
-    retry: !scope && Boolean(mapStatus?.failed),
-    current: !error && (scope ? notes.data?.status === 'fresh' : Boolean(mapStatus?.current)),
+    run: generate,
+    busy: generating,
+    retry: scope ? Boolean(actionError) : Boolean(mapError),
+    current: scope ? !actionError && notes.data?.status === 'fresh' : !mapError && Boolean(mapStatus?.current),
   };
   if (project.isPending) {
     return <main className="project-view">
@@ -213,7 +202,7 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
     <ProjectSearch query={searchQuery} onQuery={setSearchQuery} results={searchKnowledgeNotes(note ? notesSearchIndex : [], searchQuery)} onPick={setNotesSearchMatch}
       placeholder={t('knowledgeNotes.searchPlaceholder')} emptyMessage={t('knowledgeNotes.noSearchResults', { query: searchQuery.trim() })} />
   );
-  const mapControls = !scope && graphData && (bookCoverage.data || background.data || generation.isPending || graphData.suppressed.length > 0) && <div className="knowledge-map-maintenance">
+  const mapControls = !scope && graphData && (bookCoverage.data || background.data || generating || graphData.suppressed.length > 0) && <div className="knowledge-map-maintenance">
     {graphData.suppressed.length > 0 && <details className="knowledge-board-hidden">
       <summary aria-label={t('knowledgeActions.hidden')} title={t('knowledgeActions.hidden')}>⋯</summary>
       <div className="knowledge-board-hidden-content">
@@ -227,8 +216,8 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
     {background.data && <Button variant="ghost" size="action" onClick={() => { consent.reset(); setConsentOpen(true); }}>
       {t('knowledgeActions.background')}
     </Button>}
-    {generation.isPending && <Button variant="ghost" size="action" data-testid="project-knowledge-cancel"
-      onClick={() => controller.current?.abort()}>{t('knowledgeActions.cancel')}</Button>}
+    {generating && <Button variant="ghost" size="action" data-testid="project-knowledge-cancel"
+      onClick={cancel}>{t('knowledgeActions.cancel')}</Button>}
   </div>;
   return (
     <ProjectShell current={current} active={active} update={update} search={search}>
@@ -247,8 +236,18 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
             </Button>
           </div>
         </Modal>}
-        {!scope && generation.isPending && <span className="knowledge-project-progress" role="status">{t('knowledgeActions.progress', { count: progress })}</span>}
-        {(!scope && error || feedback.isError || discussion.isError) && <p role="alert">{t('error.generic')}</p>}
+        {!scope && (generating || mapStatus?.busy ? (
+          <p className="knowledge-project-feedback" role="status">
+            {generation?.kind === 'running' && generation.batches > 0
+              ? t('knowledgeActions.progress', { count: generation.batches })
+              : t('knowledgeActions.updating')}
+          </p>
+        ) : mapError ? (
+          <p className="knowledge-project-feedback" role="alert">{t(`knowledgeActions.error.${mapError}`)}</p>
+        ) : mapFinished && graphData?.cards.length === 0 ? (
+          <p className="knowledge-project-feedback" role="status">{t('knowledgeActions.noCards')}</p>
+        ) : null)}
+        {(feedback.isError || discussion.isError) && <p className="knowledge-project-feedback" role="alert">{t('error.generic')}</p>}
         {scope ? (
           <div className="knowledge-project-notes-content">
             <KnowledgeNotes
@@ -258,9 +257,9 @@ export function ProjectKnowledgePage({ projectId, scope, focusCardId }: Props) {
               freshness={notes.data?.status ?? 'missing'}
               freshnessReason={notes.data?.status === 'stale' ? notes.data.reason : undefined}
               projectTitle={current.title}
-              refreshing={generation.isPending} refreshErrorCode={error}
-              onRefresh={() => generation.mutate()}
-              onCancel={() => controller.current?.abort()}
+              refreshing={generating} refreshErrorCode={actionError}
+              onRefresh={generate}
+              onCancel={cancel}
               loadSource={(ref) => client.fetchQuery({
                 queryKey: [...key, 'note-citation', ref],
                 queryFn: async ({ signal }) => {

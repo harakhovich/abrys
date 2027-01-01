@@ -334,7 +334,10 @@ export function KnowledgeNotes({
                 {onCancel && <Button variant="ghost" size="action" onClick={onCancel}>{t('knowledgeActions.cancel')}</Button>}
               </> : <>
                 {refreshErrorCode ? <span role="alert" className="knowledge-notes-status" data-testid="knowledge-notes-refresh-error">
-                  {t(`knowledgeNotes.refreshError.${refreshErrorCode}`)}
+                  {t(!note && refreshErrorCode === 'unavailable'
+                    ? 'knowledgeNotes.generateFailed'
+                    : `knowledgeNotes.refreshError.${refreshErrorCode}`)}
+                  {note && ` ${t('knowledgeNotes.previousStillShown')}`}
                 </span> : freshness === 'stale' && <span className="knowledge-notes-status" data-testid="knowledge-notes-freshness">
                   {t(freshnessReason === 'new-discussions' ? 'knowledgeNotes.newDiscussions' : freshnessReason === 'updated-material'
                     ? 'knowledgeNotes.updatedMaterial' : 'knowledgeNotes.newMaterial')}

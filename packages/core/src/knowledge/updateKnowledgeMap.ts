@@ -14,6 +14,7 @@ import {
 } from './scopedSources';
 import type { KnowledgeBatchableSource } from './batching';
 import { reconcileKnowledgeProject } from './reconcileProject';
+import { KnowledgeOutputLimitError } from './types';
 import {
   createKnowledgeModelAccess,
   createKnowledgeModelRun,
@@ -121,6 +122,7 @@ type AttemptOutcome =
   | Readonly<{ kind: 'no-batch' | 'execution-budget' }>
   | Readonly<{ kind: 'committed'; graphRevision: number }>
   | Readonly<{ kind: 'conflict' }>
+  | Readonly<{ kind: 'split'; textTokens: number; error: KnowledgeError }>
   | Readonly<{ kind: 'error'; error: KnowledgeError }>;
 
 function errorResult(code: KnowledgeError['code'], message: string, retryable: boolean): KnowledgeMapUpdateResult {
@@ -318,6 +320,7 @@ async function attemptOnce(
   buildMap: KnowledgeBuildMapFunction,
   complete: KnowledgeModelCompletion,
   budgets: KnowledgeEngineBudgets,
+  batchTextTokens: number,
   projectId: string,
   signal: AbortSignal | undefined,
   onProgress: KnowledgeMapUpdateInput['onProgress'],
@@ -328,7 +331,7 @@ async function attemptOnce(
   // when no eligible source remains. A clean run writes nothing.
   if (ownsRun && !(await ownsRun(db))) return { kind: 'error', error: { code: 'conflict', message: 'Another executor owns the map.', retryable: true } };
   await reconcileKnowledgeProject({ db, projectId, signal });
-  const snapshot = await loadSnapshot(db, projectId, signal, textBudgetTokens(budgets));
+  const snapshot = await loadSnapshot(db, projectId, signal, batchTextTokens);
   if (!snapshot) return { kind: 'no-batch' };
   if (executionExhausted()) return { kind: 'execution-budget' };
 
@@ -480,6 +483,15 @@ async function attemptOnce(
     }
     if (error instanceof Error && error.message === 'Knowledge map inputs changed before completion.') return { kind: 'conflict' };
     if (error === executionBudgetExceeded) return { kind: 'execution-budget' };
+    if (error instanceof KnowledgeOutputLimitError) {
+      const failure = { code: 'output-limit', message: error.message, retryable: false } as const;
+      const newItems = snapshot.batch.items.filter(({ usage }) => usage === 'new');
+      const newTokens = newItems.reduce((sum, { tokenCount }) => sum + tokenCount, 0);
+      if (newTokens > 1 && (newItems.length > 1 || newTokens > 64)) {
+        return { kind: 'split', textTokens: Math.floor(newTokens / 2), error: failure };
+      }
+      return { kind: 'error', error: failure };
+    }
     if (error instanceof Error && (error === batchBudgetExceeded || error.message === 'Knowledge map input exceeds token budget.')) {
       return { kind: 'error', error: { code: 'unavailable', message: error.message, retryable: false } };
     }
@@ -581,10 +593,12 @@ async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUp
     let batches = 0;
     let graphRevision = 0;
     let totalCompletions = 0;
+    let batchTextTokens = textBudgetTokens(input.budgets);
     const executionExhausted = () => totalCompletions >= execution.maxCompletions || deadline.aborted;
     while (true) {
       let conflicts = 0;
       let batchCompletions = 0;
+      let splitError: KnowledgeError | undefined;
       const complete: KnowledgeModelCompletion = async (request) => {
         if (batchCompletions >= MAX_COMPLETIONS_WITH_CONFLICTS) throw batchBudgetExceeded;
         if (executionExhausted()) throw executionBudgetExceeded;
@@ -603,6 +617,7 @@ async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUp
           buildMap,
           complete,
           input.budgets,
+          batchTextTokens,
           input.projectId,
           input.signal,
           input.onProgress,
@@ -615,6 +630,7 @@ async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUp
             : { status: 'committed', batches, graphRevision };
         }
         if (outcome.kind === 'execution-budget') {
+          if (!batches && splitError) return { status: 'error', error: splitError };
           return batches > 0 ? { status: 'partial', batches, graphRevision }
             : errorResult('unavailable', 'Knowledge map execution budget ended before any checkpoint advanced.', false);
         }
@@ -622,6 +638,12 @@ async function runUpdate(input: KnowledgeMapUpdateInput): Promise<KnowledgeMapUp
           batches += 1;
           graphRevision = outcome.graphRevision;
           break;
+        }
+        if (outcome.kind === 'split') {
+          batchTextTokens = outcome.textTokens;
+          splitError = outcome.error;
+          batchCompletions = 0;
+          continue;
         }
         if (outcome.kind === 'error') return { status: 'error', error: outcome.error };
         conflicts += 1;
