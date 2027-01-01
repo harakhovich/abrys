@@ -501,6 +501,7 @@ async function openApp(): Promise<CoreCtx> {
     ctx = {
       db,
       providers,
+      readPage: async (url) => (await import('./platform/readPage')).readPage(url),
       webSearch: tavilySearch({ fetch: tauriFetch, getSecret: tauriGetSecret }),
       files: tauriFiles,
       now: () => new Date(),

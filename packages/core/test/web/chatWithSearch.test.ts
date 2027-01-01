@@ -203,3 +203,36 @@ test('book phase is not emitted when the executor budget is too small', async ()
   expect(events.some((event) => event.type === 'phase' && event.phase !== null)).toBe(false);
   expect(events.at(-1)?.type).toBe('error');
 });
+
+test('reads only the user URL without search and keeps page text out of source metadata', async () => {
+  const { pageReader } = await import('../../src/web/readUrl');
+  const visits: string[] = [];
+  const reader = pageReader('Read [this](https://example.org/docs).', async (url) => {
+    visits.push(url);
+    return { title: 'Docs', content: 'Private page body'.repeat(10000) };
+  });
+  const { provider, seen } = scripted([
+    call('bad', 'read_url', '{"url":"https://example.org/other"}'),
+    call('ok', 'read_url', '{"url":"https://example.org/docs"}'),
+  ]);
+  const events: SearchChunk[] = [];
+  for await (const event of chatWithSearch(provider, request, undefined, undefined, undefined, undefined, undefined, reader)) events.push(event);
+  expect(visits).toEqual(['https://example.org/docs']);
+  expect(seen[0]?.tools?.map(t => t.name)).toEqual(['read_url']);
+  expect(seen[1]?.messages.at(-2)?.content).toContain('invalid_call');
+  expect(seen[1]?.messages.at(-1)?.content).toContain('"truncated":true');
+  expect(events).toContainEqual({ type: 'phase', phase: 'reading_page' });
+  expect(events).toContainEqual({ type: 'sources', sources: [{ title: 'Docs', url: 'https://example.org/docs', snippet: '' }] });
+});
+
+test('page reads require a link and return format errors without a source', async () => {
+  const { pageReader, readUrl } = await import('../../src/web/readUrl');
+  const read = async () => ({ error: 'unsupported_format' });
+  expect(pageReader('No URL', read)).toBeUndefined();
+  expect(pageReader('file:///docs', read)).toBeUndefined();
+  const url = 'https://example.org/wiki/Test_(example)';
+  const reader = pageReader(`[link](${url})`, read);
+  if (!reader) throw new Error('Missing reader');
+  expect(await readUrl(reader, JSON.stringify({ url }), 500)).toEqual({ error: 'unsupported_format' });
+  expect(await readUrl(reader, '{', 500)).toEqual({ error: 'invalid_call' });
+});

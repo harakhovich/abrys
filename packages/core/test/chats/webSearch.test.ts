@@ -161,3 +161,35 @@ test('the model can use the web for current facts and keep book citations in a b
   expect(answer.content).toContain('[S100]');
   expect(answer.metadata.webSources).toEqual([{ title: 'Survey', url: 'https://example.com/survey', snippet: 'Recent survey data.' }]);
 });
+
+test('main and side chats read a supplied link without a search key', async () => {
+  const { openThread } = await import('../../src/chats/threads');
+  const ctx = testCtx(await testDb(), { tools: true });
+  const chat = await createChat(ctx, {});
+  const url = 'https://example.org/article';
+  ctx.readPage = async () => ({ title: 'Article', content: 'Extracted text' });
+  ctx.provider.chat = async function* (request) {
+    const last = request.messages.at(-1);
+    if (last?.role !== 'tool') {
+      expect(request.tools?.some(tool => tool.name === 'read_url')).toBe(true);
+      yield { type: 'tool_call', call: { id: 'page', name: 'read_url', arguments: JSON.stringify({ url }) } };
+      yield { type: 'done', finishReason: 'tool_calls' };
+    } else {
+      expect(last.content).toContain('Extracted text');
+      yield { type: 'delta', text: 'Article summary' };
+      yield { type: 'done', finishReason: 'stop' };
+    }
+  };
+  async function ask(threadId: string) {
+    const events = [];
+    for await (const event of sendMessage(ctx, { chatId: chat.id, threadId, text: `Summarize ${url}` })) events.push(event);
+    expect(events).toContainEqual({ type: 'phase', phase: 'reading_page' });
+    const answer = (await listMessages(ctx.db, threadId)).at(-1)!;
+    expect(answer.content).toBe('Article summary');
+    expect(answer.metadata.webSources).toEqual([{ url, title: 'Article', snippet: '' }]);
+    return answer.id;
+  }
+  const messageId = await ask(chat.mainThreadId!);
+  const thread = await openThread(ctx, { chatId: chat.id, anchor: { type: 'message', messageId } });
+  await ask(thread.id);
+});

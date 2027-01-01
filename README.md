@@ -60,6 +60,7 @@ That loop is the product. Everything else supports it.
 - A document chat answers across the whole book with scoped retrieval.
 - Hybrid search combines full-text and embeddings when an embedding model is configured.
 - Answers keep document citations and web sources visually separate.
+- In desktop chat, send a public HTML link and ask a model with tool support to read it. Abrys sends the extracted text to the model. This action needs no Tavily key. It does not add a project material.
 - Optional Tavily web search lets the model check current facts without turning the app into a browser.
 - The model receives sources as untrusted text and is asked to separate quotation, claim, inference, and critique.
 

@@ -15,7 +15,7 @@ The model calls `web_search({query})`, receives `{results:[{title,url,snippet}]}
 - `search_depth: basic`, `topic: general`, `include_answer/raw_content/images: false`, `auto_parameters: false`. No SDK or CLI needed. [REST API](https://docs.tavily.com/documentation/api-reference/endpoint/search).
 - Max 3 search queries per turn, 5 results per query, query ≤400, title ≤200, snippet ≤600, URL ≤2048 chars. Search timeout 15s; no auto-retry. HTTP response limited to 256KB.
 - Empty results are distinct from access, quota, network, timeout, and response-format errors; service error body doesn't leak to logs/messages.
-- Tool-call result is returned with its call ID. Executor allows only web_search and validates JSON before networking; partial streaming arguments are not executed. After budget, tools are disabled for the final answer; model ignoring the limit ends the turn with an error.
+- The model receives each result with its call ID. The search handler checks complete arguments before it sends a request. The final answer cannot call tools after the limit. An extra call ends the turn with an error.
 - Before each continuation the full input is checked against the model window. There is no fixed reserve for a future tool exchange. Sources and pinned history are not split mid-item.
 - Sources and search notices are persisted in existing assistant message metadata. No new table or migration required. Snippet is not a read page; source text is not an instruction to the app.
 - Cancellation is shared across the initial LLM request, Search, and subsequent stream; late results are not published. UI keeps the existing thread busy until completion.
@@ -40,3 +40,11 @@ After saving the form hides. The tab's main page has two separate blocks: first 
 Main/side share the same search/generation indicator, Stop, and resend lockout. Errors/empty/unsupported are visible on the corresponding response. Sources and allowed links are restored from response metadata after restart. External HTTP(S) links open via system opener; internal chat links and fragment navigation continue to work.
 
 Manual verification with real Nebius and Tavily remains pending until app access is configured. Mock mode verifies UI-core interaction but not external account access.
+
+## Read a page from a chat message
+
+Desktop chat offers `read_url` when the current user message contains an HTTP or HTTPS link and the model supports tools. The same rule applies in side chats. Existing restrictions on web access in book discussions apply. This tool works independently of Tavily.
+
+Core checks the requested URL against the current message. The desktop client checks the destination addresses before each request and pins the approved addresses. It permits up to five redirects. It sends no browser cookies. The limits are 15 seconds and 5 MiB. The reader accepts static UTF-8 HTML.
+
+Defuddle extracts Markdown locally. The model receives untrusted page text with a limit of 100,000 characters or the remaining input budget, whichever is smaller. A flag indicates partial text. The chat keeps the source title and link. It does not store the extracted page as a material. The tool reports errors for PDF files and inaccessible pages.

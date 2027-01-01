@@ -27,6 +27,7 @@ import { looksLikeProblem } from './anchors';
 import { buildTurnContext, resolveEffectiveProject } from '../context/buildTurn';
 import { ContextTooSmallError } from '../context/assembleContext';
 import { saveSnapshot } from '../context/snapshot';
+import { pageReader } from '../web/readUrl';
 import { chatWithSearch, WEB_SEARCH_INSTRUCTIONS, type SearchNotice, type SearchPhase } from '../web/chatWithSearch';
 import type { WebSource } from '../web/search';
 import { checkSearchToolSupport } from '../web/toolCapability';
@@ -348,18 +349,19 @@ async function* streamCommittedTurn(
   if (afterResolve) { yield afterResolve; return; }
 
   const canUseWeb = !bound || (isMainThread && book?.projectId);
+  const pages = canUseWeb ? pageReader(input.userText, ctx.readPage) : undefined;
   const searchEnabled = Boolean(canUseWeb && ctx.webSearch && await getSetting<boolean>(ctx.db, 'search.enabled'));
   const searchNotices: SearchNotice[] = [];
   let supported = resolved.caps.tools;
   const memoryEnabled = input.allowMemoryWrites && Boolean(
     ctx.applicationMemoryWritePrompt?.trim() || (projectId && ctx.projectMemoryWritePrompt?.trim()),
   );
-  if (!supported && (bound || searchEnabled || memoryEnabled) && !input.signal?.aborted) {
+  if (!supported && (bound || pages || searchEnabled || memoryEnabled) && !input.signal?.aborted) {
     try {
       supported = await checkSearchToolSupport(ctx, resolved.provider, resolved.model, input.signal);
-      if (searchEnabled && !supported) searchNotices.push('unsupported');
+      if ((pages || searchEnabled) && !supported) searchNotices.push('unsupported');
     } catch {
-      if (searchEnabled) searchNotices.push('network');
+      if (pages || searchEnabled) searchNotices.push('network');
     }
     const afterProbe = await checkProject(resolved);
     if (afterProbe) { yield afterProbe; return; }
@@ -447,7 +449,7 @@ async function* streamCommittedTurn(
     metadata: { task: 'tutor', chatId: input.chatId, threadId: input.threadId },
   }, search, assembled.scope.book && supported
     ? bookTools(ctx, assembled.scope.book, input.chatId, input.threadId, assembled.passages, assembled.isMainBookChat) : undefined,
-  assembled.scope.book && supported ? bookDefinitionsFor(assembled.isMainBookChat) : undefined, verifyProject, memoryTools)) {
+  assembled.scope.book && supported ? bookDefinitionsFor(assembled.isMainBookChat) : undefined, verifyProject, memoryTools, supported ? pages : undefined)) {
     if (chunk.type === 'phase') { yield chunk; continue; }
     if (chunk.type === 'search_notice') { searchNotices.push(chunk.notice); yield chunk; continue; }
     if (chunk.type === 'sources') { sources = chunk.sources; yield chunk; continue; }

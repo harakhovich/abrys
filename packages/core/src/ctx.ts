@@ -36,6 +36,7 @@ export interface CoreCtx {
   knowledgeChatContextEnabled?: () => Promise<boolean>;
   buildKnowledgeChatContext?: KnowledgeBuildChatContextFunction;
   extractPdf?: (bytes: Uint8Array, signal?: AbortSignal) => Promise<import('./materials/parse').PdfExtraction>;
+  readPage?: import('./web/readUrl').ReadPage;
   webSearch?: import('./web/search').WebSearch;
 }
 
