@@ -46,10 +46,10 @@ There are no beta or prerelease channels. Each nightly build is a complete, stab
 The updater compares versions with the semver format. The semver format requires exactly three numeric parts: `MAJOR.MINOR.PATCH`. A four-part version such as `2026.12.18.421` will not parse. We therefore map the release date and the run number into semver parts:
 
 ```
-2026.<MMDD>.<run-number>     for example 2026.1218.421
+<year>.<month-day>.<run-number>     for example 2027.101.32
 ```
 
-- `MAJOR` is the year, `MINOR` is the month and day, `PATCH` is the workflow run number.
+- `MAJOR` is the UTC year. `MINOR` is the UTC month multiplied by 100 plus the day. `PATCH` is the workflow run number.
 - The order matches the time order. Within a year, `MMDD` grows. Within a day, the run number grows. Across a year boundary, the year resets the order.
 - The date and the run number stay visible, so users see which build they run.
 - The manifest also stores the build date and the commit SHA as separate fields for display.

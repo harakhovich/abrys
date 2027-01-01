@@ -8,7 +8,7 @@ The ADR-026 proposal had an `updates.cancel` action in the downloading state. `t
 
 ## Updates: version scheme instead of `0.1.0` display
 
-Per user decision on 2026-12-18 stable nightly builds are published as regular releases without beta or prerelease channels. The version is `2026.<MMDD>.<run-number>` (for example `2026.1218.421`), so the updater's semver comparison follows the build order, and the date and run number stay visible. A plain four-part version such as `2026.12.18.421` does not parse in semver. See `docs/design/Decisions/ADR-026 Auto-Update and Release Channels.md`.
+Stable nightly builds use regular releases, as decided on 2026-12-18. The version is `<year>.<month-day>.<run-number>` in UTC. The month and day form one number without leading zeros. For example, run 32 on January 1, 2027 uses `2027.101.32`. The updater compares these versions in build order. See [ADR-026 Auto-Update and Release Channels](design/Decisions/ADR-026%20Auto-Update%20and%20Release%20Channels.md).
 
 ## Reply limit: empty value, no default
 
