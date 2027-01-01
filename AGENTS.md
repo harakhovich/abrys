@@ -92,3 +92,4 @@ Re-read the final diff, including new files. Compare every change against `ARCHI
 - [ ] No secrets; no commented-out dead code; no `console.log` outside the logger.
 - [ ] Documentation updated: `docs/design/`, `docs/DEVIATIONS.md` if needed, and README.
 - [ ] The PR is small and describes the user-visible change.
+- [ ] For each change to visible behavior, include before and after screenshots in the PR description. Capture the same task on the base revision and the PR branch. Use the same input, window size, language, and theme. Label each screenshot. Identify simulated data or services. Exclude secrets and private data. If a state cannot be captured, explain why in the PR.
